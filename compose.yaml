@@ -1,0 +1,81 @@
+# Kruti.io on the shared AWS box: the app behind the box's Caddy, plus a small
+# scheduler that stands in for Vercel Cron.
+#
+# First-time setup, routine deploys and the Vercel cutover: DEPLOY.md.
+# Local CI is a different file (docker-compose.ci.yml) and does not use this one.
+#
+# Values come from .env next to this file (chmod 600, never committed). Compose
+# reads it twice: to fill the ${...} build args below, and via env_file at run
+# time.
+
+name: kruti
+
+x-logging: &logging
+  # Docker keeps container logs forever by default, and this disk is shared by
+  # every app on the box. 3 x 10 MB per container is days of history even at
+  # the cron's one line a minute.
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  kruti:
+    build:
+      context: .
+      args:
+        # Inlined into the browser bundle at BUILD time - setting them only at
+        # run time does nothing (see the Dockerfile). `:?` stops the build when
+        # one is missing, instead of shipping a site whose checkout fails only
+        # when a real user reaches the payment step.
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:?NEXT_PUBLIC_SITE_URL is not set in .env}
+        NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:?NEXT_PUBLIC_RAZORPAY_KEY_ID is not set in .env}
+    image: kruti:latest
+    # .env only. The admin also placed an RDS DATABASE_URL in .env.db next to
+    # this file, but Kruti stays on Supabase for now - and env_file lets a later
+    # file override an earlier one, so listing .env.db here would silently point
+    # the app at an empty database. Add it only as part of a deliberate move.
+    env_file: [.env]
+    environment:
+      # Keeps the V8 heap inside mem_limit with room left for sharp/satori's
+      # native memory, so a spike is a GC pause rather than an OOM kill.
+      NODE_OPTIONS: --max-old-space-size=1024
+    restart: unless-stopped
+    mem_limit: 1536m
+    # default: so the cron service can reach the app. web: so Caddy can.
+    networks: [default, web]
+    healthcheck:
+      test: ["CMD", "node", "docker/healthcheck.mjs"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    logging: *logging
+
+  cron:
+    # Same image as the app, different command - nothing extra is built.
+    image: kruti:latest
+    # That image comes from the kruti service's build; never look for it on a
+    # registry.
+    pull_policy: never
+    command: ["node", "docker/cron-runner.mjs"]
+    env_file: [.env]
+    environment:
+      # Straight to the app over the project network: no Caddy, no TLS, and no
+      # public hostname for the staging gate to judge.
+      CRON_TARGET: http://kruti:3000
+    depends_on: [kruti]
+    restart: unless-stopped
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "node", "docker/cron-runner.mjs", "--healthcheck"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging: *logging
+
+networks:
+  web:
+    # Created once on the box and shared by Caddy and every app.
+    external: true
