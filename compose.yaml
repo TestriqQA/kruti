@@ -42,6 +42,12 @@ services:
       NODE_OPTIONS: --max-old-space-size=1024
     restart: unless-stopped
     mem_limit: 1536m
+    # On a deploy, Next stops accepting connections at SIGTERM and exits as soon
+    # as the in-flight requests finish (about 5s when idle). Docker's default of
+    # 10s would SIGKILL a 30-60s generation stream mid-way, or an auto-post that
+    # has already marked its row "publishing" - and nothing moves a row out of
+    # "publishing" except the catch block a SIGKILL never reaches.
+    stop_grace_period: 90s
     # default: so the cron service can reach the app. web: so Caddy can.
     networks: [default, web]
     healthcheck:

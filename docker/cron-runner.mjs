@@ -228,6 +228,17 @@ function runScheduler() {
   scheduleTick();
 }
 
-if (process.argv.includes("--healthcheck")) healthcheck();
-else if (process.argv.includes("--next")) printNext();
-else runScheduler();
+// Exact arguments only. A typo such as `next` or `--help` must not fall through
+// to runScheduler(): inside `docker compose exec cron` after cutover, that is a
+// second live scheduler, and the email jobs (trial reminders, newsletters) have
+// no claim step - two schedulers send every one of them twice.
+const [arg, ...rest] = process.argv.slice(2);
+if (arg === undefined) runScheduler();
+else if (arg === "--healthcheck" && rest.length === 0) healthcheck();
+else if (arg === "--next" && rest.length === 0) printNext();
+else {
+  console.error(
+    `cron-runner: unknown argument(s) "${process.argv.slice(2).join(" ")}" - use --next or --healthcheck`,
+  );
+  process.exit(2);
+}

@@ -115,7 +115,21 @@ export function checkStagingGate(req: NextRequest): NextResponse | null {
   // A deliberate floor. If these variables are ever set on the production
   // environment by mistake, the public site still must not be locked - that
   // would be an outage, and no staging convenience is worth it.
-  if (PRODUCTION_HOSTS.has(req.nextUrl.hostname.toLowerCase())) return null;
+  //
+  // Both the URL and the Host header are checked. On Vercel they agree. On the
+  // AWS box they do not: Next's standalone server builds req.nextUrl from its
+  // own bind address (HOSTNAME=0.0.0.0 in the Dockerfile), so the hostname
+  // there is always "0.0.0.0" and this floor would never fire. Caddy passes the
+  // visitor's Host through unchanged, and it is also what Caddy used to pick
+  // the site block - so a request that reached the aws.kruti.io block cannot
+  // claim kruti.io here. X-Forwarded-Host is not trusted for the same reason.
+  const hostHeader = (req.headers.get("host") ?? "").split(":")[0].toLowerCase();
+  if (
+    PRODUCTION_HOSTS.has(req.nextUrl.hostname.toLowerCase()) ||
+    PRODUCTION_HOSTS.has(hostHeader)
+  ) {
+    return null;
+  }
 
   if (isExempt(req.nextUrl.pathname)) return null;
 

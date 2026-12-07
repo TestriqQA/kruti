@@ -73,7 +73,8 @@ Test environment (`aws.kruti.io`) ke liye:
 | `CRON_ENABLED` | khaali |
 | Baaki sab | **staging** ki values (staging DB, Razorpay test keys) — production ki nahi |
 
-**4. DNS + Caddy** — DNS record admin banata hai (`aws.kruti.io` → box IP). Phir
+**4. DNS + Caddy** — pehle DNS record (`aws.kruti.io` → box IP; kruti.io ka DNS Vercel DNS
+pe hai). Jab `dig +short aws.kruti.io @1.1.1.1` box IP dikhaye, **tab**
 `/srv/caddy/conf/Caddyfile` me:
 ```
 aws.kruti.io {
@@ -98,8 +99,15 @@ docker compose ps             # dono services "healthy" honi chahiye (~1 min)
 ## Roz ka deploy
 
 ```bash
-cd /srv/apps/kruti && git pull && docker compose up -d --build
+cd /srv/apps/kruti && git pull && docker compose up -d --build && docker image prune -f
 ```
+`prune -f` sirf purani, bina naam wali images hatata hai (har code-change deploy ~150-300 MB
+chhod jaata hai, aur disk doosri apps ke saath shared hai). Chalu `kruti:latest` aur build
+cache ko nahi chhoota, to agla build phir bhi tez rehta hai.
+
+Deploy pe app 90s tak chal rahe requests poore hone deta hai (`stop_grace_period`) — idle
+ho to ~5s me band. Us beech site pe kuch second 502 aa sakta hai; isliye bade deploy
+traffic kam ho tab karo.
 
 ## Cron
 
@@ -114,9 +122,22 @@ docker compose exec cron node -e "fetch('http://kruti:3000/api/cron/support-clea
 
 ## Cutover (kruti.io: Vercel → box)
 
+Production DNS **admin ke saath** badalta hai. Order yahi rakho — **DNS pehle, Caddy baad
+me**. Caddy ko `kruti.io` ka block DNS se pehle mila to Let's Encrypt ka challenge Vercel pe
+jaayega, fail hoga, aur Caddy agli koshish 10-30 min baad karega; us beech kruti.io pe HTTPS
+error (HSTS ki wajah se user click karke aage bhi nahi ja sakte).
+
+0. **Ek din pehle:** `kruti.io` + `www` ke DNS records ka TTL kam karo (jaise 60s). Naya
+   TTL tabhi lagta hai jab purana TTL beet jaaye — isliye pehle se.
 1. `.env` me **production** values; `NEXTAUTH_URL` / `NEXT_PUBLIC_SITE_URL` = `https://kruti.io`; `STAGING_GATE_*` hatao; box `main` branch pe.
-2. `docker compose up -d --build`
-3. Caddyfile me:
+2. `docker compose up -d --build` → `docker compose ps` me dono `healthy`.
+3. DNS: `kruti.io` + `www` → box IP. Ruko jab tak ye box IP na dikhaye:
+   ```bash
+   dig +short kruti.io @1.1.1.1
+   dig +short www.kruti.io @1.1.1.1
+   ```
+4. **Ab** Caddyfile me (aur `aws.kruti.io` wala block **hata do** — test env ab nahi, wahi
+   container ab production hai aur bina lock ke ek doosre naam pe dikhta):
    ```
    kruti.io {
    	reverse_proxy kruti:3000
@@ -125,11 +146,19 @@ docker compose exec cron node -e "fetch('http://kruti:3000/api/cron/support-clea
    	redir https://kruti.io{uri} permanent
    }
    ```
-4. Admin: pehle DNS TTL kam, phir `kruti.io` + `www` → box IP.
-5. **Pehle** Vercel → Settings → Cron Jobs → Disable. **Phir** `.env` me `CRON_ENABLED=true` → `docker compose up -d`.
+   ```bash
+   docker compose -f /srv/caddy/compose.yaml exec caddy caddy reload --config /etc/caddy/Caddyfile
+   docker compose -f /srv/caddy/compose.yaml logs --since 5m caddy | grep -i "kruti.io"   # "certificate obtained successfully"
+   curl -sI https://kruti.io | head -1
+   ```
+   Blocks galti se DNS se pehle add ho gaye the? DNS aane ke baad wahi reload `--force` ke
+   saath chalao — config same ho to Caddy normal reload skip kar deta hai.
+5. **Pehle** Vercel → Settings → Cron Jobs → Disable. **Phir** `.env` me `CRON_ENABLED=true` →
+   `docker compose up -d --no-deps cron`. (`--no-deps` ke bina compose app ko bhi restart
+   karta hai, kyunki dono ek hi `.env` padhte hai.)
 6. LinkedIn redirect URL aur Razorpay webhook ka domain `kruti.io` hi rehta hai, to wahan kuch badalna nahi — bas ek login aur ek webhook delivery check karo.
 
-**Rollback:** `CRON_ENABLED` khaali → `docker compose up -d` → Vercel crons enable → DNS wapas Vercel.
+**Rollback:** `CRON_ENABLED` khaali → `docker compose up -d --no-deps cron` → Vercel crons enable → DNS wapas Vercel.
 
 ## Jab kuch gadbad ho
 
