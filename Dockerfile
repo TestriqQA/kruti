@@ -1,16 +1,17 @@
-# Production image for AWS (ECS / App Runner / EKS).
+# Production image for the AWS box (Docker Compose behind the box's Caddy).
 #
 # Three stages so the thing that ships carries neither the toolchain nor the
 # full dependency tree: deps installs, builder compiles, runner holds the
 # standalone output and nothing else.
 #
-# Build it:
+# On the box, compose.yaml builds and runs it - including the NEXT_PUBLIC_*
+# build args, which it reads from .env. See DEPLOY.md:
+#   docker compose up -d --build
+#
+# By hand:
 #   docker build -t kruti:latest \
 #     --build-arg NEXT_PUBLIC_SITE_URL=https://kruti.io \
 #     --build-arg NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_live_xxx .
-#
-# Run it:
-#   docker run -p 3000:3000 --env-file .env.production kruti:latest
 #
 # The CI image is separate - docker/Dockerfile.ci. That one runs checks; this
 # one is what serves traffic.
@@ -67,7 +68,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 # Containers must bind all interfaces; the default 127.0.0.1 is unreachable
-# from outside the task and shows up as failing ALB health checks.
+# from outside the container, so Caddy would get nothing but connection errors.
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 
@@ -91,12 +92,20 @@ COPY --from=builder --chown=nextjs:nodejs /app/lib/fonts ./lib/fonts
 # one-off task. The generated client is already inside the traced node_modules.
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 
+# Box runtime helpers. The cron service runs this same image with
+# docker/cron-runner.mjs, which reads its schedules from vercel.json - so both
+# have to be in the image. healthcheck.mjs is the probe below.
+COPY --from=builder --chown=nextjs:nodejs /app/docker/cron-runner.mjs /app/docker/healthcheck.mjs ./docker/
+COPY --from=builder --chown=nextjs:nodejs /app/vercel.json ./vercel.json
+
 USER nextjs
 EXPOSE 3000
 
 # Hits a real route rather than just the port, so a process that is up but
-# failing to render is still reported unhealthy.
+# failing to render is still reported unhealthy. The script presents the
+# staging gate's credentials when they are set; without them a locked
+# environment answers 401 and reads as down.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD ["node", "docker/healthcheck.mjs"]
 
 CMD ["node", "server.js"]
