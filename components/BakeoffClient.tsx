@@ -622,6 +622,13 @@ const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "â€
 function Results({ state, reload }: { state: RunState; reload: () => Promise<void> }) {
   const { config, cells, ratings, briefs } = state;
 
+  // Ratings are saved from the Rate tab without touching this state, so read
+  // them fresh whenever Results is opened.
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const table = useMemo(() => {
     // style -> engine -> aggregate, plus an "All styles" row.
     const out = new Map<string, Map<Engine, Agg>>();

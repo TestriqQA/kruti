@@ -458,7 +458,17 @@ function isRecraft(p: ImageProvider): p is RecraftModelKey {
 export async function generateImageBuffer(
   prompt: string,
   imageSize: ImageSize = "2K",
-  opts?: { style?: RecraftStyle; provider?: ImageProvider; fallback?: boolean }
+  opts?: {
+    style?: RecraftStyle;
+    provider?: ImageProvider;
+    fallback?: boolean;
+    /**
+     * This call's own failure reason. lastImageGenError is one module-level
+     * variable, so when calls run in parallel it holds whichever failed last -
+     * the bake-off showed Recraft's column carrying Z-Image's error that way.
+     */
+    onError?: (message: string) => void;
+  }
 ): Promise<{ buffer: Buffer; ext: string; contentType: string } | null> {
   const provider = opts?.provider ?? resolveImageProvider();
   const fallback = opts?.fallback ?? true;
@@ -467,24 +477,30 @@ export async function generateImageBuffer(
     lastImageGenError = null;
     const out =
       provider === "z-image-turbo"
-        ? await generateZImageBuffer(prompt)
-        : await generateRecraftImageBuffer(prompt, provider, { style: opts?.style });
+        ? await generateZImageBuffer(prompt, { onError: fallback ? undefined : opts?.onError })
+        : await generateRecraftImageBuffer(prompt, provider, {
+            style: opts?.style,
+            onError: fallback ? undefined : opts?.onError,
+          });
     if (out) return out;
     lastImageGenError = provider === "z-image-turbo" ? getLastFalError() : getLastRecraftError();
     if (!fallback) return null;
     console.warn(`[Imagen] ${provider} failed, falling back to Gemini`);
-    return generateGeminiImageBuffer(prompt, imageSize, DEFAULT_GEMINI_IMAGE_MODEL);
+    return generateGeminiImageBuffer(prompt, imageSize, DEFAULT_GEMINI_IMAGE_MODEL, opts?.onError);
   }
 
-  return generateGeminiImageBuffer(prompt, imageSize, GEMINI_IMAGE_MODELS[provider]);
+  return generateGeminiImageBuffer(prompt, imageSize, GEMINI_IMAGE_MODELS[provider], opts?.onError);
 }
 
 /** The Gemini path, unchanged - still the default, and the fallback. */
 async function generateGeminiImageBuffer(
   prompt: string,
   imageSize: ImageSize = "2K",
-  preferred: string = DEFAULT_GEMINI_IMAGE_MODEL
+  preferred: string = DEFAULT_GEMINI_IMAGE_MODEL,
+  onError?: (message: string) => void
 ): Promise<{ buffer: Buffer; ext: string; contentType: string } | null> {
+  // This call's own reason, kept locally: lastImageGenError is shared.
+  let ownError: string | null = null;
   // The chosen model first, then the long-standing default behind it. A model
   // that is new to this app should not be able to take image generation down.
   const chain =
@@ -518,15 +534,17 @@ async function generateGeminiImageBuffer(
       console.warn(`[Imagen] ${model} returned no image data, trying next model`);
     } catch (err) {
       const raw = (err as Error).message;
-      lastImageGenError = friendlyImageError(raw);
+      lastImageGenError = ownError = friendlyImageError(raw);
       // Keep the full technical reason in the server logs for debugging.
       console.error(`[Imagen] ${model} failed:`, raw);
     }
   }
 
-  if (!lastImageGenError) {
-    lastImageGenError = "Image generation didn't return an image. Please try again in a moment.";
+  if (!ownError) {
+    ownError = "Image generation didn't return an image. Please try again in a moment.";
   }
+  if (!lastImageGenError) lastImageGenError = ownError;
+  onError?.(ownError);
   return null;
 }
 

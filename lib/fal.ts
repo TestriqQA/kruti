@@ -34,7 +34,11 @@ export function getLastFalError(): string | null {
  */
 export async function generateZImageBuffer(
   prompt: string,
-  opts?: { seed?: number }
+  opts?: {
+    seed?: number;
+    /** This call's own error. lastFalError is shared by concurrent calls. */
+    onError?: (message: string) => void;
+  }
 ): Promise<{ buffer: Buffer; ext: string; contentType: string; seed?: number } | null> {
   lastFalError = null;
 
@@ -42,6 +46,7 @@ export async function generateZImageBuffer(
   if (!key) {
     lastFalError = "FAL_KEY is not set.";
     console.error("[Fal] no API key configured");
+    opts?.onError?.(lastFalError ?? "Image generation failed.");
     return null;
   }
 
@@ -72,6 +77,7 @@ export async function generateZImageBuffer(
       const body = await res.text().catch(() => "");
       lastFalError = friendlyFalError(res.status, body);
       console.error(`[Fal] z-image/turbo HTTP ${res.status}:`, body.slice(0, 400));
+      opts?.onError?.(lastFalError ?? "Image generation failed.");
       return null;
     }
 
@@ -85,6 +91,7 @@ export async function generateZImageBuffer(
     if (json.has_nsfw_concepts?.[0]) {
       lastFalError = "The image service's safety filter blocked this image.";
       console.warn("[Fal] safety checker flagged the image");
+      opts?.onError?.(lastFalError ?? "Image generation failed.");
       return null;
     }
 
@@ -92,6 +99,7 @@ export async function generateZImageBuffer(
     if (!url) {
       lastFalError = "The image service returned no image.";
       console.warn("[Fal] response carried no image");
+      opts?.onError?.(lastFalError ?? "Image generation failed.");
       return null;
     }
 
@@ -107,6 +115,7 @@ export async function generateZImageBuffer(
       const img = await fetch(url);
       if (!img.ok) {
         lastFalError = "Couldn't download the generated image.";
+        opts?.onError?.(lastFalError ?? "Image generation failed.");
         return null;
       }
       buffer = Buffer.from(await img.arrayBuffer());
@@ -123,6 +132,7 @@ export async function generateZImageBuffer(
   } catch (err) {
     lastFalError = "Couldn't reach the image service. Please try again.";
     console.error("[Fal] z-image/turbo failed:", (err as Error).message);
+    opts?.onError?.(lastFalError ?? "Image generation failed.");
     return null;
   }
 }

@@ -23,7 +23,7 @@ import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { getImageBrief } from "@/lib/image-brief";
 import { getImageCategory, isImageCategoryId } from "@/lib/image-categories";
-import { buildArtPromptFor, generateImageBuffer, lastImageGenError, type ImageProvider } from "@/lib/imagen";
+import { buildArtPromptFor, generateImageBuffer, type ImageProvider } from "@/lib/imagen";
 import { imageCostUsd } from "@/lib/pricing";
 
 export const BAKEOFF_ENGINES = ["gemini", "recraft-v4.1-flash", "z-image-turbo"] as const;
@@ -323,7 +323,9 @@ export async function runCell(
   try {
     const brief = await ensureBrief(runId, userId, pair);
     const t0 = Date.now();
+    let ownError = "";
     const result = await generateImageBuffer(brief.prompt, GEMINI_SIZE, {
+      onError: (m) => (ownError = m),
       // What the art path asks Recraft for; ignored by the other engines.
       style: "digital_illustration",
       provider: engine as ImageProvider,
@@ -336,7 +338,7 @@ export async function runCell(
         engine,
         run,
         ok: false,
-        error: lastImageGenError || "No image returned.",
+        error: ownError || "No image returned.",
         ms,
         // A failed call is assumed free; Gemini and Recraft do not bill errors.
         usd: 0,
