@@ -53,3 +53,6 @@ public/generated/*
 # misc
 *.tsbuildinfo
 next-env.d.ts
+
+# Image bake-off output (dev only, local disk)
+/bakeoff/

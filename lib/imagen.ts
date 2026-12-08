@@ -11,6 +11,7 @@ import {
   type RecraftModelKey,
   type RecraftStyle,
 } from "@/lib/recraft";
+import { generateZImageBuffer, getLastFalError } from "@/lib/fal";
 import { resolveImageSize, type ImageSize } from "@/lib/pricing";
 
 let _ai: GoogleGenAI | null = null;
@@ -418,17 +419,18 @@ Square format (1:1), filling the entire frame edge to edge with no blank border,
 /**
  * Which provider draws the pictures.
  *
- * Set IMAGE_PROVIDER to "recraft-v3" or "recraft-v4.1-flash" to switch; absent
- * or anything unrecognised means Gemini, so an empty environment behaves
- * exactly as it did before this existed.
+ * Set IMAGE_PROVIDER to "recraft-v3", "recraft-v4.1-flash" or "z-image-turbo"
+ * (or one of the Gemini keys) to switch; absent or anything unrecognised means
+ * Gemini, so an empty environment behaves exactly as it did before this existed.
  *
  * Read per call rather than cached at module load, so flipping the variable
  * takes effect on the next request instead of the next deploy.
  */
-export type ImageProvider = GeminiImageKey | RecraftModelKey;
+export type ImageProvider = GeminiImageKey | RecraftModelKey | "z-image-turbo";
 
 export function resolveImageProvider(): ImageProvider {
   const raw = (process.env.IMAGE_PROVIDER ?? "").trim();
+  if (raw === "z-image-turbo") return raw;
   if (raw in RECRAFT_MODELS) return raw as RecraftModelKey;
   if (raw in GEMINI_IMAGE_MODELS) return raw as GeminiImageKey;
   return "gemini";
@@ -445,35 +447,60 @@ function isRecraft(p: ImageProvider): p is RecraftModelKey {
  * carousel slide backgrounds and art-directed graphics alike - which is why
  * the provider is chosen here and nowhere else.
  *
- * A Recraft failure falls back to Gemini rather than returning nothing: a
- * picture from the wrong provider beats no picture, and during a comparison a
- * silent hole would read as "Recraft is worse" when it only means the token
- * expired.
+ * A Recraft or Z-Image failure falls back to Gemini rather than returning
+ * nothing: a picture from the wrong provider beats no picture.
+ *
+ * `provider` overrides IMAGE_PROVIDER for one call, and `fallback: false`
+ * turns the Gemini fallback off. Both exist for the bake-off, where a
+ * challenger's failure must be recorded as ITS failure - a silent Gemini image
+ * in the challenger's column would be scored as the challenger's work.
  */
 export async function generateImageBuffer(
   prompt: string,
   imageSize: ImageSize = "2K",
-  opts?: { style?: RecraftStyle }
+  opts?: {
+    style?: RecraftStyle;
+    provider?: ImageProvider;
+    fallback?: boolean;
+    /**
+     * This call's own failure reason. lastImageGenError is one module-level
+     * variable, so when calls run in parallel it holds whichever failed last -
+     * the bake-off showed Recraft's column carrying Z-Image's error that way.
+     */
+    onError?: (message: string) => void;
+  }
 ): Promise<{ buffer: Buffer; ext: string; contentType: string } | null> {
-  const provider = resolveImageProvider();
+  const provider = opts?.provider ?? resolveImageProvider();
+  const fallback = opts?.fallback ?? true;
 
-  if (isRecraft(provider)) {
-    const out = await generateRecraftImageBuffer(prompt, provider, { style: opts?.style });
+  if (provider === "z-image-turbo" || isRecraft(provider)) {
+    lastImageGenError = null;
+    const out =
+      provider === "z-image-turbo"
+        ? await generateZImageBuffer(prompt, { onError: fallback ? undefined : opts?.onError })
+        : await generateRecraftImageBuffer(prompt, provider, {
+            style: opts?.style,
+            onError: fallback ? undefined : opts?.onError,
+          });
     if (out) return out;
-    lastImageGenError = getLastRecraftError();
+    lastImageGenError = provider === "z-image-turbo" ? getLastFalError() : getLastRecraftError();
+    if (!fallback) return null;
     console.warn(`[Imagen] ${provider} failed, falling back to Gemini`);
-    return generateGeminiImageBuffer(prompt, imageSize, DEFAULT_GEMINI_IMAGE_MODEL);
+    return generateGeminiImageBuffer(prompt, imageSize, DEFAULT_GEMINI_IMAGE_MODEL, opts?.onError);
   }
 
-  return generateGeminiImageBuffer(prompt, imageSize, GEMINI_IMAGE_MODELS[provider]);
+  return generateGeminiImageBuffer(prompt, imageSize, GEMINI_IMAGE_MODELS[provider], opts?.onError);
 }
 
 /** The Gemini path, unchanged - still the default, and the fallback. */
 async function generateGeminiImageBuffer(
   prompt: string,
   imageSize: ImageSize = "2K",
-  preferred: string = DEFAULT_GEMINI_IMAGE_MODEL
+  preferred: string = DEFAULT_GEMINI_IMAGE_MODEL,
+  onError?: (message: string) => void
 ): Promise<{ buffer: Buffer; ext: string; contentType: string } | null> {
+  // This call's own reason, kept locally: lastImageGenError is shared.
+  let ownError: string | null = null;
   // The chosen model first, then the long-standing default behind it. A model
   // that is new to this app should not be able to take image generation down.
   const chain =
@@ -507,15 +534,17 @@ async function generateGeminiImageBuffer(
       console.warn(`[Imagen] ${model} returned no image data, trying next model`);
     } catch (err) {
       const raw = (err as Error).message;
-      lastImageGenError = friendlyImageError(raw);
+      lastImageGenError = ownError = friendlyImageError(raw);
       // Keep the full technical reason in the server logs for debugging.
       console.error(`[Imagen] ${model} failed:`, raw);
     }
   }
 
-  if (!lastImageGenError) {
-    lastImageGenError = "Image generation didn't return an image. Please try again in a moment.";
+  if (!ownError) {
+    ownError = "Image generation didn't return an image. Please try again in a moment.";
   }
+  if (!lastImageGenError) lastImageGenError = ownError;
+  onError?.(ownError);
   return null;
 }
 
@@ -681,41 +710,35 @@ SCREENS, CHARTS AND DIALS: draw them as clean abstract shapes - lines, bars, cur
 NEVER: garbled or misspelled lettering, duplicated words, random glyphs, invented statistics, neon glow, circuit-board cliche, plastic AI sheen, warped hands or extra limbs, a fabricated portrait of a real identifiable person, stock-photo cheesiness, or any brand logo the post did not name.`;
 }
 
+/** The brief fields the art-directed prompt is built from. */
+export interface ArtBriefInput {
+  scene?: string;
+  headline?: string;
+  nodes?: string[];
+  subject?: string;
+  brands?: string[];
+  visualStyle?: string;
+  themeId?: string;
+  layout?: string;
+  statLine?: string;
+  subhead?: string;
+  chips?: string[];
+}
+
 /**
- * Generate the full image from the model and store it.
+ * The exact prompt generateAndStoreArtImage() sends, without calling a model.
  *
- * Returns null on failure, with `lastImageGenError` set, so the caller can fall
- * back to the code renderer rather than leaving the user with nothing.
+ * Exported so the dev tools (/api/dev/art-prompt, the bake-off) build the
+ * prompt through the same code as production. They used to re-assemble it by
+ * hand and had drifted - a different palette function, no label cap - so a
+ * provider comparison would have judged a prompt users never get.
  */
-export async function generateAndStoreArtImage(
-  brief: {
-    scene?: string;
-    headline?: string;
-    nodes?: string[];
-    subject?: string;
-    brands?: string[];
-    visualStyle?: string;
-    themeId?: string;
-    layout?: string;
-    statLine?: string;
-    subhead?: string;
-    chips?: string[];
-  },
+export function buildArtPromptFor(
+  brief: ArtBriefInput,
   postId: string,
   category: ImageCategory,
-  opts?: {
-    themeSeed?: string;
-    themeOffset?: number;
-    /**
-     * Called with the exact prompt the moment it is assembled, before the
-     * model call. A pipeline can then show the prompt while the image is
-     * still rendering instead of only once it lands.
-     */
-    onPrompt?: (prompt: string) => void;
-  }
-): Promise<string | null> {
-  lastImageGenError = null;
-
+  opts?: { themeSeed?: string; themeOffset?: number }
+): { prompt: string; styleId: string; themeId: string } {
   // The register is pinned by the post's chosen style. The brief model used
   // to pick it per generation from a seeded slice, so a photographic style
   // could come back as a flat cartoon and nothing reconciled the two.
@@ -753,9 +776,37 @@ export async function generateAndStoreArtImage(
     formatDirection: category.imageDirection,
   });
 
+  return { prompt, styleId: style.id, themeId: theme.id };
+}
+
+/**
+ * Generate the full image from the model and store it.
+ *
+ * Returns null on failure, with `lastImageGenError` set, so the caller can fall
+ * back to the code renderer rather than leaving the user with nothing.
+ */
+export async function generateAndStoreArtImage(
+  brief: ArtBriefInput,
+  postId: string,
+  category: ImageCategory,
+  opts?: {
+    themeSeed?: string;
+    themeOffset?: number;
+    /**
+     * Called with the exact prompt the moment it is assembled, before the
+     * model call. A pipeline can then show the prompt while the image is
+     * still rendering instead of only once it lands.
+     */
+    onPrompt?: (prompt: string) => void;
+  }
+): Promise<string | null> {
+  lastImageGenError = null;
+
+  const { prompt, styleId, themeId } = buildArtPromptFor(brief, postId, category, opts);
+
   opts?.onPrompt?.(prompt);
 
-  console.log(`[ArtImage] ${category.id} / ${style.id} / ${theme.id}`);
+  console.log(`[ArtImage] ${category.id} / ${styleId} / ${themeId}`);
   // A designed graphic with type on it, so Recraft is told to illustrate
   // rather than photograph. Ignored by the Gemini path.
   //

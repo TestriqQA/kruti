@@ -76,7 +76,12 @@ export function getLastRecraftError(): string | null {
 export async function generateRecraftImageBuffer(
   prompt: string,
   modelKey: RecraftModelKey,
-  opts?: { style?: RecraftStyle; size?: string }
+  opts?: {
+    style?: RecraftStyle;
+    size?: string;
+    /** This call's own error. lastRecraftError is shared by concurrent calls. */
+    onError?: (message: string) => void;
+  }
 ): Promise<{ buffer: Buffer; ext: string; contentType: string } | null> {
   lastRecraftError = null;
 
@@ -84,6 +89,7 @@ export async function generateRecraftImageBuffer(
   if (!token) {
     lastRecraftError = "RECRAFT_API_TOKEN is not set.";
     console.error("[Recraft] no API token configured");
+    opts?.onError?.(lastRecraftError ?? "Image generation failed.");
     return null;
   }
 
@@ -125,6 +131,7 @@ export async function generateRecraftImageBuffer(
       const body = await res.text().catch(() => "");
       lastRecraftError = friendlyRecraftError(res.status, body);
       console.error(`[Recraft] ${model.apiModel} HTTP ${res.status}:`, body.slice(0, 400));
+      opts?.onError?.(lastRecraftError ?? "Image generation failed.");
       return null;
     }
 
@@ -137,6 +144,7 @@ export async function generateRecraftImageBuffer(
     if (!b64) {
       lastRecraftError = "Recraft returned no image data.";
       console.warn(`[Recraft] ${model.apiModel} returned no b64_json`);
+      opts?.onError?.(lastRecraftError ?? "Image generation failed.");
       return null;
     }
 
@@ -151,6 +159,7 @@ export async function generateRecraftImageBuffer(
   } catch (err) {
     lastRecraftError = "Couldn't reach the image service. Please try again.";
     console.error(`[Recraft] ${model.apiModel} failed:`, (err as Error).message);
+    opts?.onError?.(lastRecraftError ?? "Image generation failed.");
     return null;
   }
 }
