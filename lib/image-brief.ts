@@ -265,6 +265,10 @@ function fallbackDesignBrief(
     // from the post id, so a fallback image still gets a real palette and two
     // different posts do not both come out in the default one.
     themeId: undefined,
+    // The text model was unavailable: this brief knows only the title. The
+    // pipelines refuse it rather than spend one of the post's generations on
+    // a card that says nothing the post title does not.
+    degraded: true,
   };
 }
 
@@ -329,7 +333,8 @@ async function getDesignBrief(
           themeId: clampThemeId(parsed.themeId),
           icons: clampLabels(parsed.icons, 5, 24),
           heroIcon: clampHeadline(String(parsed.heroIcon ?? ""), 24),
-          backgroundScene: clampHeadline(String(parsed.backgroundScene ?? ""), 400),
+          // No backgroundScene: a background picture would need the image
+          // model, and images are code-only now.
         };
       }
     } catch (err) {
@@ -386,8 +391,19 @@ export async function getImageBrief(
   category: ImageCategory,
   userProfile?: UserVisualProfile
 ): Promise<ImageBrief> {
-  // Every category is art-directed now. getDesignBrief / getSceneBrief remain
-  // for the code-render fallback path and are no longer the primary route.
+  // Every image is laid out in code now (lib/render-card.tsx), so every brief
+  // is a design brief: headline, supporting line, labels, icons. The
+  // art-directed brief stays reachable as getArtImageBrief() for the dev tools
+  // that still compare image models.
+  return getDesignBrief(post, category, userProfile);
+}
+
+/** The art-directed brief, for dev tooling only (/api/dev/art-prompt, bake-off). */
+export async function getArtImageBrief(
+  post: { title: string; body: string; postType: string },
+  category: ImageCategory,
+  userProfile?: UserVisualProfile
+): Promise<ImageBrief> {
   return getArtBrief(post, category, userProfile);
 }
 
@@ -451,7 +467,7 @@ export async function getCarouselPlan(
               nodes: clampLabels((s as { nodes?: unknown }).nodes, 4, 28),
               icons: clampLabels((s as { icons?: unknown }).icons, 4, 24),
               heroIcon: clampHeadline(String((s as { heroIcon?: unknown }).heroIcon ?? ""), 24),
-              backgroundScene: clampHeadline(String((s as { backgroundScene?: unknown }).backgroundScene ?? ""), 400),
+              // No backgroundScene: slides are code-only, no image model.
             }))
             .filter((s) => !!s.headline)
             .slice(0, count)

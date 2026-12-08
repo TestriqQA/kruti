@@ -15,7 +15,6 @@ import { notFound } from "next/navigation";
 import { getImageCategory } from "@/lib/image-categories";
 import { renderDesignedImage, type DesignBrief } from "@/lib/render-card";
 import { resolveTheme } from "@/lib/image-themes";
-import { generateImageBuffer, buildBackgroundPrompt } from "@/lib/imagen";
 
 export const dynamic = "force-dynamic";
 
@@ -145,12 +144,11 @@ export default async function RenderPreviewPage() {
     SAMPLES.map(async (s, i) => {
       const category = getImageCategory(s.categoryId);
       try {
-        const bgScene = (s.brief as DesignBrief).backgroundScene;
-        const bg = bgScene ? (await generateImageBuffer(buildBackgroundPrompt(bgScene), "2K"))?.buffer : undefined;
+        // Code only, as production is: no generated picture behind the type,
+        // so this page costs nothing to open.
         const buf = await renderDesignedImage({
-          background: bg,
           category,
-          brief: s.brief,
+          brief: { ...s.brief, backgroundScene: undefined },
           seed: `preview-${i}`,
           // Each sample names the palette it is here to show, so look it up
           // rather than letting the seed assign one - otherwise the caption

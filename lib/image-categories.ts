@@ -348,12 +348,55 @@ export function isResolvableImageStyle(raw: string | null | undefined): boolean 
 }
 
 /**
- * Kept for compatibility. Nothing branches on it any more: every style now
- * goes to the image model, and lib/render-card.tsx survives only as the
- * single-image failure fallback.
+ * The styles the code renderer (lib/render-card.tsx) draws well, and so the
+ * only ones offered now. Every image is laid out on the server in code - no
+ * image model, no GPU, $0 per image - by company decision (Dec 2026, cost).
+ *
+ * Each id maps to its own layout in render-card's Layout():
+ *   infographic         -> Infographic (icon tiles)
+ *   quote-card          -> QuoteCard (headline-led, text-heavy, few visuals)
+ *   data-chart          -> StatHero (one big figure)
+ *   flowchart-framework -> Diagram (connected steps)
+ *   mind-map            -> Diagram
+ *   before-after        -> Comparison (two sides)
+ *   playbook-cover      -> Checklist (ticked items)
+ *   social-screenshot   -> SocialCard
+ *   event-banner        -> Banner
+ *
+ * The other ids stay in IMAGE_CATEGORIES because Post.imageStyle already holds
+ * them; CODE_STYLE_FOR maps each one onto the nearest style above.
  */
+export const CODE_RENDER_STYLE_IDS = [
+  "infographic",
+  "quote-card",
+  "data-chart",
+  "flowchart-framework",
+  "mind-map",
+  "before-after",
+  "playbook-cover",
+  "social-screenshot",
+  "event-banner",
+] as const;
+
+const CODE_RENDER_SET = new Set<string>(CODE_RENDER_STYLE_IDS);
+
+/**
+ * Styles that need a picture (photos, cartoons, illustration) and so have no
+ * honest code layout, mapped to the code style that carries the same post
+ * best. Without this they would all fall to render-card's default layout.
+ */
+const CODE_STYLE_FOR: Record<string, string> = {
+  "photorealistic-photo": "quote-card",
+  "meme-humor": "quote-card",
+  "comic-strip": "quote-card",
+  "vector-illustration": "infographic",
+  "isometric-3d": "infographic",
+  "handwritten-sketch": "flowchart-framework",
+  "ui-mockup": "playbook-cover",
+};
+
 export function usesCodeRender(category: ImageCategory): boolean {
-  return category.genApproach !== "realistic-scene" && category.genApproach !== "meme";
+  return CODE_RENDER_SET.has(category.id);
 }
 
 /** Look up a style, mapping legacy ids forward, else the safe default. */
@@ -366,17 +409,24 @@ export function getImageCategory(id: string | null | undefined): ImageCategory {
 }
 
 /**
- * The style the renderer should use. Every style in the list is renderable by
- * both the single-image and the carousel path now, so this is a straight
- * lookup - it stays a separate export because every image route calls it.
+ * The style the renderer should use: the stored style, moved onto its nearest
+ * code-renderable style when the code renderer cannot draw it. Every image
+ * route calls this, so old posts stored as "photorealistic-photo" or
+ * "meme-humor" still get a fitting layout rather than the default one.
  */
 export function resolveImageCategory(id: string | null | undefined): ImageCategory {
-  return getImageCategory(id);
+  const category = getImageCategory(id);
+  const mapped = CODE_STYLE_FOR[category.id];
+  return mapped ? getImageCategory(mapped) : category;
 }
 
-/** Normalise a model-supplied value to a valid style id, else the default. */
+/**
+ * Normalise a model-supplied value to a valid, code-renderable style id, else
+ * the default. New posts are only ever stored with a style we can draw.
+ */
 export function clampImageStyle(raw: unknown): string {
-  return canonicalId(raw as string) ?? DEFAULT_IMAGE_CATEGORY;
+  const id = canonicalId(raw as string) ?? DEFAULT_IMAGE_CATEGORY;
+  return CODE_STYLE_FOR[id] ?? id;
 }
 
 export function getImageCategoryLabel(id: string | null | undefined): string {
@@ -395,10 +445,19 @@ export function getImageCategoryColor(id: string | null | undefined): string {
   return "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300";
 }
 
-/** Grouped "- id: guidance" block injected into the posts prompt so flash can choose. */
+/**
+ * Grouped "- id: guidance" block injected into the posts prompt so flash can
+ * choose. Only code-renderable styles are offered - see CODE_RENDER_STYLE_IDS.
+ */
 export function imageStyleTaxonomyBlock(): string {
-  return IMAGE_CATEGORY_GROUPS.map(({ group, items }) => {
-    const lines = items.map((c) => `- ${c.id}: ${c.briefGuidance}`).join("\n");
-    return `${group}:\n${lines}`;
-  }).join("\n\n");
+  return IMAGE_CATEGORY_GROUPS.map(({ group, items }) => ({
+    group,
+    items: items.filter((c) => CODE_RENDER_SET.has(c.id)),
+  }))
+    .filter(({ items }) => items.length > 0)
+    .map(({ group, items }) => {
+      const lines = items.map((c) => `- ${c.id}: ${c.briefGuidance}`).join("\n");
+      return `${group}:\n${lines}`;
+    })
+    .join("\n\n");
 }

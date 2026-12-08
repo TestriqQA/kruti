@@ -3,7 +3,7 @@ import { put } from "@vercel/blob";
 import { getImageCategory, type ImageCategory } from "@/lib/image-categories";
 import { renderDesignedImage, type DesignBrief } from "@/lib/render-card";
 import { resolveVisualStyle, resolvePageLayout } from "@/lib/image-styles";
-import { assignTheme, assignThemeFrom } from "@/lib/image-themes";
+import { assignTheme, assignThemeFrom, type ImageTheme } from "@/lib/image-themes";
 import {
   generateRecraftImageBuffer,
   getLastRecraftError,
@@ -202,41 +202,34 @@ export async function renderAndStoreDesignedImage(
   opts?: {
     author?: { name?: string | null; headline?: string | null };
     slide?: { index: number; total: number };
-    /** Pre-generated background, for callers that fetch them in parallel. */
-    background?: Buffer | null;
+    /**
+     * The palette. Callers pass one so a regenerate steps to the next colour
+     * and a carousel shares one; without it the post id alone decides, and
+     * every regeneration of a post would come back in the same colours.
+     */
+    theme?: ImageTheme;
   }
 ): Promise<string | null> {
   lastImageGenError = null;
   try {
-    // Hybrid: a generated picture underneath, exact type on top. If the model
-    // fails - quota, safety, a timeout - the layout still renders on a solid
-    // field, so a missing picture costs atmosphere rather than the whole image.
-    let background = opts?.background ?? undefined;
-    if (!background && brief.backgroundScene) {
-      const bg = await generateImageBuffer(buildBackgroundPrompt(brief.backgroundScene), "2K");
-      if (bg) background = bg.buffer;
-      else console.warn(`[RenderCard] ${category.id}: no background, rendering on a solid field`);
-    }
-
+    // Code only: no picture behind the type. A background would need the
+    // image model, and images are rendered on the server for $0 now.
     const buffer = await renderDesignedImage({
       category,
-      brief,
+      brief: { ...brief, backgroundScene: undefined },
       seed: postId,
+      theme: opts?.theme,
       author: opts?.author,
       slide: opts?.slide,
-      background,
     });
-
-    // A failed background must not surface as an error when the image itself
-    // came out fine.
-    lastImageGenError = null;
 
     // Filename shape is load-bearing twice over. lib/usage-analytics.ts recovers
     // an image's generation DATE from the 13-digit epoch embedded here (there is
-    // no event table), and it tells paid from free images by the prefix: a
-    // hybrid called the image model, so it is costed like one ("post-"), while
-    // a pure code render costs nothing ("card-"). Keep both shapes intact.
-    const filename = `${background ? "post" : "card"}-${postId}-${Date.now()}.png`;
+    // no event table), and it tells paid from free images by the prefix: "card-"
+    // is a code render and costs nothing. Carousel slides carry -c<index>, the
+    // shape the model-drawn slides used, so the analytics parse is unchanged.
+    const slideTag = opts?.slide ? `-c${opts.slide.index}` : "";
+    const filename = `card-${postId}${slideTag}-${Date.now()}.png`;
     const blob = await put(`generated/${filename}`, buffer, {
       access: "public",
       contentType: "image/png",
@@ -257,23 +250,22 @@ export type CarouselRenderEvent = {
   status: "start" | "done" | "error";
   url?: string;
   message?: string;
-  /** The exact prompt sent to the image model for this slide. */
+  /** Kept for the event shape; code-rendered slides have no model prompt. */
   prompt?: string;
 };
 
 /**
  * Render a cohesive carousel from a plan: one code-rendered slide per entry,
- * every one on the plan's single shared theme, each carrying a position
- * indicator so the set visibly belongs together.
+ * every one on a single shared palette, each carrying a position indicator so
+ * the set visibly belongs together. $0 and ~200ms a slide - no image model.
  *
- * Every slide is drawn whole by the image model - type, colour and artwork
- * together - rather than laid out in code over a generated backdrop. One
- * style and one palette are resolved once and handed to every slide, which is
- * what keeps four separately generated pictures reading as one deck.
+ * Slides use the infographic layout whatever the post's style: a deck is a
+ * sequence of points (hook, points with labels, takeaway), and the layouts
+ * built around one piece of text - quote, stat, screenshot - have nothing to
+ * show on a slide made of a headline and labels. The palette still follows the
+ * post's style, so the deck and the post's single image belong together.
  *
- * In PARALLEL. Each call runs tens of seconds and the route has 60; four in
- * sequence would not finish. A slide that fails is reported and skipped - a
- * short carousel beats none.
+ * Sequential: each render is fast, and it keeps slide uploads in order.
  */
 export async function renderCarouselFromPlan(
   plan: { themeId?: string; slides: DesignBrief[] },
@@ -283,79 +275,26 @@ export async function renderCarouselFromPlan(
 ): Promise<string[]> {
   const total = plan.slides.length;
 
-  // Resolved once, from the plan and the post - never per slide. A per-slide
-  // resolve would hand each one a different palette and the set would stop
-  // looking like a set.
+  // Resolved once, never per slide: a per-slide palette breaks the set.
   // Offset 0 here, and the single-image path starts at 1, so a post's deck
-  // and its standalone image can never open on the same palette - they used
-  // to, because the first single image had no history to offset by.
+  // and its standalone image never open on the same palette.
   const theme = assignThemeFrom(category.paletteFamilies, postId, 0);
-  // The register comes from the post's own chosen style, not from a hash of
-  // the id. This path used to pin category to "infographic" and leave the
-  // style and layout undefined, so a carousel ignored Post.imageStyle
-  // completely and every deck was an infographic whatever the post was.
-  const style = resolveVisualStyle(category.visualStyle, postId);
-  const layout = resolvePageLayout(undefined, postId);
-  // Every slide at one resolution, from IMAGE_SIZE. At 4K this is the path to
-  // watch: the slides below go out in parallel under maxDuration = 60.
-  const size = resolveImageSize();
+  const slideCategory = getImageCategory("infographic");
 
   plan.slides.forEach((_, i) => onSlideEvent?.({ index: i, status: "start" }));
 
-  const results = await Promise.all(
-    plan.slides.map(async (slide, i) => {
-      try {
-        const prompt = buildArtImagePrompt({
-          scene:
-            slide.backgroundScene ||
-            `A clear, concrete scene representing: ${slide.headline || slide.bodyText || ""}`,
-          headline: slide.headline ?? "",
-          subhead: slide.subheadline,
-          labels: labelsFor(style.textLoad, slide.nodes),
-          layoutDirection: layout.direction,
-          styleDirection: style.direction,
-          styleName: style.name,
-          textLoad: style.textLoad,
-          palette: { phrase: theme.palettePhrase, mode: theme.mode },
-          formatLabel: category.label,
-          formatDirection: category.imageDirection,
-          slide: { index: i, total },
-        });
-
-        // Re-emitted as a `start` carrying the prompt. The burst above fires
-        // before any prompt exists, so this is the first moment the caller can
-        // be told what this slide actually asks the model for. Consumers merge
-        // by index, so this updates the row rather than adding one.
-        onSlideEvent?.({ index: i, status: "start", prompt });
-
-        const res = await generateImageBuffer(prompt, size, {
-          style: "digital_illustration",
-        });
-        if (!res) return { i, url: null as string | null };
-
-        const blob = await put(
-          `generated/post-${postId}-c${i}-${Date.now()}.${res.ext}`,
-          res.buffer,
-          { access: "public", contentType: res.contentType }
-        );
-        return { i, url: blob.url };
-      } catch (err) {
-        console.error(`[Carousel] slide ${i} failed:`, (err as Error).message);
-        return { i, url: null as string | null };
-      }
-    })
-  );
-
-  // Emitted in slide order rather than completion order, so the progress list
-  // fills top to bottom however the parallel calls happen to land.
   const urls: string[] = [];
-  for (const r of results.sort((a, b) => a.i - b.i)) {
-    if (r.url) {
-      urls.push(r.url);
-      onSlideEvent?.({ index: r.i, status: "done", url: r.url });
+  for (let i = 0; i < total; i++) {
+    const url = await renderAndStoreDesignedImage(slideCategory, plan.slides[i], postId, {
+      slide: { index: i, total },
+      theme,
+    });
+    if (url) {
+      urls.push(url);
+      onSlideEvent?.({ index: i, status: "done", url });
     } else {
       onSlideEvent?.({
-        index: r.i,
+        index: i,
         status: "error",
         message: lastImageGenError || "Slide could not be built",
       });

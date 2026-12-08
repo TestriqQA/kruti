@@ -1,12 +1,12 @@
 import { prisma } from "@/lib/prisma";
-import { generateAndStoreArtImage } from "@/lib/imagen";
-import { getImageBrief } from "@/lib/image-brief";
+import { renderAndStoreDesignedImage } from "@/lib/imagen";
+import { assignThemeFrom } from "@/lib/image-themes";
+import { getImageBrief, describeDesignBrief } from "@/lib/image-brief";
 import { resolveImageCategory } from "@/lib/image-categories";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
-import { PREVIEW_TOOLS_ENABLED } from "@/lib/preview-tools";
 
 /**
  * The bulk image pipeline, shared by the website and the mobile API.
@@ -124,7 +124,8 @@ export async function runBulkImageGeneration(
   const errors: string[] = [];
   const images: { id: string; imageUrl: string }[] = [];
 
-  // Sequential on purpose - the image API rate-limits hard under parallel load.
+  // Sequential: each post makes one text-model call for its brief, and a burst
+  // of ten in parallel would trip that API's rate limit.
   for (let i = 0; i < posts.length; i++) {
     const post = posts[i];
     const base = { type: "post", index: i, id: post.id, title: post.title };
@@ -153,43 +154,36 @@ export async function runBulkImageGeneration(
         category,
         userVisualProfile
       );
+
+      // The text model was unavailable, so this brief knows only the title.
+      // Skip the post rather than spend its generation on an empty card.
+      if (brief.degraded) {
+        errors.push(post.id);
+        send({
+          ...base,
+          status: "error",
+          message: "AI is temporarily unavailable, so this post was skipped - please try again shortly.",
+        });
+        continue;
+      }
+
       send({
         ...base,
         status: "rendering",
         category: category.label,
         headline: brief.headline || brief.bodyText || "",
-        visual: brief.visual,
-        renderer: "image-model",
+        renderer: "code-renderer",
       });
 
-      // Every category is drawn whole by the model, the same way the single
-      // image and carousel paths do it. This branched to a satori layout for
-      // 12 of the 17 categories, so a bulk-generated post looked like it came
-      // from a different product than one generated from the editor.
-      const imageUrl = await generateAndStoreArtImage(brief, post.id, category, {
-        // One seed for the whole run, plus this image's place in it: a bulk
-        // batch then comes out in consecutive palettes rather than whatever
-        // each id happens to hash to. The route caps a run at 10 posts and
-        // there are 10 palettes, so every image in a run differs.
-        themeSeed: posts[0].id,
-        themeOffset: i,
-        // Re-sends the rendering event once the prompt exists. It repeats the
-        // descriptive fields because the client recomputes the row's detail
-        // line from them; dropping them would blank the headline mid-render.
-        //
-        // Left off entirely in production, so no second event goes out at all.
-        onPrompt: PREVIEW_TOOLS_ENABLED
-          ? (prompt) =>
-              send({
-                ...base,
-                status: "rendering",
-                category: category.label,
-                headline: brief.headline || brief.bodyText || "",
-                visual: brief.visual,
-                renderer: "image-model",
-                prompt,
-              })
-          : undefined,
+      // Laid out in code on the server - no image model, $0 - the same way the
+      // editor and the carousel do it now.
+      const imageUrl = await renderAndStoreDesignedImage(category, brief, post.id, {
+        author: { name: post.plan.user.name, headline: post.plan.user.headline },
+        // One seed for the whole run, plus this image's place in it: a batch
+        // comes out in consecutive palettes instead of wherever each id hashes.
+        // A style's pool is 8 palettes and a run can be 10, so two images in a
+        // long run may share a palette.
+        theme: assignThemeFrom(category.paletteFamilies, posts[0].id, i),
       });
 
       // This post's image exists but has not been charged for yet, so a
@@ -201,9 +195,7 @@ export async function runBulkImageGeneration(
           where: { id: post.id },
           data: {
             imageUrl,
-            imagePrompt: `[${category.label}] ${brief.headline || brief.bodyText || ""} - ${
-              brief.visual ?? ""
-            }`,
+            imagePrompt: describeDesignBrief(category, brief),
             imageGenCount: post.imageGenCount + 1,
           },
         });
