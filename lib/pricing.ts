@@ -98,6 +98,10 @@ export const NB21_LITE_USD_1K = 0.0336;
 export const RECRAFT_V3_USD = 0.04;
 export const RECRAFT_V41_FLASH_USD = 0.007;
 
+// Z-Image Turbo on fal.ai: $0.005 per megapixel, drawn at 1024x1024 (1.05 MP).
+// Duplicated in lib/fal.ts next to the request that sets the size; change both.
+export const Z_IMAGE_TURBO_USD = 0.0052;
+
 /**
  * Cost (USD) of generating one image at the given resolution.
  *
@@ -112,8 +116,10 @@ export function imageCostUsd(
     | "gemini-2.1"
     | "gemini-lite"
     | "recraft-v3"
-    | "recraft-v4.1-flash" = "gemini"
+    | "recraft-v4.1-flash"
+    | "z-image-turbo" = "gemini"
 ): number {
+  if (provider === "z-image-turbo") return Z_IMAGE_TURBO_USD;
   if (provider === "recraft-v3") return RECRAFT_V3_USD;
   if (provider === "recraft-v4.1-flash") return RECRAFT_V41_FLASH_USD;
   if (provider === "gemini-lite") return NB21_LITE_USD_1K; // 1K only
