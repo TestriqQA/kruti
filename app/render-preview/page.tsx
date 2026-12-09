@@ -221,6 +221,44 @@ const SAMPLES: Array<{ categoryId: string; brief: DesignBrief; slide?: { index: 
     },
     slide: { index: 3, total: 4 },
   },
+  // Scripts Inter cannot draw. These go through the fallback fonts in
+  // lib/og-fonts.ts: Hindi conjuncts and matras must join, emoji must come out
+  // as line icons, and the rupee sign must not be a box.
+  {
+    categoryId: "infographic",
+    brief: {
+      themeId: "ember",
+      headline: "टीम क्यों धीमी होती है",
+      subheadline: "हर तिमाही चुपचाप खो जाने वाले तीन हफ़्ते",
+      nodes: ["अस्पष्ट ज़िम्मेदारी", "छुपी निर्भरता", "समीक्षा की कतार"],
+      icons: ["team", "branch", "time"],
+      notes: [
+        "कोई तय नहीं करता कि फ़ैसला किसका है",
+        "टीमें एक-दूसरे का इंतज़ार करती हैं",
+        "पूरा काम दिनों तक रिव्यू में पड़ा रहता है",
+      ],
+      heroIcon: "team",
+      cards: ["कम हैंडऑफ़", "साफ़ मालिक"],
+    },
+  },
+  {
+    categoryId: "social-screenshot",
+    brief: {
+      themeId: "arctic",
+      headline: "On launch day",
+      subheadline: "1 hour ago",
+      bodyText: "We crossed ₹10 lakh MRR today 🎉 Took 14 months ❤️, 3 pivots ✔️ and one very patient team 🙏 Next stop: ₹1 crore 🚀",
+    },
+  },
+  {
+    categoryId: "quote-card",
+    brief: {
+      themeId: "ink",
+      headline: "काम छोटा, असर बड़ा ✅",
+      subheadline: "Hinglish mein ek seekh",
+      bodyText: "Har हफ़्ते ek चीज़ ship karo. Perfect plan se behtar hai ek working step.",
+    },
+  },
 ];
 
 export default async function RenderPreviewPage() {
