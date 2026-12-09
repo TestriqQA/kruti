@@ -7,6 +7,7 @@ import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
+import { appendImageHistory } from "@/lib/image-history";
 
 /**
  * The bulk image pipeline, shared by the website and the mobile API.
@@ -74,12 +75,14 @@ export async function runBulkImageGeneration(
   });
   const isAdmin = user?.role === "admin";
 
-  // Only posts the user owns, without an image, still inside the per-post cap.
+  // Only posts the user owns, without an image or an uploaded PDF (an image
+  // would silently replace the PDF on publish), still inside the per-post cap.
   const posts = await prisma.post.findMany({
     where: {
       id: { in: postIds },
       plan: { userId },
       imageUrl: null,
+      documentUrl: null,
       ...(isAdmin ? {} : { imageGenCount: { lt: IMAGE_GEN_LIMIT_PER_POST } }),
     },
     include: {
@@ -191,14 +194,30 @@ export async function runBulkImageGeneration(
       if (stopIfCancelled(signal, send)) return;
 
       if (imageUrl) {
-        await prisma.post.update({
+        // Re-read the history now: the post row was loaded before a render
+        // loop that can run for a minute, and an editor generation in that
+        // time would otherwise be dropped from the history by this write.
+        const fresh = await prisma.post.findUnique({
           where: { id: post.id },
+          select: { imageHistory: true },
+        });
+        // Conditional write: if the editor gave this post an image or a PDF
+        // while the batch was rendering, the user's choice wins and this
+        // image is dropped (the orphan cleanup removes the blob).
+        const saved = await prisma.post.updateMany({
+          where: { id: post.id, imageUrl: null, documentUrl: null },
           data: {
             imageUrl,
             imagePrompt: describeDesignBrief(category, brief),
-            imageGenCount: post.imageGenCount + 1,
+            imageGenCount: { increment: 1 },
+            // Same as the editor path: every generation stays restorable
+            imageHistory: appendImageHistory(fresh?.imageHistory ?? post.imageHistory, [imageUrl]),
           },
         });
+        if (saved.count === 0) {
+          send({ ...base, status: "skipped", message: "This post got an image while the batch was running" });
+          continue;
+        }
         images.push({ id: post.id, imageUrl });
         generated++;
         send({ ...base, status: "done", url: imageUrl });

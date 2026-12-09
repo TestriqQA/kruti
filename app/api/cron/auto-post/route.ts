@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runAutoPost } from "@/lib/scheduler";
+import { isAuthorizedCron } from "@/lib/cron-auth";
 
 export const maxDuration = 60; // Allow up to 60s for processing multiple posts
 
 export async function GET(req: NextRequest) {
-  // Verify Vercel Cron secret
-  const authHeader = req.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  // Verify the cron secret (refuses everything when CRON_SECRET is unset)
+  if (!isAuthorizedCron(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

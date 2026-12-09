@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { verifyWebhookSignature } from "@/lib/razorpay";
+import { razorpay, verifyWebhookSignature } from "@/lib/razorpay";
 import { startOfCycle } from "@/lib/post-quota";
 
 /**
@@ -39,17 +39,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  // Replay protection: reject webhooks older than 5 minutes
-  if (payload.created_at) {
-    const ageMs = Date.now() - payload.created_at * 1000;
-    if (ageMs > 5 * 60 * 1000) {
-      console.warn("Razorpay webhook rejected - too old:", ageMs, "ms");
-      return NextResponse.json({ error: "Webhook expired" }, { status: 400 });
-    }
-  }
-
-  const event = payload.event;
-  const subEntity = payload.payload?.subscription?.entity;
+  let event = payload.event;
+  let subEntity = payload.payload?.subscription?.entity;
 
   if (!subEntity?.id) {
     // Not a subscription event we handle
@@ -57,6 +48,39 @@ export async function POST(req: NextRequest) {
   }
 
   const razorpaySubscriptionId = subEntity.id;
+
+  // Late deliveries. This used to answer anything older than 5 minutes with a
+  // 400 - but Razorpay RETRIES failed deliveries for up to a day, so one
+  // outage or slow deploy meant a payment (charged / activated) was rejected
+  // for good and the user stayed locked out after paying.
+  //
+  // A late event is still signed, so it is genuine - the only risk is that it
+  // is stale (an old "activated" arriving after a cancel). So it is not
+  // applied as sent: the subscription's live state is read from Razorpay and
+  // that is applied instead. A stale replay then can only ever restate the
+  // truth. If Razorpay cannot be reached, answer 500 so it retries later.
+  let isLate = false;
+  if (payload.created_at) {
+    const ageMs = Date.now() - payload.created_at * 1000;
+    if (ageMs > 5 * 60 * 1000) {
+      isLate = true;
+      try {
+        const live = (await razorpay.subscriptions.fetch(
+          razorpaySubscriptionId
+        )) as unknown as RazorpaySubscriptionEntity;
+        const liveEvent = eventForLiveStatus(live?.status);
+        console.warn(
+          `Razorpay webhook ${event} arrived late (${Math.round(ageMs / 1000)}s) - applying live status "${live?.status}" instead`
+        );
+        if (!liveEvent) return NextResponse.json({ received: true });
+        event = liveEvent;
+        subEntity = { ...live, id: razorpaySubscriptionId };
+      } catch (err) {
+        console.error("Razorpay webhook: could not fetch live subscription for a late event:", err);
+        return NextResponse.json({ error: "Could not verify late webhook" }, { status: 500 });
+      }
+    }
+  }
 
   try {
     switch (event) {
@@ -81,9 +105,15 @@ export async function POST(req: NextRequest) {
         // Each branch is written as a positive condition on purpose: NOT(...)
         // over a nullable column is SQL-unknown rather than true, and a
         // trialing row - the case this exists for - has no currentPeriodEnd.
+        // A cancel-at-period-end subscription is still "active" at Razorpay,
+        // so a late event must not turn the user's cancel_pending back into
+        // active. A fresh activated/charged event is applied as before.
+        const keepCancelPending = isLate ? { status: { not: "cancel_pending" } } : {};
+
         await prisma.subscription.updateMany({
           where: {
             razorpaySubscriptionId,
+            ...keepCancelPending,
             OR: [
               { status: { not: "active" } },
               ...(currentPeriodEnd
@@ -106,7 +136,7 @@ export async function POST(req: NextRequest) {
         // cycle; its status and period are still kept current, and only its
         // counter is left alone.
         await prisma.subscription.updateMany({
-          where: { razorpaySubscriptionId },
+          where: { razorpaySubscriptionId, ...keepCancelPending },
           data: {
             status: "active",
             ...(currentPeriodEnd && { currentPeriodEnd }),
@@ -157,6 +187,28 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ received: true });
+}
+
+/**
+ * The webhook event a subscription's live Razorpay status corresponds to.
+ * "created" / "authenticated" (trial mandate set up, not yet charged) and
+ * "paused" have no handler here, so a late event for them changes nothing.
+ */
+function eventForLiveStatus(status: string | undefined): string | null {
+  switch (status) {
+    case "active":
+      return "subscription.activated";
+    case "pending":
+      return "subscription.pending";
+    case "halted":
+      return "subscription.halted";
+    case "cancelled":
+    case "completed":
+    case "expired":
+      return "subscription.cancelled";
+    default:
+      return null;
+  }
 }
 
 // ── Type for Razorpay subscription entity ───────────────────────────────────

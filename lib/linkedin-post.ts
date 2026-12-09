@@ -50,6 +50,8 @@ export interface LinkedInPostResult {
  * raw body is the fallback. Capped at 300 characters because the body can be a
  * long trace, and collapsed to one line so it fits a toast.
  */
+const DUPLICATE_MESSAGE = "This post is already on LinkedIn - LinkedIn refused it as a duplicate.";
+
 function describeLinkedInError(status: number, errText: string): {
   error: string;
   linkedinStatus: number;
@@ -74,8 +76,8 @@ function describeLinkedInError(status: number, errText: string): {
   const message =
     status === 403
       ? "LinkedIn refused the post. The posting permission is missing or was withdrawn - sign out and sign in again to grant it."
-      : status === 422
-        ? "This post is already on LinkedIn - LinkedIn refused it as a duplicate."
+      : isDuplicateRefusal(status, errText)
+        ? DUPLICATE_MESSAGE
         : status === 429
           ? "LinkedIn is rate limiting this account. Wait a while before trying again."
           : status >= 500
@@ -90,6 +92,44 @@ function describeLinkedInError(status: number, errText: string): {
     linkedinMessage: detail || undefined,
   };
 }
+
+/**
+ * LinkedIn answers a duplicate with the urn of the share it already has:
+ * "Content is a duplicate of urn:li:share:7528730858439127040". Both the
+ * legacy ugcPosts API and the versioned /rest/posts API do this. (The old
+ * pattern here was `:d+` - a literal "d" - so it never matched a real urn.)
+ */
+function isDuplicateRefusal(status: number, errText: string): boolean {
+  return status === 422 && /duplicate/i.test(errText ?? "");
+}
+
+function findDuplicateUrn(status: number, errText: string): string | undefined {
+  if (status !== 422) return undefined;
+  return errText.match(/urn:li:(?:share|ugcPost):\d+/)?.[0];
+}
+
+/**
+ * May a failed document post be retried as a different (text-only or
+ * single-image) post? Only when LinkedIn gave a definite "no" that cannot
+ * mean the document post was created anyway. A 429 or 5xx, a duplicate, a
+ * revoked token, or no answer at all (network error, timeout) can each hide a
+ * post LinkedIn did create - falling back then puts the same text on the
+ * member's feed twice. So the fallback is an allow-list of refusals that
+ * mean "nothing was created": a malformed or oversized request, and a 422
+ * validation refusal that is not about a duplicate. A 422 that says
+ * "duplicate" never falls back, even when no urn could be read from it.
+ */
+function canFallBackFrom(result: LinkedInPostResult): boolean {
+  if (result.success || result.requiresReauth || result.duplicateOf) return false;
+  const status = result.linkedinStatus;
+  if (status === undefined) return false;
+  // describeLinkedInError read the full body and set DUPLICATE_MESSAGE when it
+  // mentions a duplicate (linkedinMessage is cut to 300 chars, so not that).
+  if (status === 422) return result.error !== DUPLICATE_MESSAGE;
+  return FALLBACK_SAFE_STATUSES.has(status);
+}
+
+const FALLBACK_SAFE_STATUSES = new Set([400, 403, 404, 413, 415]);
 
 export async function postToLinkedIn(
   userId: string,
@@ -220,49 +260,53 @@ export async function postToLinkedIn(
     // ugcPosts DOCUMENT recipe is not permitted for this app (the v2 assets
     // registerUpload returns 403 for feedshare-document), which used to silently
     // drop the PDF and fall back.
+    // Only the upload is inside the try: a failure there means no post exists
+    // yet, so the text-only fallback below is safe. The post call itself is
+    // outside it - see canFallBackFrom.
+    let documentUrn: string | null = null;
     try {
-      const documentUrn = await uploadDocumentToLinkedIn(accessToken, linkedinId, docUrl);
-      if (documentUrn) {
-        const result = await createDocumentPost(
-          accessToken,
-          linkedinId,
-          fullText,
-          documentUrn,
-          post.documentName || "Document"
-        );
-        if (result.success || result.requiresReauth) return result;
-        // Non-auth post failure → fall through and publish the text-only post below.
-      }
+      documentUrn = await uploadDocumentToLinkedIn(accessToken, linkedinId, docUrl);
     } catch (docErr) {
       console.error("Document upload to LinkedIn failed, posting without document:", docErr);
+    }
+    if (documentUrn) {
+      const result = await createDocumentPost(
+        accessToken,
+        linkedinId,
+        fullText,
+        documentUrn,
+        post.documentName || "Document"
+      );
+      if (!canFallBackFrom(result)) return result;
+      // Definite refusal of the document post → publish the text-only post below.
     }
   } else if (carousel.length > 1) {
     // Multiple images → publish as a swipeable PDF carousel document via the
     // versioned Documents + Posts APIs (ugcPosts cannot reference document URNs).
+    let documentUrn: string | null = null;
     try {
       const pdfBytes = await imagesToPdf(carousel);
-      const documentUrn = pdfBytes
+      documentUrn = pdfBytes
         ? await uploadDocumentBufferToLinkedIn(accessToken, linkedinId, pdfBytes)
         : null;
-      if (documentUrn) {
-        const result = await createDocumentPost(
-          accessToken,
-          linkedinId,
-          fullText,
-          documentUrn,
-          cleanInline(post.title) || "Carousel"
-        );
-        if (result.success || result.requiresReauth) return result;
-      }
-      // PDF build, upload, or post failed → at least post the first image.
-      await attachSingleImage(carousel[0]);
     } catch (carErr) {
-      console.error("Carousel document post failed, falling back to a single image:", carErr);
-      try {
-        await attachSingleImage(carousel[0]);
-      } catch (fallbackErr) {
-        console.error("Single-image fallback also failed:", fallbackErr);
-      }
+      console.error("Carousel PDF build/upload failed, falling back to a single image:", carErr);
+    }
+    if (documentUrn) {
+      const result = await createDocumentPost(
+        accessToken,
+        linkedinId,
+        fullText,
+        documentUrn,
+        cleanInline(post.title) || "Carousel"
+      );
+      if (!canFallBackFrom(result)) return result;
+    }
+    // PDF build or upload failed, or a definite refusal → at least post the first image.
+    try {
+      await attachSingleImage(carousel[0]);
+    } catch (fallbackErr) {
+      console.error("Single-image fallback also failed:", fallbackErr);
     }
   } else if (singleImage) {
     try {
@@ -305,8 +349,7 @@ export async function postToLinkedIn(
     // lets the caller reconcile instead of leaving the user to retry
     // something that can never succeed - and it was those retries that got
     // the account blocked with a 429 "UGC action was blocked".
-    const duplicateOf =
-      res.status === 422 ? errText.match(/urn:li:(?:share|ugcPost):d+/)?.[0] : undefined;
+    const duplicateOf = findDuplicateUrn(res.status, errText);
 
     return { success: false, duplicateOf, ...describeLinkedInError(res.status, errText) };
   }
@@ -505,28 +548,39 @@ async function createDocumentPost(
   documentUrn: string,
   title: string
 ): Promise<LinkedInPostResult> {
-  const res = await fetch("https://api.linkedin.com/rest/posts", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-      "X-Restli-Protocol-Version": "2.0.0",
-      "LinkedIn-Version": LINKEDIN_VERSION,
-    },
-    body: JSON.stringify({
-      author: `urn:li:person:${linkedinId}`,
-      commentary: escapeLittleText(commentary),
-      visibility: "PUBLIC",
-      distribution: {
-        feedDistribution: "MAIN_FEED",
-        targetEntities: [],
-        thirdPartyDistributionChannels: [],
+  let res: Response;
+  try {
+    res = await fetch("https://api.linkedin.com/rest/posts", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        "X-Restli-Protocol-Version": "2.0.0",
+        "LinkedIn-Version": LINKEDIN_VERSION,
       },
-      content: { media: { title, id: documentUrn } },
-      lifecycleState: "PUBLISHED",
-      isReshareDisabledByAuthor: false,
-    }),
-  });
+      body: JSON.stringify({
+        author: `urn:li:person:${linkedinId}`,
+        commentary: escapeLittleText(commentary),
+        visibility: "PUBLIC",
+        distribution: {
+          feedDistribution: "MAIN_FEED",
+          targetEntities: [],
+          thirdPartyDistributionChannels: [],
+        },
+        content: { media: { title, id: documentUrn } },
+        lifecycleState: "PUBLISHED",
+        isReshareDisabledByAuthor: false,
+      }),
+    });
+  } catch (err) {
+    // No answer: LinkedIn may or may not have created the post. No
+    // linkedinStatus, so the caller does not fall back to a second post.
+    console.error("LinkedIn document post request failed:", err);
+    return {
+      success: false,
+      error: "Couldn't reach LinkedIn to publish the post. Check LinkedIn before trying again - it may already be live.",
+    };
+  }
 
   if (!res.ok) {
     const errText = await res.text();
@@ -539,7 +593,8 @@ async function createDocumentPost(
         linkedinStatus: 401,
       };
     }
-    return { success: false, ...describeLinkedInError(res.status, errText) };
+    const duplicateOf = findDuplicateUrn(res.status, errText);
+    return { success: false, duplicateOf, ...describeLinkedInError(res.status, errText) };
   }
 
   // 201 Created - the post URN arrives in the x-restli-id response header. If it is
