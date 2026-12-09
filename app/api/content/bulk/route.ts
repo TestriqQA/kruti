@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
+import { notPublishingNow } from "@/lib/publish-lock";
 
 // POST /api/content/bulk
 // Body: { action: "schedule-time" | "status" | "delete", postIds: string[], time?: string, status?: string }
@@ -78,8 +79,9 @@ export async function POST(req: NextRequest) {
       }
       const [hours, minutes] = time.split(":").map(Number);
 
-      // Update each post individually to preserve its existing date
-      await prisma.$transaction(
+      // Update each post individually to preserve its existing date. A post a
+      // publish is holding right now is skipped (lib/publish-lock.ts).
+      const results = await prisma.$transaction(
         posts.map((p) => {
           let newScheduledAt: Date;
           if (p.scheduledAt) {
@@ -91,14 +93,15 @@ export async function POST(req: NextRequest) {
             newScheduledAt.setDate(newScheduledAt.getDate() + 1);
           }
           newScheduledAt.setHours(hours, minutes, 0, 0);
-          return prisma.post.update({
-            where: { id: p.id },
+          return prisma.post.updateMany({
+            where: { id: p.id, ...notPublishingNow() },
             // Re-arming starts the post fresh - see the PATCH route (postError / retry backoff).
             data: { scheduledAt: newScheduledAt, status: "ready", postError: null },
           });
         })
       );
-      return NextResponse.json({ updated: posts.length });
+      const updated = results.reduce((n, r) => n + r.count, 0);
+      return NextResponse.json({ updated, skippedPublishing: posts.length - updated });
     }
 
     case "status": {
@@ -106,14 +109,15 @@ export async function POST(req: NextRequest) {
       if (!status || !allowed.includes(status)) {
         return NextResponse.json({ error: "status must be draft, ready, or published" }, { status: 400 });
       }
-      await prisma.post.updateMany({
+      const result = await prisma.post.updateMany({
         where: {
           id: { in: validIds },
           postedToLinkedIn: false,
+          ...notPublishingNow(),
         },
         data: { status, postError: null },
       });
-      return NextResponse.json({ updated: validIds.length });
+      return NextResponse.json({ updated: result.count });
     }
 
     case "delete": {

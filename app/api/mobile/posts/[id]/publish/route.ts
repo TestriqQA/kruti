@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { postToLinkedIn } from "@/lib/linkedin-post";
+import { notPublishingNow } from "@/lib/publish-lock";
 
 export const maxDuration = 60;
 
@@ -37,7 +38,8 @@ export async function POST(
 
   // Atomic claim so the cron and a manual tap can't double-post.
   const claim = await prisma.post.updateMany({
-    where: { id: post.id, postedToLinkedIn: false, status: { not: "publishing" } },
+    // notPublishingNow: a lock left by a killed run expires (lib/publish-lock.ts)
+    where: { id: post.id, postedToLinkedIn: false, ...notPublishingNow() },
     data: { status: "publishing" },
   });
   if (claim.count === 0)
