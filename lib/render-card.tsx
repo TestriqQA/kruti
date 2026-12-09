@@ -1731,6 +1731,8 @@ export async function renderDesignedImage(opts: RenderOptions): Promise<Buffer> 
     {
       width: IMAGE_SIZE,
       height: IMAGE_SIZE,
+      // Inter, then Hindi and emoji fallbacks (see lib/og-fonts.ts for why they
+      // are not loaded lazily through loadAdditionalAsset).
       fonts: getRenderFonts(),
       // Glyphs become <path> data, so the SVG below needs no font support from
       // the rasteriser and renders identically on every platform.

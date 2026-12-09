@@ -25,6 +25,8 @@ const nextConfig = {
      */
     outputFileTracingIncludes: {
       "/api/generate/**": ["./lib/fonts/**"],
+      // The mobile app renders images through the same lib/render-card.tsx.
+      "/api/mobile/**": ["./lib/fonts/**"],
     },
   },
   /**
