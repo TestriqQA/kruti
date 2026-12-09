@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useState, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/utils";
 import { StatCard, Pill, StatusBadge } from "@/components/dashboard/bits";
 import { postScheduleKind, type PostScheduleKind } from "@/lib/post-schedule";
@@ -34,6 +35,7 @@ interface Props {
 
 export default function CalendarClient({ posts: initialPosts, userTimezone = "Asia/Kolkata" }: Props) {
   const router = useRouter();
+  const { toast } = useToast();
   const [posts, setPosts] = useState(initialPosts);
   // useState only seeds on the FIRST render, so without this the calendar ignores
   // every later router.refresh() - newly generated posts wouldn't appear until a
@@ -101,22 +103,33 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
     setRescheduling(true);
     setDragPostId(null);
 
+    const revert = () =>
+      setPosts((prev) =>
+        prev.map((p) => p.id === post.id ? { ...p, scheduledAt: post.scheduledAt } : p)
+      );
+
     try {
-      await fetch(`/api/content/${post.id}`, {
+      const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scheduledAt: newUtc.toISOString() }),
       });
+      // A refused move (the post is being published right now, the profile is
+      // incomplete, ...) used to be ignored: the card stayed on the new day
+      // until a refresh, though nothing had changed. Put it back and say why.
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        revert();
+        toast(data.error || "Could not move this post. Nothing was changed.", "error");
+      }
       router.refresh();
     } catch {
-      // Revert on failure
-      setPosts((prev) =>
-        prev.map((p) => p.id === post.id ? { ...p, scheduledAt: post.scheduledAt } : p)
-      );
+      revert();
+      toast("Could not reach the server. Nothing was changed.", "error");
     } finally {
       setRescheduling(false);
     }
-  }, [dragPostId, posts, userTimezone, router]);
+  }, [dragPostId, posts, userTimezone, router, toast]);
 
   // Group posts by week for list view
   function groupByWeek() {
