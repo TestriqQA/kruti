@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { postToLinkedIn } from "@/lib/linkedin-post";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { notPublishingNow } from "@/lib/publish-lock";
 
 // Publishing fetches the image from Blob and uploads it to LinkedIn, so it is
 // bounded by media size, not by our own work. The mobile route and the cron
@@ -82,7 +83,8 @@ export async function POST(req: NextRequest) {
   // clicks a second apart both read postedToLinkedIn: false and both publish,
   // putting the post on LinkedIn twice.
   const claim = await prisma.post.updateMany({
-    where: { id: post.id, postedToLinkedIn: false, status: { not: "publishing" } },
+    // notPublishingNow: a lock left by a killed run expires (lib/publish-lock.ts)
+    where: { id: post.id, postedToLinkedIn: false, ...notPublishingNow() },
     data: { status: "publishing" },
   });
   if (claim.count === 0) {
@@ -91,6 +93,14 @@ export async function POST(req: NextRequest) {
       { status: 409 }
     );
   }
+
+  // What the post goes back to if this attempt fails. "published" becomes
+  // "ready" (see below), and so does "publishing": the claim may have taken
+  // over a lock a killed run left behind, and writing "publishing" back would
+  // lock the post again with nobody publishing it - and the cron, which only
+  // claims "ready", would never retry it.
+  const releaseStatus =
+    post.status === "published" || post.status === "publishing" ? "ready" : post.status;
 
   // Parsed defensively: a malformed carouselImages used to throw here, 500 the
   // route before LinkedIn was ever called, and leave the claim above set.
@@ -126,7 +136,7 @@ export async function POST(req: NextRequest) {
     console.error(`[publish] post ${post.id} user ${session.user.id} threw:`, message);
     await prisma.post.update({
       where: { id: post.id },
-      data: { status: post.status, postError: message.slice(0, 500) },
+      data: { status: releaseStatus, postError: message.slice(0, 500) },
     });
     return NextResponse.json(
       { success: false, error: `Publishing failed before it reached LinkedIn: ${message.slice(0, 200)}` },
@@ -159,7 +169,7 @@ export async function POST(req: NextRequest) {
   // before the attempt - and keeping it there on failure hid the failure
   // completely: nothing retries the post, and nobody can tell it never went out.
   // Anything else the post was (draft, ready) is left alone.
-  const statusOnFailure = post.status === "published" ? "ready" : post.status;
+  const statusOnFailure = releaseStatus;
 
   const updated = await prisma.post.update({
     where: { id: postId },

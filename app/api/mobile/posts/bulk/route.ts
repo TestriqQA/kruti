@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { notPublishingNow } from "@/lib/publish-lock";
 
 export async function POST(req: NextRequest) {
   const userId = await getMobileUserId(req);
@@ -53,7 +54,8 @@ export async function POST(req: NextRequest) {
         );
       }
       const [hours, minutes] = time.split(":").map(Number);
-      await prisma.$transaction(
+      // A post a publish is holding right now is skipped (lib/publish-lock.ts).
+      const results = await prisma.$transaction(
         posts.map((p) => {
           let next: Date;
           if (p.scheduledAt) {
@@ -63,14 +65,15 @@ export async function POST(req: NextRequest) {
             next.setDate(next.getDate() + 1);
           }
           next.setHours(hours, minutes, 0, 0);
-          return prisma.post.update({
-            where: { id: p.id },
+          return prisma.post.updateMany({
+            where: { id: p.id, ...notPublishingNow() },
             // Re-arming starts the post fresh - see the PATCH route (postError / retry backoff).
             data: { scheduledAt: next, status: "ready", postError: null },
           });
         }),
       );
-      return NextResponse.json({ updated: posts.length });
+      const updated = results.reduce((n, r) => n + r.count, 0);
+      return NextResponse.json({ updated, skippedPublishing: posts.length - updated });
     }
 
     case "status":
@@ -84,11 +87,11 @@ export async function POST(req: NextRequest) {
           { status: 400 },
         );
       }
-      await prisma.post.updateMany({
-        where: { id: { in: validIds }, postedToLinkedIn: false },
+      const result = await prisma.post.updateMany({
+        where: { id: { in: validIds }, postedToLinkedIn: false, ...notPublishingNow() },
         data: { status: target, postError: null },
       });
-      return NextResponse.json({ updated: validIds.length });
+      return NextResponse.json({ updated: result.count });
     }
 
     case "delete": {
