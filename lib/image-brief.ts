@@ -55,6 +55,8 @@ export interface ImageBrief {
   notes?: string[];
   /** Code-rendered only: the post's own figures, drawn as a chart (data-chart). */
   chart?: ChartSpec;
+  /** Code-rendered only: the two side labels of a comparison (before-after). */
+  sideLabels?: [string, string];
   /** Hybrid only: art direction for the TEXT-FREE picture behind the graphic. */
   backgroundScene?: string;
   /** Art-directed only: the full composition the model should draw. */
@@ -250,16 +252,116 @@ export function clampLabels(raw: unknown, maxItems: number, maxLen: number): str
 }
 
 /**
- * One explanation line per node, kept in step with the nodes.
+ * The nodes with their icons and notes, kept in step.
  *
- * Not clampLabels: that dedupes, and a dropped duplicate would shift every
- * later note onto the wrong card. Missing entries become "" so index i is
- * always node i's note; all-empty becomes [] so the cards render without them.
+ * nodes, icons and notes are three parallel arrays from the model, and index i
+ * of each belongs to the same card. Clamping them separately broke that: the
+ * label list dropped a repeated or blank entry and closed the gap, while icons
+ * (deduped too, though two steps may honestly share an icon) and notes did not,
+ * so every later card got its neighbour's icon and explanation. Here an entry
+ * is kept or dropped as a whole. A missing icon or note becomes "" in place;
+ * notes that are all empty become [] so the cards render without them.
  */
-export function clampNotes(raw: unknown, count: number, maxLen = 72): string[] {
-  if (!Array.isArray(raw) || count === 0) return [];
-  const out = Array.from({ length: count }, (_, i) => clampHeadline(String(raw[i] ?? ""), maxLen));
-  return out.some(Boolean) ? out : [];
+export function clampNodeSet(
+  rawNodes: unknown,
+  rawIcons: unknown,
+  rawNotes: unknown,
+  maxItems: number,
+  maxLen: number,
+  noteLen = 72
+): { nodes: string[]; icons: string[]; notes: string[] } {
+  const nodes: string[] = [];
+  const icons: string[] = [];
+  const notes: string[] = [];
+  if (!Array.isArray(rawNodes)) return { nodes, icons, notes };
+  const iconArr = Array.isArray(rawIcons) ? rawIcons : [];
+  const noteArr = Array.isArray(rawNotes) ? rawNotes : [];
+  const seen = new Set<string>();
+  rawNodes.forEach((raw, i) => {
+    if (nodes.length === maxItems) return;
+    const label = clampHeadline(String(raw ?? ""), maxLen);
+    const key = label.toLowerCase();
+    if (!label || seen.has(key)) return;
+    seen.add(key);
+    nodes.push(label);
+    icons.push(clampHeadline(String(iconArr[i] ?? ""), 24));
+    notes.push(clampHeadline(String(noteArr[i] ?? ""), noteLen));
+  });
+  return { nodes, icons, notes: notes.some(Boolean) ? notes : [] };
+}
+
+/**
+ * The two side labels of a comparison, or undefined for the BEFORE / AFTER
+ * default. Both or neither: a single custom label opposite a default one
+ * ("MYTH" vs "AFTER") is worse than the plain pair.
+ */
+export function clampSideLabels(raw: unknown): [string, string] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2) return undefined;
+  const a = clampHeadline(String(raw[0] ?? ""), 12);
+  const b = clampHeadline(String(raw[1] ?? ""), 12);
+  if (!a || !b || a.toLowerCase() === b.toLowerCase()) return undefined;
+  return [a, b];
+}
+
+/** The first plain number in a string: "$2.4M" -> 2.4, "1,200" -> 1200, "-12%" -> -12. */
+function firstNumber(s: string): number {
+  const m = s.replace(/[\u2212\u2013]/g, "-").match(/-?\d[\d,]*(?:\.\d+)?|-?\.\d+/);
+  return m ? Number(m[0].replace(/,/g, "")) : NaN;
+}
+
+/** 1234567 -> "1.2M": a figure that fits the 9-character label. */
+function compactNumber(v: number): string {
+  const units: Array<[number, string]> = [[1e9, "B"], [1e6, "M"], [1e3, "K"]];
+  for (const [n, u] of units) {
+    if (v >= n) return `${Number((v / n).toFixed(v / n >= 100 ? 0 : 2))}${u}`;
+  }
+  return String(Number(v.toFixed(2)));
+}
+
+/**
+ * The printed figure, at most 9 characters, never cut mid-number.
+ *
+ * clampHeadline cut a long display at a word boundary or, failing that, hard at
+ * 9 characters, so "$1.2 million" printed as "$1.2" and "1,250,000 users" as
+ * "1,250,000". Now an over-long display has its scale words shortened
+ * ("$1.2 million" -> "$1.2M", "₹3 crore" -> "₹3Cr") and its spaces dropped,
+ * and only if it still does not fit is it rebuilt from the value in compact
+ * form, keeping a leading currency sign and a trailing percent so the figure
+ * still means what the post said.
+ */
+const SCALE_WORDS: Array<[RegExp, string]> = [
+  [/\s*(billion|bn)\b/gi, "B"],
+  [/\s*(million|mn)\b/gi, "M"],
+  [/\s*thousand\b/gi, "K"],
+  [/\s*(lakhs?|lacs?)\b/gi, "L"],
+  [/\s*crores?\b/gi, "Cr"],
+];
+
+/** "Rs 1.5 lakh" / "INR 2 crore" / "USD 2.4M" -> the symbol, so the figure keeps its currency. */
+function currencyWords(s: string): string {
+  return s
+    .replace(/^(?:rs\.?|inr)\s*/i, "₹")
+    .replace(/^usd\s*/i, "$")
+    .replace(/^eur\s*/i, "€")
+    .replace(/^gbp\s*/i, "£");
+}
+
+function chartDisplay(raw: unknown, value: number): string {
+  const d = String(raw ?? "").replace(/\s+/g, " ").trim();
+  if (d && d.length <= 9) return d;
+  // Keep the figure itself and drop the words after it: "1,250,000 users"
+  // was cut to "1,250,000" by accident before; here it is "1,250,000" on purpose,
+  // and "₹3 crore ARR" becomes "₹3Cr", not "₹3CrARR".
+  // SCALE_WORDS glue real scale words onto the number ("1.2 million" ->
+  // "1.2M"), so the match below runs on the spaced text: a unit must touch the
+  // number, and anything after a space is the next word ("18 months later",
+  // "2.4x faster"), never a unit. Case-sensitive for the same reason.
+  const scaled = SCALE_WORDS.reduce((acc, [re, u]) => acc.replace(re, u), currencyWords(d));
+  const figure = (/^[$₹€£¥]? ?[\d.,]+(?:%|[xX](?![A-Za-z])|(?:K|M|B|L|Cr)(?![a-z]))?\+?/.exec(scaled)?.[0] ?? "").replace(/ /g, "");
+  if (figure && figure.length <= 9) return figure;
+  const currency = /^[$₹€£¥]/.exec(currencyWords(d))?.[0] ?? "";
+  const pct = d.includes("%") ? "%" : "";
+  return `${currency}${compactNumber(value)}${pct}`.slice(0, 9);
 }
 
 /**
@@ -280,12 +382,16 @@ export function clampChart(raw: unknown): ChartSpec | undefined {
   for (const p of r.points) {
     if (!p || typeof p !== "object") continue;
     const q = p as { label?: unknown; value?: unknown; display?: unknown };
-    const value =
-      typeof q.value === "number" ? q.value : Number(String(q.value ?? "").replace(/[^0-9.]/g, ""));
+    // Stripping every non-digit turned "-12%" into 12 and "10-20" into 1020.
+    // Take the first real number instead; a negative figure (from the value or
+    // a display like "-12%") has no honest bar, line or donut slice here, so
+    // that point is dropped rather than drawn as a gain.
+    const value = typeof q.value === "number" ? q.value : firstNumber(String(q.value ?? ""));
+    const negativeDisplay = /^\s*[-\u2212\u2013]\s*\d/.test(String(q.display ?? ""));
     const label = clampHeadline(String(q.label ?? ""), 18);
-    if (!label || !Number.isFinite(value) || value < 0 || seen.has(label.toLowerCase())) continue;
+    if (!label || !Number.isFinite(value) || value < 0 || negativeDisplay || seen.has(label.toLowerCase())) continue;
     seen.add(label.toLowerCase());
-    const display = clampHeadline(String(q.display ?? ""), 9) || String(value);
+    const display = chartDisplay(q.display, value);
     points.push({ label, value, display });
     if (points.length === 6) break;
   }
@@ -317,6 +423,7 @@ export function describeDesignBrief(category: ImageCategory, brief: ImageBrief):
   if (brief.bodyText) parts.push(`| hero: ${brief.bodyText}`);
   if (brief.nodes.length > 0) parts.push(`| labels: ${brief.nodes.join(" / ")}`);
   if (brief.cards.length > 0) parts.push(`| chips: ${brief.cards.join(", ")}`);
+  if (brief.sideLabels) parts.push(`| sides: ${brief.sideLabels.join(" vs ")}`);
   if (brief.chart) parts.push(`| ${brief.chart.kind} chart: ${brief.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);
   parts.push(`| theme: ${brief.themeId ?? "auto"}`);
   return parts.join(" ");
@@ -402,17 +509,18 @@ async function getDesignBrief(
       // A headline is the only hard requirement - every layout is built to
       // degrade gracefully when nodes, cards or bodyText are missing.
       if (headline) {
-        const nodes = clampLabels(parsed.nodes, 5, 28);
+        const { nodes, icons, notes } = clampNodeSet(parsed.nodes, parsed.icons, parsed.notes, 5, 28);
         return {
           headline,
           subheadline: clampSubhead(parsed.subheadline),
           nodes,
-          notes: clampNotes(parsed.notes, nodes.length),
+          notes,
+          sideLabels: category.id === "before-after" ? clampSideLabels(parsed.sideLabels) : undefined,
           chart: category.id === "data-chart" ? clampChart(parsed.chart) : undefined,
           cards: clampLabels(parsed.cards, 4, 22),
           bodyText: clampBodyText(parsed.bodyText),
           themeId: clampThemeId(parsed.themeId),
-          icons: clampLabels(parsed.icons, 5, 24),
+          icons,
           heroIcon: clampHeadline(String(parsed.heroIcon ?? ""), 24),
           // No backgroundScene: a background picture would need the image
           // model, and images are code-only now.
@@ -542,14 +650,24 @@ export async function getCarouselPlan(
       const slides = Array.isArray(parsed.slides)
         ? parsed.slides
             .filter((s): s is CarouselSlide => !!s && !!s.headline)
-            .map((s) => ({
-              headline: clampHeadline(s.headline, 34),
-              subheadline: clampSubhead((s as { subheadline?: unknown }).subheadline),
-              nodes: clampLabels((s as { nodes?: unknown }).nodes, 4, 28),
-              icons: clampLabels((s as { icons?: unknown }).icons, 4, 24),
-              heroIcon: clampHeadline(String((s as { heroIcon?: unknown }).heroIcon ?? ""), 24),
-              // No backgroundScene: slides are code-only, no image model.
-            }))
+            .map((s) => {
+              // Kept in step: see clampNodeSet. Slides carry no notes.
+              const { nodes, icons } = clampNodeSet(
+                (s as { nodes?: unknown }).nodes,
+                (s as { icons?: unknown }).icons,
+                undefined,
+                4,
+                28
+              );
+              return {
+                headline: clampHeadline(s.headline, 34),
+                subheadline: clampSubhead((s as { subheadline?: unknown }).subheadline),
+                nodes,
+                icons,
+                heroIcon: clampHeadline(String((s as { heroIcon?: unknown }).heroIcon ?? ""), 24),
+                // No backgroundScene: slides are code-only, no image model.
+              };
+            })
             .filter((s) => !!s.headline)
             .slice(0, count)
         : [];

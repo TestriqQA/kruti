@@ -526,9 +526,10 @@ export function buildDesignBriefPrompt(
   // other seven do not pay for tokens their layout throws away.
   const wantsNotes = category.id === "infographic" || category.id === "flowchart-framework";
   const wantsChart = category.id === "data-chart";
+  const wantsSides = category.id === "before-after";
   const extraKeys = `${wantsNotes ? `,\n  "notes": ["string"]` : ""}${
     wantsChart ? `,\n  "chart": { "kind": "bar", "points": [{ "label": "string", "value": 0, "display": "string" }], "note": "string" }` : ""
-  }`;
+  }${wantsSides ? `,\n  "sideLabels": ["string", "string"]` : ""}`;
   const extraFields = [
     wantsNotes
       ? `- "notes": ONE short explanation for EACH entry in "nodes", same order and same length - what that step or item means or does, in the post's own terms. A complete phrase of 3 to 8 words, at most 52 characters, sentence case, no ending period. Drawn from the post, never invented.`
@@ -539,6 +540,9 @@ export function buildDesignBriefPrompt(
   - "kind": "line" ONLY for one measure over time, points in time order; "donut" ONLY for percentages of one whole (a single percentage, or shares that add up to 100 or less); otherwise "bar".
   - "note": the context or source of the figures as the post states it, at most 70 characters, or "".
   - If the post contains no figure at all, return "chart": null and put the single most important claim in "bodyText".`
+      : "",
+    wantsSides
+      ? `- "sideLabels": EXACTLY 2 short labels naming the two sides the way THIS post frames them, same order as "nodes" - e.g. ["Before", "After"], ["Myth", "Fact"], ["Old Way", "New Way"], ["Problem", "Fix"], ["Amateur", "Pro"]. Each 1 to 2 words, at most 12 characters, the two different from each other.`
       : "",
   ]
     .filter(Boolean)
