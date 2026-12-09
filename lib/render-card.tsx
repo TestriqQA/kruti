@@ -48,9 +48,11 @@ import { resolveIcon } from "@/lib/image-icons";
  * font references at all and rasterises identically everywhere.
  *
  * ── Satori constraints, for anyone editing a layout ──
- * Flexbox only (no grid, no float). Any element with more than one child needs
- * an explicit `display: flex`. Only the loaded font weights (400/600/800) exist.
- * Keep to these and the output is deterministic.
+ * Satori 0.64. Layouts are flexbox; grid, boxShadow and lineClamp also work
+ * (lineClamp only on a `display: block` leaf). Any element with more than one
+ * child needs an explicit `display: flex`. Inter has only the loaded weights
+ * (400/600/800). Text inside an <svg> is not drawn. Keep to these and the
+ * output is deterministic.
  */
 
 export const IMAGE_SIZE = 1080;
@@ -74,6 +76,11 @@ export interface DesignBrief {
   notes?: string[];
   /** The figures for a data chart, every one taken from the post. */
   chart?: ChartSpec;
+  /**
+   * The two side labels of a comparison, as the post frames them ("MYTH" /
+   * "FACT", "OLD WAY" / "NEW WAY"). BEFORE / AFTER when absent.
+   */
+  sideLabels?: [string, string];
 }
 
 /** One figure on a chart. `value` sets the scale, `display` is what is printed. */
@@ -169,6 +176,30 @@ function AccentRule({ t }: { t: ImageTheme }) {
       }}
     />
   );
+}
+
+/**
+ * Soft depth under a card, so a panel lifts off the page instead of sitting on
+ * it as a flat outline. Tinted with the theme's own text colour, never grey,
+ * so a warm palette gets a warm shadow. Dark palettes get a plain deep shadow:
+ * a tinted one on a near-black field is invisible.
+ */
+function elevation(t: ImageTheme, strength: 1 | 2 = 1): { boxShadow: string } {
+  if (t.mode === "dark") {
+    return { boxShadow: `0 ${10 * strength}px ${26 * strength}px rgba(0,0,0,${0.28 + 0.1 * strength})` };
+  }
+  return {
+    boxShadow: `0 ${8 * strength}px ${24 * strength}px ${withAlpha(t.text, 0.07 * strength)}, 0 2px 5px ${withAlpha(t.text, 0.05)}`,
+  };
+}
+
+/** Cut to whole words, for fields the brief does not clamp (author headline). */
+function cutWords(s: string, max: number): string {
+  const v = s.replace(/\s+/g, " ").trim();
+  if (v.length <= max) return v;
+  const cut = v.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > 0 ? cut.slice(0, sp) : cut).replace(/[,;:|\-]+$/, "").trim();
 }
 
 function Headline({ text, t, align = "left", compact = false }: { text: string; t: ImageTheme; align?: "left" | "center"; compact?: boolean }) {
@@ -442,8 +473,10 @@ function InfoCard({
       {label}
     </div>
   );
+  // Block + lineClamp: a note the model overwrote still ends in an ellipsis on
+  // its second line instead of pushing the grid into the chips below.
   const body = note ? (
-    <div style={{ display: "flex", fontSize: wide ? 24 : 23, fontWeight: 400, color: t.textMuted, lineHeight: 1.32 }}>
+    <div style={{ display: "block", fontSize: wide ? 24 : 23, fontWeight: 400, color: t.textMuted, lineHeight: 1.32, lineClamp: 2 }}>
       {note}
     </div>
   ) : null;
@@ -461,6 +494,7 @@ function InfoCard({
         border: `${border}px solid ${t.border}`,
         borderRadius: 24,
         padding: pad,
+        ...elevation(t),
       }}
     >
       {wide ? (
@@ -601,6 +635,7 @@ function FlowBox({
         border: `${border}px solid ${role === "step" ? t.border : t.accent}`,
         borderRadius: 22,
         padding: pad,
+        ...elevation(t),
       }}
     >
       <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -1109,11 +1144,227 @@ function Diagram({ brief, t, compact }: { brief: DesignBrief; t: ImageTheme; com
                       paddingBottom: 18,
                       paddingLeft: 24,
                       paddingRight: 28,
+                      ...elevation(t),
                     }}
                   >
                     <IconComposed concept={icons[i]} seed={n} t={t} />
                     <div style={{ display: "flex", fontSize: size, fontWeight: 600, color: t.text }}>{n}</div>
                   </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Body>
+      <CardChips cards={brief.cards ?? []} t={t} />
+    </>
+  );
+}
+
+// ─── Mind map ────────────────────────────────────────────────────────────────
+
+const BRANCH_W = 320;
+const BRANCH_H = 112;
+
+/**
+ * Where each branch card sits, as card centres in the map box, for 2 to 5
+ * branches. Hand-placed rather than computed on a circle: a square frame with
+ * wide cards has room in the corners and the top/bottom centre, not on an even
+ * ring, and a ring of five put two cards over the hub. Odd counts open at the
+ * top centre so the map reads clockwise from twelve o'clock.
+ */
+function branchSlots(n: number, h: number): Array<[number, number]> {
+  const L = BRANCH_W / 2;
+  const R = CONTENT_W - BRANCH_W / 2;
+  const C = CONTENT_W / 2;
+  const T = BRANCH_H / 2;
+  const B = h - BRANCH_H / 2;
+  const M = h / 2;
+  switch (n) {
+    case 2:
+      return [[L, M], [R, M]];
+    case 3:
+      return [[C, T], [R, B], [L, B]];
+    case 4:
+      return [[L, T], [R, T], [R, B], [L, B]];
+    default:
+      // A pentagon: the upper side cards drop well below the top one, so the
+      // three upper cards read as a fan rather than a ragged row.
+      return [[C, T], [R, T + 0.36 * (B - T)], [R, B], [L, B], [L, T + 0.36 * (B - T)]];
+  }
+}
+
+/**
+ * Height left for the map once the header and chips have taken theirs.
+ *
+ * The map is absolutely positioned, so unlike every flex layout it cannot
+ * shrink to fit: a two-line headline plus a subheadline plus a chip row pushed
+ * a fixed 520px map flush against the subheadline and the chips off the frame.
+ * The header is estimated from the same type scale Headline uses (Inter at
+ * ~0.55em average advance), with a margin, and the map takes what is left.
+ */
+/**
+ * Height of the CardChips block, wrap included. Four 22-character chips do not
+ * fit one 928px row, and budgeting one row ran the second into the margin.
+ * Widths mirror CardChips: 27px text, 26px side padding, 2px border, 14px gap.
+ */
+function chipRowsHeight(cards: string[]): number {
+  if (cards.length === 0) return 0;
+  let rows = 1;
+  let x = 0;
+  for (const c of cards) {
+    const w = c.length * 27 * 0.6 + 26 * 2 + 4;
+    if (x > 0 && x + 14 + w > CONTENT_W) {
+      rows++;
+      x = w;
+    } else {
+      x += (x > 0 ? 14 : 0) + w;
+    }
+  }
+  return 22 + rows * 64 + (rows - 1) * 14;
+}
+
+function mindMapHeight(brief: DesignBrief): number {
+  // 0.6em: Inter 800 runs wider than its 0.55em average, and an estimate
+  // that is short by one line pushes the chips off the frame.
+  const lines = (text: string, size: number) =>
+    Math.max(1, Math.ceil((text.trim().length * size * 0.6) / CONTENT_W));
+  const hs = headlineSize(brief.headline);
+  let header = 10 + 22 + lines(brief.headline, hs) * hs * 1.04;
+  const sub = (brief.subheadline ?? "").trim();
+  if (sub) header += 22 + lines(sub, 34) * 34 * 1.35;
+  const chips = chipRowsHeight(brief.cards ?? []);
+  const gap = 40;
+  const room = IMAGE_SIZE - PAD * 2 - header - chips - gap;
+  return Math.round(Math.max(400, Math.min(560, room)));
+}
+
+/**
+ * mind-map - one central idea with branches radiating out.
+ *
+ * This used to fall through to Diagram, a numbered vertical list: the exact
+ * opposite of the style's own guidance ("the branching itself is the message,
+ * not a sequence"). Now the post's hero icon is the hub, every node is a branch
+ * card around it, and curved connectors run from the hub to each card. The
+ * connectors are drawn first, in one SVG under the cards, so each line simply
+ * disappears behind its card rather than needing to be trimmed to the edge.
+ */
+function MindMap({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
+  const nodes = (brief.nodes ?? []).slice(0, 5);
+  const icons = brief.icons ?? [];
+  // One branch is not a map; the list layout says it better.
+  if (nodes.length < 2) return <Diagram brief={brief} t={t} />;
+
+  const mapH = mindMapHeight(brief);
+  const slots = branchSlots(nodes.length, mapH);
+  const cx = CONTENT_W / 2;
+  const cy = mapH / 2;
+  // The hub shrinks with a short map so its halo never touches the top card.
+  const HUB = Math.min(176, Math.round(mapH * 0.34));
+
+  return (
+    <>
+      <Header brief={brief} t={t} />
+      <div style={{ display: "flex", height: 24, flexShrink: 0 }} />
+      <Body gap={0}>
+        <div style={{ display: "flex", position: "relative", width: CONTENT_W, height: mapH, flexShrink: 0 }}>
+          <svg
+            width={CONTENT_W}
+            height={mapH}
+            viewBox={`0 0 ${CONTENT_W} ${mapH}`}
+            style={{ position: "absolute", top: 0, left: 0 }}
+          >
+            {slots.map(([x, y], i) => {
+              // A gentle S-curve: leave the hub horizontally, arrive vertically.
+              // Straight spokes read as a wiring diagram; this reads as growth.
+              const mx = (cx + x) / 2;
+              return (
+                <path
+                  key={i}
+                  d={`M ${cx} ${cy} C ${mx} ${cy}, ${mx} ${y}, ${x} ${y}`}
+                  stroke={withAlpha(t.accent, 0.55)}
+                  strokeWidth={5}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              );
+            })}
+          </svg>
+
+          {/* Hub: a soft halo ring, then the solid accent disc with the post's icon. */}
+          <div
+            style={{
+              display: "flex",
+              position: "absolute",
+              left: cx - HUB / 2 - 18,
+              top: cy - HUB / 2 - 18,
+              width: HUB + 36,
+              height: HUB + 36,
+              borderRadius: 999,
+              backgroundColor: withAlpha(t.accent, 0.16),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                width: HUB,
+                height: HUB,
+                borderRadius: 999,
+                backgroundColor: t.accent,
+                alignItems: "center",
+                justifyContent: "center",
+                ...elevation(t, 2),
+              }}
+            >
+              {(() => {
+                const Icon = resolveIcon(brief.heroIcon, brief.headline);
+                return <Icon size={Math.round(HUB * 0.46)} color={t.onAccent} strokeWidth={2.2} />;
+              })()}
+            </div>
+          </div>
+
+          {nodes.map((n, i) => {
+            const [x, y] = slots[i];
+            const pad = 18;
+            const border = 2;
+            return (
+              <div
+                key={n}
+                style={{
+                  display: "flex",
+                  position: "absolute",
+                  left: x - BRANCH_W / 2,
+                  top: y - BRANCH_H / 2,
+                  // content-box: the outer box is exactly BRANCH_W x BRANCH_H.
+                  width: BRANCH_W - pad * 2 - border * 2,
+                  height: BRANCH_H - pad * 2 - border * 2,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 16,
+                  padding: pad,
+                  backgroundColor: t.surface,
+                  border: `${border}px solid ${t.border}`,
+                  borderRadius: 24,
+                  ...elevation(t),
+                }}
+              >
+                <IconTile concept={icons[i]} seed={n} t={t} size={56} radius={16} />
+                <div
+                  style={{
+                    display: "block",
+                    flexShrink: 1,
+                    // Stepped so a 28-character label (the brief's cap) fits in
+                    // two lines of the ~208px label column without an ellipsis.
+                    fontSize: n.length > 20 ? 23 : n.length > 14 ? 25 : 28,
+                    fontWeight: 800,
+                    lineHeight: 1.15,
+                    color: t.text,
+                    lineClamp: 2,
+                  }}
+                >
+                  {n}
                 </div>
               </div>
             );
@@ -1139,10 +1390,11 @@ function IconComposed({ concept, seed, t }: { concept?: string; seed?: string; t
 function Comparison({ brief, t, category, compact }: { brief: DesignBrief; t: ImageTheme; category: ImageCategory; compact?: boolean }) {
   const nodes = brief.nodes ?? [];
   const icons = brief.icons ?? [];
-  // myth-vs-fact was folded into before-after when the taxonomy moved to the
-  // 16 styles, so there is one pair of labels left rather than two.
-  const leftLabel = "BEFORE";
-  const rightLabel = "AFTER";
+  // The post decides how its two sides are named: a myth is not a "before",
+  // and a problem/fix post labelled BEFORE/AFTER read as the wrong story.
+  // clampSideLabels (lib/image-brief.ts) guarantees two short, distinct labels
+  // or none at all, so BEFORE / AFTER is only the fallback.
+  const [leftLabel, rightLabel] = (brief.sideLabels ?? ["Before", "After"]).map((l) => l.toUpperCase());
 
   // Even-index nodes argue the left side, odd-index the right. With the usual two
   // nodes that is exactly one line each, and more nodes stack without breaking.
@@ -1174,6 +1426,7 @@ function Comparison({ brief, t, category, compact }: { brief: DesignBrief; t: Im
         border: `3px solid ${accent ? t.accent : t.border}`,
         borderRadius: 30,
         padding: 34,
+        ...elevation(t, accent ? 2 : 1),
       }}
     >
       <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 16 }}>
@@ -1215,6 +1468,9 @@ function Comparison({ brief, t, category, compact }: { brief: DesignBrief; t: Im
   return (
     <>
       <Header brief={brief} t={t} compact={compact} />
+      {/* The panels fill the frame, so without this they sat flush under the
+          subheadline. */}
+      <div style={{ display: "flex", height: 26, flexShrink: 0 }} />
       <Body gap={24}>
         {/* flexGrow so the two panels fill the middle of the frame. Sized to
             their text alone they sat as two short boxes with dead space above
@@ -1274,6 +1530,10 @@ function StatHero({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
 function QuoteCard({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
   const quote = (brief.bodyText || brief.headline).trim();
   const attribution = (brief.subheadline ?? "").trim();
+  // When the quote is the bodyText, the headline used to vanish: the brief
+  // wrote a title for the graphic and nothing printed it. It now sits beside
+  // the quote mark as the card's topic line.
+  const topic = quote !== brief.headline.trim() ? brief.headline.trim() : "";
   return (
     <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, justifyContent: "center", gap: 40 }}>
       <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 28 }}>
@@ -1281,6 +1541,21 @@ function QuoteCard({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
         <div style={{ display: "flex", fontSize: 130, fontWeight: 800, lineHeight: 0.62, color: t.accent }}>
           &ldquo;
         </div>
+        {topic && (
+          <div
+            style={{
+              display: "flex",
+              flexShrink: 1,
+              fontSize: 30,
+              fontWeight: 800,
+              letterSpacing: 2,
+              color: t.accent,
+              lineHeight: 1.2,
+            }}
+          >
+            {topic.toUpperCase()}
+          </div>
+        )}
       </div>
       <div
         style={{
@@ -1329,6 +1604,7 @@ function Checklist({ brief, t, compact }: { brief: DesignBrief; t: ImageTheme; c
               paddingBottom: 18,
               paddingLeft: 22,
               paddingRight: 28,
+              ...elevation(t),
             }}
           >
             <div
@@ -1389,6 +1665,7 @@ function SocialCard({
           border: `2px solid ${t.border}`,
           borderRadius: 36,
           padding: 46,
+          ...elevation(t, 2),
         }}
       >
         <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 24 }}>
@@ -1410,7 +1687,7 @@ function SocialCard({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", fontSize: 38, fontWeight: 800, color: t.text }}>{name}</div>
-            {sub && <div style={{ display: "flex", fontSize: 26, fontWeight: 400, color: t.textMuted }}>{sub.slice(0, 54)}</div>}
+            {sub && <div style={{ display: "flex", fontSize: 26, fontWeight: 400, color: t.textMuted }}>{cutWords(sub, 54)}</div>}
           </div>
         </div>
 
@@ -1508,6 +1785,7 @@ function Layout({ category, brief, t, author, compact }: RenderOptions & { t: Im
   switch (category.genApproach) {
     case "diagram":
       if (category.id === "flowchart-framework" && !compact) return <Flowchart brief={brief} t={t} />;
+      if (category.id === "mind-map" && !compact) return <MindMap brief={brief} t={t} />;
       return <Diagram brief={brief} t={t} compact={compact} />;
     case "comparison":
       return <Comparison brief={brief} t={t} category={category} compact={compact} />;

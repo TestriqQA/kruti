@@ -59,12 +59,36 @@ const SAMPLES: Array<{ categoryId: string; brief: DesignBrief; slide?: { index: 
     categoryId: "mind-map",
     brief: {
       themeId: "mono",
-      headline: "Pricing Myths",
-      subheadline: "What founders get wrong about raising prices",
-      nodes: ["Price cuts win deals", "Price raises filter buyers"],
-      icons: ["decline", "growth"],
-      heroIcon: "money",
-      bodyText: "Discounting attracts the customers least likely to stay.",
+      headline: "What Drives Retention",
+      subheadline: "Four forces behind customers who stay",
+      // Labels at the brief's 28-character cap and chips that wrap to two
+      // rows: the worst case the map's fixed geometry has to fit.
+      nodes: ["A Fast First Win In Week One", "Weekly Habit Loops", "Whole Team Adoption Early", "Responsive Human Support"],
+      icons: ["target", "time", "team", "message"],
+      heroIcon: "growth",
+      cards: ["Measure Week One", "Bugs Down Forty Percent", "Zero Rollbacks"],
+    },
+  },
+  // Mind map at 3 and 5 branches: the two slot sets that differ most from 4.
+  {
+    categoryId: "mind-map",
+    brief: {
+      themeId: "citrus",
+      headline: "A Good Launch",
+      subheadline: "Three things every launch needs",
+      nodes: ["Clear Story", "Ready Sales Team", "One Metric"],
+      icons: ["writing", "sales", "metrics"],
+      heroIcon: "launch",
+    },
+  },
+  {
+    categoryId: "mind-map",
+    brief: {
+      themeId: "midnight",
+      headline: "The QA Mindset",
+      nodes: ["Question Assumptions", "Test The Edges", "Automate Repeats", "Read The Logs", "Talk To Users"],
+      icons: ["question", "risk", "automation", "document", "customer"],
+      heroIcon: "magic",
     },
   },
   {
@@ -133,6 +157,19 @@ const SAMPLES: Array<{ categoryId: string; brief: DesignBrief; slide?: { index: 
       nodes: ["Round-robin updates", "Blockers only, written first"],
       icons: ["team", "writing"],
       heroIcon: "process",
+    },
+  },
+  // Brief-supplied side labels: a myth/fact post must not say BEFORE/AFTER.
+  {
+    categoryId: "before-after",
+    brief: {
+      themeId: "arctic",
+      headline: "Testing Myths",
+      subheadline: "What slows teams down is rarely the tests",
+      nodes: ["More tests slow releases", "Flaky tests slow releases"],
+      icons: ["speed", "risk"],
+      heroIcon: "insight",
+      sideLabels: ["Myth", "Fact"],
     },
   },
   {

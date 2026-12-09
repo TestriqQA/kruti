@@ -14,6 +14,19 @@
  * text-on-accent contrast, which means no generated image can come out
  * unreadable - the failure mode that no amount of prompt wording fixed.
  *
+ * The bar, as WCAG contrast ratios, for EVERY palette (light and dark):
+ *   accent    vs bg and surface  >= 4.5  (accent is set as small text too:
+ *                                         step labels, card numbers, AFTER)
+ *   onAccent  vs accent          >= 4.5
+ *   textMuted vs bg and surface  >= 4.5
+ *   text      vs bg              >= 7
+ * Arctic, Citrus, Sage, Clay and Rose were under it (Arctic's accent at 3.5,
+ * Citrus's white-on-orange at 3.6) and were darkened just enough to clear it,
+ * keeping their hue - except Citrus. Its orange, darkened to pass, landed on
+ * Ember's burnt orange (CIE76 delta-E 4, two palettes that look the same), so
+ * Citrus moved to a golden amber instead (delta-E 30 from Ember). Check any new
+ * or edited palette against these numbers AND against its neighbours' accents.
+ *
  * The spread intentionally mirrors the register the brief prompt already asks
  * for: light editorial, deep editorial, bold colour-block, muted minimal, warm,
  * earthy, and cool/technical. Five light and five dark, so two posts with
@@ -134,7 +147,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#D5DED0",
     text: "#1F2A20",
     textMuted: "#5F6F60",
-    accent: "#4F7A52",
+    accent: "#4D7750",
     onAccent: "#FFFFFF",
   },
   {
@@ -150,7 +163,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#E8D5C4",
     text: "#2B1E17",
     textMuted: "#7A6354",
-    accent: "#C2563B",
+    accent: "#B45037",
     onAccent: "#FFFFFF",
   },
   {
@@ -278,7 +291,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#EFCDD5",
     text: "#3F1D2B",
     textMuted: "#8A5E6C",
-    accent: "#BE4A6E",
+    accent: "#B7476A",
     onAccent: "#FFFFFF",
   },
   {
@@ -325,8 +338,8 @@ export const IMAGE_THEMES: ImageTheme[] = [
     surface: "#FFFFFF",
     border: "#C7E0EC",
     text: "#13303C",
-    textMuted: "#5B7C89",
-    accent: "#0891B2",
+    textMuted: "#567581",
+    accent: "#077B97",
     onAccent: "#FFFFFF",
   },
   {
@@ -364,7 +377,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
   {
     id: "citrus",
     family: "vivid",
-    palettePhrase: "a warm white field, charcoal type, and a vivid orange accent",
+    palettePhrase: "a warm white field, charcoal type, and a golden-amber accent",
     name: "Citrus",
     when: "energetic, launch and momentum posts",
     mode: "light",
@@ -374,7 +387,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#F2DCBC",
     text: "#1F1A14",
     textMuted: "#776C5C",
-    accent: "#EA580C",
+    accent: "#A16207",
     onAccent: "#FFFFFF",
   },
   {
