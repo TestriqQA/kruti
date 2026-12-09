@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/components/Toast";
 import {
   FileText, Search, Linkedin, Calendar, CheckSquare, Square,
   Trash2, Clock, CheckCircle, Loader2, X, AlertCircle,
@@ -37,6 +38,7 @@ function InlineSchedule({ post, onUpdate }: { post: Post; onUpdate: (id: string,
   const [time, setTime] = useState(initDate ? initDate.toTimeString().slice(0, 5) : "09:00");
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
+  const { toast } = useToast();
 
   const isWeekend = (() => {
     if (!date) return false;
@@ -56,13 +58,22 @@ function InlineSchedule({ post, onUpdate }: { post: Post; onUpdate: (id: string,
     setSaving(true);
     const scheduledAt = new Date(`${date}T${time || "09:00"}:00`).toISOString();
     try {
-      await fetch(`/api/content/${post.id}`, {
+      const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scheduledAt }),
       });
+      // A refused save (being published right now, profile incomplete, ...)
+      // used to show the new date anyway. Keep the picker open and say why.
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "Could not reschedule this post. Nothing was changed.", "error");
+        return;
+      }
       onUpdate(post.id, scheduledAt);
       setOpen(false);
+    } catch {
+      toast("Could not reach the server. Nothing was changed.", "error");
     } finally {
       setSaving(false);
     }
@@ -349,7 +360,12 @@ export default function PostsClient({
         setPosts((prev) =>
           prev.map((p) => selected.has(p.id) ? { ...p, status: "ready" } : p)
         );
-        showFeedback(`${data.updated} post${data.updated !== 1 ? "s" : ""} scheduled`);
+        showFeedback(
+          `${data.updated} post${data.updated !== 1 ? "s" : ""} scheduled` +
+            (data.skippedPublishing > 0
+              ? ` - ${data.skippedPublishing} skipped because ${data.skippedPublishing === 1 ? "it is" : "they are"} being published right now`
+              : "")
+        );
       } else if (action === "status" && extra && "status" in extra) {
         const newStatus = (extra as { status: string }).status;
         setPosts((prev) =>
@@ -357,10 +373,21 @@ export default function PostsClient({
             selected.has(p.id) ? { ...p, status: newStatus } : p
           )
         );
-        showFeedback(`${data.updated} post${data.updated !== 1 ? "s" : ""} updated`);
+        // The route skips posts already on LinkedIn and posts being published
+        // right now; the refresh below shows their real state.
+        const skipped = selected.size - data.updated;
+        showFeedback(
+          `${data.updated} post${data.updated !== 1 ? "s" : ""} updated` +
+            (skipped > 0
+              ? ` - ${skipped} skipped (already on LinkedIn or being published right now)`
+              : "")
+        );
       }
 
-      clearSelection();
+      // Only the selection is cleared here. clearSelection() also clears the
+      // feedback, and called after showFeedback it wiped the message in the
+      // same render - so no bulk success message was ever shown.
+      setSelected(new Set());
       router.refresh();
     } catch (err) {
       showFeedback(err instanceof Error ? err.message : "Action failed", true);
