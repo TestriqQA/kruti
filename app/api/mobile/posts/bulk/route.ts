@@ -65,7 +65,8 @@ export async function POST(req: NextRequest) {
           next.setHours(hours, minutes, 0, 0);
           return prisma.post.update({
             where: { id: p.id },
-            data: { scheduledAt: next, status: "ready" },
+            // Re-arming starts the post fresh - see the PATCH route (postError / retry backoff).
+            data: { scheduledAt: next, status: "ready", postError: null },
           });
         }),
       );
@@ -85,7 +86,7 @@ export async function POST(req: NextRequest) {
       }
       await prisma.post.updateMany({
         where: { id: { in: validIds }, postedToLinkedIn: false },
-        data: { status: target },
+        data: { status: target, postError: null },
       });
       return NextResponse.json({ updated: validIds.length });
     }

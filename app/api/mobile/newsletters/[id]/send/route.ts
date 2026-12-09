@@ -8,7 +8,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { sendNewsletterEmail, type NewsletterContent } from "@/lib/email";
+import { type NewsletterContent } from "@/lib/email";
+import { isSendInFlight, sendNewsletterNow } from "@/lib/newsletter-send";
 import { getMobileUserId } from "@/lib/mobileAuth";
 
 export async function POST(
@@ -31,8 +32,10 @@ export async function POST(
   if (newsletter.status === "sent") {
     return NextResponse.json({ error: "Already sent" }, { status: 400 });
   }
-  // The scheduled-send cron has claimed this one and is emailing it right now.
-  if (newsletter.status === "sending") {
+  // The cron or another "Send now" has claimed this one and is emailing it
+  // right now. A "sending" row older than the timeout was left by a killed
+  // send and may be sent again.
+  if (isSendInFlight(newsletter)) {
     return NextResponse.json({ error: "This newsletter is being sent right now" }, { status: 409 });
   }
 
@@ -54,23 +57,17 @@ export async function POST(
     );
   }
 
-  const result = await sendNewsletterEmail({
+  const result = await sendNewsletterNow({
+    id: params.id,
+    previousStatus: newsletter.status,
+    scheduledAt: newsletter.scheduledAt,
     to: toEmail,
     authorName: newsletter.user.name ?? "Your Name",
     content,
   });
-
-  if (!result.success) {
-    return NextResponse.json(
-      { error: result.error ?? "Email failed" },
-      { status: 500 },
-    );
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: result.status });
   }
 
-  const updated = await prisma.newsletter.update({
-    where: { id: params.id },
-    data: { status: "sent", scheduledAt: null },
-  });
-
-  return NextResponse.json({ success: true, newsletter: updated });
+  return NextResponse.json({ success: true, newsletter: result.newsletter });
 }

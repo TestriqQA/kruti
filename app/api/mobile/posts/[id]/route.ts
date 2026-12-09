@@ -83,6 +83,12 @@ export async function PATCH(
       ...("scheduledAt" in body && {
         scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : null,
       }),
+      // Re-arming a post (status or time set by the user) starts it fresh:
+      // the old publish error goes, and with it the cron's retry backoff -
+      // otherwise a post the user just fixed and rescheduled would wait out
+      // the backoff of a failure that no longer applies. Autosave sends only
+      // title/body/signature, so it never clears this.
+      ...(("status" in body || "scheduledAt" in body) && { postError: null }),
       ...("imageUrl" in body && { imageUrl: body.imageUrl }),
       ...("customSignature" in body && {
         customSignature: body.customSignature,

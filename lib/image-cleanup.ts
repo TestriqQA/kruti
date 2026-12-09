@@ -86,7 +86,9 @@ export async function cleanupOldImages(): Promise<{ deleted: number; errors: num
     }
   }
 
-  // Clean up orphaned blobs - blobs under "generated/" or "uploads/" that no post references
+  // Clean up orphaned blobs - blobs under the post-media prefixes that no post
+  // references. NEVER add "support/" here: ticket screenshots are not post
+  // media and are kept on purpose (see lib/support.ts).
   try {
     const activePosts = await prisma.post.findMany({
       where: {
@@ -132,6 +134,12 @@ export async function cleanupOldImages(): Promise<{ deleted: number; errors: num
     await cleanPrefix("generated/");
     // Clean up orphaned uploads
     await cleanPrefix("uploads/");
+    // PDFs that were replaced by a newer upload, or whose post was deleted.
+    // A PDF still on a post is in activeUrls via documentUrl, so it stays.
+    await cleanPrefix("documents/");
+    // Mobile crop output (app/api/mobile/posts/[id]/crop-image) that was
+    // replaced by a later crop or generation.
+    await cleanPrefix("cropped/");
   } catch (err) {
     console.error("[Cleanup] Error cleaning orphaned blobs:", (err as Error).message);
     errors++;

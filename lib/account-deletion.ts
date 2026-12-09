@@ -15,9 +15,10 @@ import { parseAttachments } from "@/lib/support";
  *
  *  1. Blob objects survive. Deleting the rows that reference an image, a support
  *     screenshot or an uploaded document leaves the file itself in storage, at a
- *     public URL, forever - nothing sweeps the support/ or documents/ prefixes.
- *     So the URLs are collected BEFORE the rows are deleted, then the files are
- *     removed.
+ *     public URL - nothing sweeps the support/ prefix, and the nightly orphan
+ *     sweep of the post-media prefixes only runs a week later. Erasure should
+ *     not wait on a cron, so the URLs are collected BEFORE the rows are
+ *     deleted, then the files are removed.
  *
  *  2. The LinkedIn tokens in `Account` are cascaded away, which is correct, but
  *     only if the delete actually reaches the User row. The admin route used to
