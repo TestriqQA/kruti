@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { newsletterScheduleTime } from "@/lib/newsletter-send";
 
 export async function PATCH(
   req: NextRequest,
@@ -32,9 +33,7 @@ export async function PATCH(
   const updateData: Record<string, unknown> = {};
 
   if ("scheduledAt" in body) {
-    updateData.scheduledAt = body.scheduledAt
-      ? new Date(body.scheduledAt)
-      : null;
+    updateData.scheduledAt = newsletterScheduleTime(body.scheduledAt);
     if (body.scheduledAt) {
       updateData.status = "scheduled";
     } else if (newsletter.status === "scheduled") {

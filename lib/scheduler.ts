@@ -8,6 +8,8 @@ import {
   type NewsletterContent,
 } from "@/lib/email";
 import { cleanupOldImages } from "@/lib/image-cleanup";
+// Shared with "Send now", which may also reclaim a row a killed run left "sending".
+import { NEWSLETTER_SENDING_TIMEOUT_MS } from "@/lib/newsletter-send";
 import { parseCarouselImages } from "@/lib/image-history";
 import { replyCutoff } from "@/lib/support";
 import { assessProfile, PROFILE_REQUIREMENTS_VERSION } from "@/lib/profile-completeness";
@@ -29,8 +31,37 @@ import { ENTITLED_USER_FILTER } from "@/lib/subscription-check";
 // skipped for good - see AUTO_POST_STALE_MS in lib/post-schedule.ts, which is
 // also what the UI calls "Missed".
 // How many due posts to consider in one run. Only ever ONE is published; the
-// rest are candidates in case the first few are held back by the profile gate.
-const AUTO_POST_CANDIDATES = 20;
+// rest are candidates in case the first few are held back by the profile gate
+// or are waiting out a retry backoff.
+const AUTO_POST_CANDIDATES = 50;
+
+// ─── Retry backoff ──────────────────────────────────────────────────────────
+// A failed publish or send goes back in the queue with its time already past,
+// so without a pause it was retried on EVERY run - each minute for auto-post,
+// for 72 hours: thousands of calls for a failure that is often permanent (a
+// withdrawn permission, a refused document), and exactly the hammering that
+// gets an account LinkedIn's 429 "UGC action was blocked". Worse, the failing
+// post sat at the head of the queue and, with one post per run, held back
+// every other user's post behind it.
+//
+// No schema change: the wait is worked out from what the row already has.
+// lastAttemptAt is the row's updatedAt (every failure writes the row), and the
+// wait grows with how overdue the item is - a quarter of it, between
+// RETRY_MIN_WAIT_MS and RETRY_MAX_WAIT_MS. Early on that is a retry every few
+// minutes (LinkedIn hiccups clear fast); a day late it is hourly, so a
+// permanent failure costs ~one call an hour instead of sixty.
+const RETRY_MIN_WAIT_MS = 5 * 60 * 1000;
+const RETRY_MAX_WAIT_MS = 60 * 60 * 1000;
+
+export function retryWaitMs(dueAt: Date, now: Date): number {
+  const overdue = Math.max(0, now.getTime() - dueAt.getTime());
+  return Math.min(RETRY_MAX_WAIT_MS, Math.max(RETRY_MIN_WAIT_MS, overdue / 4));
+}
+
+/** True when an item that already failed once has waited long enough to retry. */
+export function retryIsDue(dueAt: Date, lastAttemptAt: Date, now: Date): boolean {
+  return now.getTime() - lastAttemptAt.getTime() >= retryWaitMs(dueAt, now);
+}
 
 export async function runAutoPost(): Promise<{
   posted: number;
@@ -55,22 +86,42 @@ export async function runAutoPost(): Promise<{
   // is not expressible as a Prisma filter - so fetching a single row would let
   // one user whose profile fell behind a newly added onboarding input wedge the
   // whole queue: their post would be skipped and nobody else's would go out.
-  const candidates = await prisma.post.findMany({
-    where: {
-      status: "ready",
-      postedToLinkedIn: false,
-      scheduledAt: {
-        gte: staleThreshold, // Skip posts older than 72 hours
-        lte: now,            // Due now or overdue - never before its time
-      },
-      plan: {
-        user: ENTITLED_USER_FILTER,
-      },
+  const dueWhere = {
+    status: "ready",
+    postedToLinkedIn: false,
+    scheduledAt: {
+      gte: staleThreshold, // Skip posts older than 72 hours
+      lte: now,            // Due now or overdue - never before its time
     },
-    include: { plan: { include: { user: { select: PROFILE_SELECT } } } },
+    plan: {
+      user: ENTITLED_USER_FILTER,
+    },
+  };
+  const include = { plan: { include: { user: { select: PROFILE_SELECT } } } };
+
+  // Two queues. Posts that have never failed come first, by time. Failing
+  // posts are always the oldest in the window, so one queue ordered by time
+  // let a pile of them (revoked tokens, refused documents) fill every
+  // candidate slot and hold back every healthy post behind them. Failed posts
+  // still inside the minimum wait are not fetched at all, and the rest come
+  // longest-waiting first, so each gets its turn.
+  const healthy = await prisma.post.findMany({
+    where: { ...dueWhere, postError: null },
+    include,
     orderBy: { scheduledAt: "asc" },
     take: AUTO_POST_CANDIDATES,
   });
+  const retrying = await prisma.post.findMany({
+    where: {
+      ...dueWhere,
+      postError: { not: null },
+      updatedAt: { lte: new Date(now.getTime() - RETRY_MIN_WAIT_MS) },
+    },
+    include,
+    orderBy: { updatedAt: "asc" },
+    take: AUTO_POST_CANDIDATES,
+  });
+  const candidates = [...healthy, ...retrying];
 
   // Profile gate, the same rule the generation and scheduling routes apply.
   //
@@ -84,7 +135,18 @@ export async function runAutoPost(): Promise<{
   // Still at most ONE post per run, so two posts never publish together; any
   // backlog drains one post per 5-min cron cycle.
   const duePosts: typeof candidates = [];
+  let waitingRetry = 0;
   for (const candidate of candidates) {
+    // A post that already failed (postError set) waits out its backoff, and
+    // the next post in the queue gets this run instead of being held behind it.
+    if (
+      candidate.postError &&
+      candidate.scheduledAt &&
+      !retryIsDue(candidate.scheduledAt, candidate.updatedAt, now)
+    ) {
+      waitingRetry++;
+      continue;
+    }
     if (!assessProfile(candidate.plan.user).complete) {
       skippedIncompleteProfile++;
       continue;
@@ -97,6 +159,10 @@ export async function runAutoPost(): Promise<{
     console.warn(
       `[Cron:auto-post] ⚠️ ${skippedIncompleteProfile} post(s) held back - profile incomplete`
     );
+  }
+
+  if (waitingRetry > 0) {
+    console.log(`[Cron:auto-post] ${waitingRetry} failed post(s) waiting out their retry backoff`);
   }
 
   if (duePosts.length > 0) {
@@ -150,6 +216,9 @@ export async function runAutoPost(): Promise<{
         carouselImages: parseCarouselImages(post.carouselImages),
         documentUrl: post.documentUrl,
         documentName: post.documentName,
+        // The per-post signature override - the website and mobile publish
+        // routes pass it, so a cron publish used to get the default signature.
+        customSignature: post.customSignature,
       });
 
       // A duplicate refusal names the share LinkedIn already has, so the post
@@ -209,9 +278,8 @@ export async function runAutoPost(): Promise<{
 // its past time, so the next run retries it. Newsletters more than 72 hours
 // overdue are left alone rather than surprising a reader days late.
 const NEWSLETTER_STALE_MS = 72 * 60 * 60 * 1000;
-// A row left "sending" this long belongs to a run that was killed mid-send
-// (route timeout, deploy) and is picked up again. Far above one Resend call.
-const NEWSLETTER_SENDING_TIMEOUT_MS = 10 * 60 * 1000;
+// Slack between a schedule's scheduledAt and the write that saved it.
+const SCHEDULE_SAVE_MARGIN_MS = 5 * 1000;
 
 export async function runNewsletterSend(): Promise<{ sent: number; failed: number }> {
   let sent = 0;
@@ -246,6 +314,19 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
   }
 
   for (const nl of dueNewsletters) {
+    // Written well after its time = a send was attempted and failed (or the
+    // row was edited after it came due); either way, wait out the backoff.
+    // The schedule routes store a past pick as "now", so a fresh schedule has
+    // updatedAt within moments of scheduledAt and is not mistaken for a retry.
+    if (
+      nl.status === "scheduled" &&
+      nl.scheduledAt &&
+      nl.updatedAt.getTime() - nl.scheduledAt.getTime() > SCHEDULE_SAVE_MARGIN_MS &&
+      !retryIsDue(nl.scheduledAt, nl.updatedAt, now)
+    ) {
+      continue;
+    }
+
     if (!nl.user.email) {
       console.error(`[Cron:newsletter] No email for newsletter ${nl.id}`);
       continue;

@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
+import { newsletterScheduleTime } from "@/lib/newsletter-send";
 
 // PATCH /api/newsletter/:id - schedule or update status
 export async function PATCH(
@@ -46,7 +47,7 @@ export async function PATCH(
   }
 
   if ("scheduledAt" in body) {
-    updateData.scheduledAt = body.scheduledAt ? new Date(body.scheduledAt) : null;
+    updateData.scheduledAt = newsletterScheduleTime(body.scheduledAt);
     // Update status based on whether we're scheduling or unscheduling
     if (body.scheduledAt) {
       updateData.status = "scheduled";
