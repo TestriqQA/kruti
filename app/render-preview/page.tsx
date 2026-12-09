@@ -15,7 +15,6 @@ import { notFound } from "next/navigation";
 import { getImageCategory } from "@/lib/image-categories";
 import { renderDesignedImage, type DesignBrief } from "@/lib/render-card";
 import { resolveTheme } from "@/lib/image-themes";
-import { generateImageBuffer, buildBackgroundPrompt } from "@/lib/imagen";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +27,11 @@ const SAMPLES: Array<{ categoryId: string; brief: DesignBrief; slide?: { index: 
       subheadline: "Three things that quietly eat every quarter",
       nodes: ["Unscoped Discovery", "Silent Dependencies", "Review Queues"],
       icons: ["search", "branch", "time"],
+      notes: [
+        "Research with no end date quietly eats the sprint",
+        "Teams wait on each other and nobody says so",
+        "Finished work sits for days waiting on a reviewer",
+      ],
       heroIcon: "roadmap",
       backgroundScene: "An overhead shot of a planning wall in a quiet studio, sticky notes and a marker on warm paper, soft morning light raking across the surface",
       cards: ["Fewer Handoffs", "Clear Owners"],
@@ -41,6 +45,12 @@ const SAMPLES: Array<{ categoryId: string; brief: DesignBrief; slide?: { index: 
       subheadline: "How a missed onboarding step compounds",
       nodes: ["Signup", "No First Win", "Low Usage", "Cancel"],
       icons: ["customer", "failure", "decline", "XCircle"],
+      notes: [
+        "A new user creates an account",
+        "They never reach the first useful result",
+        "Logins drop off within two weeks",
+        "The renewal is cancelled",
+      ],
       heroIcon: "process",
       cards: ["Fix Step Two"],
     },
@@ -65,6 +75,7 @@ const SAMPLES: Array<{ categoryId: string; brief: DesignBrief; slide?: { index: 
       subheadline: "Before anyone has logged in twice",
       bodyText: "63%",
       heroIcon: "decline",
+      chart: { kind: "donut", points: [{ label: "Churn in week one", value: 63, display: "63%" }], note: "Share of all cancellations, from our last 12 months" },
       backgroundScene: "A dim product-team room at dusk, an empty chair at a desk lit only by a monitor glow, cool blue light, deep shadow, shallow depth of field",
     },
   },
@@ -125,6 +136,80 @@ const SAMPLES: Array<{ categoryId: string; brief: DesignBrief; slide?: { index: 
     },
   },
   {
+    categoryId: "data-chart",
+    brief: {
+      themeId: "ink",
+      headline: "Review Time Per PR",
+      subheadline: "Hours from open to first review, by team",
+      heroIcon: "time",
+      chart: {
+        kind: "bar",
+        points: [
+          { label: "Platform", value: 31, display: "31h" },
+          { label: "Payments", value: 18, display: "18h" },
+          { label: "Mobile", value: 9, display: "9h" },
+          { label: "Growth", value: 4, display: "4h" },
+        ],
+        note: "Median over the last quarter",
+      },
+    },
+  },
+  {
+    categoryId: "data-chart",
+    brief: {
+      themeId: "paper",
+      headline: "Weekly Signups",
+      subheadline: "After we cut onboarding from 7 steps to 3",
+      heroIcon: "growth",
+      chart: {
+        kind: "line",
+        points: [
+          { label: "Jan", value: 120, display: "120" },
+          { label: "Feb", value: 135, display: "135" },
+          { label: "Mar", value: 210, display: "210" },
+          { label: "Apr", value: 290, display: "290" },
+          { label: "May", value: 340, display: "340" },
+        ],
+      },
+    },
+  },
+  {
+    categoryId: "flowchart-framework",
+    brief: {
+      themeId: "sage",
+      headline: "How We Ship A Fix",
+      subheadline: "Five steps, same day",
+      nodes: ["Reproduce", "Write The Test", "Patch", "Review", "Release"],
+      icons: ["search", "checklist", "code", "team", "launch"],
+      notes: [
+        "Confirm the bug on staging",
+        "A failing test before any code",
+        "Smallest change that passes",
+        "One reviewer, under an hour",
+        "Behind a flag, rolled out by noon",
+      ],
+      heroIcon: "process",
+    },
+  },
+  {
+    categoryId: "infographic",
+    brief: {
+      themeId: "teal",
+      headline: "Hiring Checklist",
+      subheadline: "What we check before every offer",
+      nodes: ["Work Sample", "Team Fit", "References", "Growth Path", "Fair Offer"],
+      icons: ["code", "team", "customer", "growth", "money"],
+      notes: [
+        "A paid task close to the real job",
+        "Two peers they would work with",
+        "Two calls, not a form",
+        "Where they could be in a year",
+        "Banded pay, shared up front",
+      ],
+      heroIcon: "hiring",
+    },
+  },
+  {
     categoryId: "infographic",
     brief: {
       themeId: "plum",
@@ -145,12 +230,11 @@ export default async function RenderPreviewPage() {
     SAMPLES.map(async (s, i) => {
       const category = getImageCategory(s.categoryId);
       try {
-        const bgScene = (s.brief as DesignBrief).backgroundScene;
-        const bg = bgScene ? (await generateImageBuffer(buildBackgroundPrompt(bgScene), "2K"))?.buffer : undefined;
+        // Code only, as production is: no generated picture behind the type,
+        // so this page costs nothing to open.
         const buf = await renderDesignedImage({
-          background: bg,
           category,
-          brief: s.brief,
+          brief: { ...s.brief, backgroundScene: undefined },
           seed: `preview-${i}`,
           // Each sample names the palette it is here to show, so look it up
           // rather than letting the seed assign one - otherwise the caption

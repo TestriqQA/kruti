@@ -21,7 +21,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
-import { getImageBrief } from "@/lib/image-brief";
+import { getArtImageBrief } from "@/lib/image-brief";
 import { getImageCategory, isImageCategoryId } from "@/lib/image-categories";
 import { buildArtPromptFor, generateImageBuffer, type ImageProvider } from "@/lib/imagen";
 import { imageCostUsd } from "@/lib/pricing";
@@ -257,7 +257,7 @@ async function ensureBrief(runId: string, userId: string, pair: BakeoffPair): Pr
       const category = getImageCategory(pair.styleId);
 
       // The same profile the editor passes (lib/generation/single-image.ts).
-      const brief = await getImageBrief(
+      const brief = await getArtImageBrief(
         { title: post.title, body: post.body, postType: post.postType },
         category,
         {

@@ -8,7 +8,7 @@ import { checkActiveSubscription } from "@/lib/subscription-check";
 import { assessProfile, profileGapMessage } from "@/lib/profile-completeness";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { formatPostBody, cleanInline } from "@/lib/format";
-import { IMAGE_CATEGORIES, imageStyleTaxonomyBlock, clampImageStyle } from "@/lib/image-categories";
+import { CODE_RENDER_STYLE_IDS, imageStyleTaxonomyBlock, clampImageStyle } from "@/lib/image-categories";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
 import { promptField } from "@/lib/preview-tools";
@@ -258,7 +258,7 @@ export async function runPostsGeneration(
     researchBrief,
     selectedStyles,
     imageStyleTaxonomyBlock(),
-    IMAGE_CATEGORIES.map((c) => c.id).join("|"),
+    CODE_RENDER_STYLE_IDS.join("|"),
     postsInPlan
   );
 

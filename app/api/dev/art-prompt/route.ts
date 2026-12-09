@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getImageBrief } from "@/lib/image-brief";
+import { getArtImageBrief } from "@/lib/image-brief";
 import { resolveImageCategory } from "@/lib/image-categories";
 import { buildArtPromptFor } from "@/lib/imagen";
 import { RECRAFT_MODELS } from "@/lib/recraft";
@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
   const out = [];
   for (const post of posts) {
     const category = resolveImageCategory(post.imageStyle);
-    const brief = await getImageBrief(
+    const brief = await getArtImageBrief(
       { title: post.title, body: post.body, postType: post.postType },
       category
     );

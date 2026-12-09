@@ -16,6 +16,7 @@ import {
   pageLayoutMenuBlock,
 } from "@/lib/image-styles";
 import { iconMenuBlock } from "@/lib/image-icons";
+import type { ChartPoint, ChartSpec } from "@/lib/render-card";
 
 /**
  * Content-aware image briefs.
@@ -50,6 +51,10 @@ export interface ImageBrief {
   icons?: string[];
   /** Code-rendered only: the icon concept representing the post as a whole. */
   heroIcon?: string;
+  /** Code-rendered only: one short explanation per node (infographic, flowchart). */
+  notes?: string[];
+  /** Code-rendered only: the post's own figures, drawn as a chart (data-chart). */
+  chart?: ChartSpec;
   /** Hybrid only: art direction for the TEXT-FREE picture behind the graphic. */
   backgroundScene?: string;
   /** Art-directed only: the full composition the model should draw. */
@@ -153,7 +158,25 @@ export function clampHeadline(raw: string, max = 40): string {
   // "Component Encapsul", the space is at 9, 9 > 10.8 is false, so the hard
   // cut went to the image model - which lettered it onto the graphic exactly
   // as given. A shorter label reads fine; half a word reads as a bug.
-  return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim();
+  return dropDanglingWords((lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim());
+}
+
+/**
+ * Words a cut line must not end on.
+ *
+ * Cutting at a word boundary is not enough: "Reduce client side JavaScript for
+ * smaller bundle sizes and" and "throughout your lifecycle from the" both
+ * shipped on real images. Ending on a connective reads as text that fell off
+ * the edge, so a truncated line is walked back past any of these.
+ */
+const DANGLING = new Set(
+  "a an the and or but nor so of to for from with by at in on into onto as than that which who whose while before after when where your our their its this these those is are was were be".split(" ")
+);
+
+function dropDanglingWords(s: string): string {
+  const words = s.split(" ");
+  while (words.length > 1 && DANGLING.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ""))) words.pop();
+  return words.join(" ").replace(/[,;:\-]+$/, "").trim();
 }
 
 /** Subheadline: one clean line, capped so it stays a supporting line. */
@@ -227,6 +250,60 @@ export function clampLabels(raw: unknown, maxItems: number, maxLen: number): str
 }
 
 /**
+ * One explanation line per node, kept in step with the nodes.
+ *
+ * Not clampLabels: that dedupes, and a dropped duplicate would shift every
+ * later note onto the wrong card. Missing entries become "" so index i is
+ * always node i's note; all-empty becomes [] so the cards render without them.
+ */
+export function clampNotes(raw: unknown, count: number, maxLen = 72): string[] {
+  if (!Array.isArray(raw) || count === 0) return [];
+  const out = Array.from({ length: count }, (_, i) => clampHeadline(String(raw[i] ?? ""), maxLen));
+  return out.some(Boolean) ? out : [];
+}
+
+/**
+ * The chart, or undefined when the post does not give one honestly.
+ *
+ * The model chooses the kind; code decides whether that kind is truthful for
+ * these numbers. A donut is a share of one whole, so it needs percentages that
+ * fit inside 100. A single figure only makes a chart as a donut - one bar or one
+ * point on a line is a chart in name only, and StatHero shows it better.
+ */
+export function clampChart(raw: unknown): ChartSpec | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as { kind?: unknown; points?: unknown; note?: unknown };
+  if (!Array.isArray(r.points)) return undefined;
+
+  const points: ChartPoint[] = [];
+  const seen = new Set<string>();
+  for (const p of r.points) {
+    if (!p || typeof p !== "object") continue;
+    const q = p as { label?: unknown; value?: unknown; display?: unknown };
+    const value =
+      typeof q.value === "number" ? q.value : Number(String(q.value ?? "").replace(/[^0-9.]/g, ""));
+    const label = clampHeadline(String(q.label ?? ""), 18);
+    if (!label || !Number.isFinite(value) || value < 0 || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    const display = clampHeadline(String(q.display ?? ""), 9) || String(value);
+    points.push({ label, value, display });
+    if (points.length === 6) break;
+  }
+  if (points.length === 0 || points.every((p) => p.value === 0)) return undefined;
+
+  const sum = points.reduce((a, p) => a + p.value, 0);
+  const donutOk = points.length <= 4 && points.every((p) => p.display.includes("%") && p.value <= 100) && sum <= 100.5;
+  let kind: ChartSpec["kind"] = r.kind === "line" ? "line" : r.kind === "donut" ? "donut" : "bar";
+  if (kind === "donut" && !donutOk) kind = "bar";
+  if (points.length === 1) {
+    if (!donutOk) return undefined;
+    kind = "donut";
+  }
+  const note = clampSubhead(r.note);
+  return { kind, points, ...(note ? { note } : {}) };
+}
+
+/**
  * What gets stored in Post.imagePrompt for a code-rendered image.
  *
  * Deliberately the CONTENT, not a prompt: there is no prompt any more. Admin
@@ -240,6 +317,7 @@ export function describeDesignBrief(category: ImageCategory, brief: ImageBrief):
   if (brief.bodyText) parts.push(`| hero: ${brief.bodyText}`);
   if (brief.nodes.length > 0) parts.push(`| labels: ${brief.nodes.join(" / ")}`);
   if (brief.cards.length > 0) parts.push(`| chips: ${brief.cards.join(", ")}`);
+  if (brief.chart) parts.push(`| ${brief.chart.kind} chart: ${brief.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);
   parts.push(`| theme: ${brief.themeId ?? "auto"}`);
   return parts.join(" ");
 }
@@ -265,6 +343,10 @@ function fallbackDesignBrief(
     // from the post id, so a fallback image still gets a real palette and two
     // different posts do not both come out in the default one.
     themeId: undefined,
+    // The text model was unavailable: this brief knows only the title. The
+    // pipelines refuse it rather than spend one of the post's generations on
+    // a card that says nothing the post title does not.
+    degraded: true,
   };
 }
 
@@ -320,16 +402,20 @@ async function getDesignBrief(
       // A headline is the only hard requirement - every layout is built to
       // degrade gracefully when nodes, cards or bodyText are missing.
       if (headline) {
+        const nodes = clampLabels(parsed.nodes, 5, 28);
         return {
           headline,
           subheadline: clampSubhead(parsed.subheadline),
-          nodes: clampLabels(parsed.nodes, 5, 28),
+          nodes,
+          notes: clampNotes(parsed.notes, nodes.length),
+          chart: category.id === "data-chart" ? clampChart(parsed.chart) : undefined,
           cards: clampLabels(parsed.cards, 4, 22),
           bodyText: clampBodyText(parsed.bodyText),
           themeId: clampThemeId(parsed.themeId),
           icons: clampLabels(parsed.icons, 5, 24),
           heroIcon: clampHeadline(String(parsed.heroIcon ?? ""), 24),
-          backgroundScene: clampHeadline(String(parsed.backgroundScene ?? ""), 400),
+          // No backgroundScene: a background picture would need the image
+          // model, and images are code-only now.
         };
       }
     } catch (err) {
@@ -386,8 +472,19 @@ export async function getImageBrief(
   category: ImageCategory,
   userProfile?: UserVisualProfile
 ): Promise<ImageBrief> {
-  // Every category is art-directed now. getDesignBrief / getSceneBrief remain
-  // for the code-render fallback path and are no longer the primary route.
+  // Every image is laid out in code now (lib/render-card.tsx), so every brief
+  // is a design brief: headline, supporting line, labels, icons. The
+  // art-directed brief stays reachable as getArtImageBrief() for the dev tools
+  // that still compare image models.
+  return getDesignBrief(post, category, userProfile);
+}
+
+/** The art-directed brief, for dev tooling only (/api/dev/art-prompt, bake-off). */
+export async function getArtImageBrief(
+  post: { title: string; body: string; postType: string },
+  category: ImageCategory,
+  userProfile?: UserVisualProfile
+): Promise<ImageBrief> {
   return getArtBrief(post, category, userProfile);
 }
 
@@ -451,7 +548,7 @@ export async function getCarouselPlan(
               nodes: clampLabels((s as { nodes?: unknown }).nodes, 4, 28),
               icons: clampLabels((s as { icons?: unknown }).icons, 4, 24),
               heroIcon: clampHeadline(String((s as { heroIcon?: unknown }).heroIcon ?? ""), 24),
-              backgroundScene: clampHeadline(String((s as { backgroundScene?: unknown }).backgroundScene ?? ""), 400),
+              // No backgroundScene: slides are code-only, no image model.
             }))
             .filter((s) => !!s.headline)
             .slice(0, count)
