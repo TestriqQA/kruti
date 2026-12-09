@@ -522,6 +522,27 @@ export function buildDesignBriefPrompt(
   userProfile?: UserVisualProfile
 ): string {
   const role = userProfile?.headline || "professional";
+  // Only the formats that draw them are asked for notes or a chart, so the
+  // other seven do not pay for tokens their layout throws away.
+  const wantsNotes = category.id === "infographic" || category.id === "flowchart-framework";
+  const wantsChart = category.id === "data-chart";
+  const extraKeys = `${wantsNotes ? `,\n  "notes": ["string"]` : ""}${
+    wantsChart ? `,\n  "chart": { "kind": "bar", "points": [{ "label": "string", "value": 0, "display": "string" }], "note": "string" }` : ""
+  }`;
+  const extraFields = [
+    wantsNotes
+      ? `- "notes": ONE short explanation for EACH entry in "nodes", same order and same length - what that step or item means or does, in the post's own terms. A complete phrase of 3 to 8 words, at most 52 characters, sentence case, no ending period. Drawn from the post, never invented.`
+      : "",
+    wantsChart
+      ? `- "chart": the post's own figures drawn as a real chart. Every value MUST be a number the post itself states - never estimate, round into existence or invent one.
+  - "points": 2 to 6 entries (a donut may have just 1). "label" names what the figure is, 1 to 3 words, at most 18 characters. "value" is the plain number (63 for 63%, 2.4 for $2.4M). "display" is the figure exactly as it should be printed, at most 9 characters ("63%", "$2.4M", "3x", "120").
+  - "kind": "line" ONLY for one measure over time, points in time order; "donut" ONLY for percentages of one whole (a single percentage, or shares that add up to 100 or less); otherwise "bar".
+  - "note": the context or source of the figures as the post states it, at most 70 characters, or "".
+  - If the post contains no figure at all, return "chart": null and put the single most important claim in "bodyText".`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return `You are a senior editorial designer writing the TEXT for one square (1:1) LinkedIn graphic. Every string you return is rendered on the image exactly as written - you are not describing a picture, you are writing the words that will appear.
 
@@ -545,7 +566,7 @@ Return ONLY this JSON object:
   "nodes": ["string"],
   "icons": ["string"],
   "cards": ["string"],
-  "heroIcon": "string"
+  "heroIcon": "string"${extraKeys}
 }
 
 FIELDS:
@@ -556,6 +577,7 @@ FIELDS:
 - "icons": ONE concept from the icon list for EACH entry in "nodes", in the same order and the same length. Choose on meaning - what is that specific step, side or item actually about? Do not repeat the same concept twice on one graphic unless the content genuinely repeats. Use [] when "nodes" is [].
 - "heroIcon": ONE concept from the icon list that represents the post as a whole. Always provide this, every format uses it.
 - "cards": 0 to 4 very short supporting chips ("Instant Traffic", "Better ROI"), each 1 to 3 words and at most 22 characters, from the post. Use [] when the post does not call for them. For a banner, the FIRST card is used as the call-to-action button.
+${extraFields}
 
 RULES:
 - Everything must come from the post. Invent no facts, figures, statistics, claims or brand names.
