@@ -34,6 +34,10 @@ export async function POST(
   if (newsletter.status === "sent") {
     return NextResponse.json({ error: "Already sent" }, { status: 400 });
   }
+  // The scheduled-send cron has claimed this one and is emailing it right now.
+  if (newsletter.status === "sending") {
+    return NextResponse.json({ error: "This newsletter is being sent right now" }, { status: 409 });
+  }
 
   const toEmail = newsletter.user.email;
   if (!toEmail) {

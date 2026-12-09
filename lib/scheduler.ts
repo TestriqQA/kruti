@@ -8,6 +8,7 @@ import {
   type NewsletterContent,
 } from "@/lib/email";
 import { cleanupOldImages } from "@/lib/image-cleanup";
+import { parseCarouselImages } from "@/lib/image-history";
 import { replyCutoff } from "@/lib/support";
 import { assessProfile, PROFILE_REQUIREMENTS_VERSION } from "@/lib/profile-completeness";
 import { PROFILE_SELECT } from "@/lib/profile-guard";
@@ -144,26 +145,40 @@ export async function runAutoPost(): Promise<{
         body: post.body,
         hashtags: post.hashtags,
         imageUrl: post.imageUrl,
-        carouselImages: post.carouselImages ? (JSON.parse(post.carouselImages) as string[]) : null,
+        // Tolerant parse: a malformed value used to throw here, and the catch
+        // below put the row back to "ready" to throw again every minute.
+        carouselImages: parseCarouselImages(post.carouselImages),
         documentUrl: post.documentUrl,
         documentName: post.documentName,
       });
 
+      // A duplicate refusal names the share LinkedIn already has, so the post
+      // IS live (an earlier run was cut off after LinkedIn created it).
+      // Reconcile to that urn like the publish routes do - leaving it "ready"
+      // re-sent the same post every minute for 72 hours.
+      const live = result.success || !!result.duplicateOf;
+      const linkedinPostId = result.linkedinPostId ?? result.duplicateOf;
+      if (result.duplicateOf) {
+        console.warn(
+          `[Cron:auto-post] ${post.id} was already on LinkedIn as ${result.duplicateOf} - reconciling`
+        );
+      }
+
       await prisma.post.update({
         where: { id: post.id },
         data: {
-          postedToLinkedIn: result.success,
-          linkedinPostId: result.linkedinPostId ?? undefined,
+          postedToLinkedIn: live,
+          linkedinPostId: linkedinPostId ?? undefined,
           // Back to "ready" on failure, because the claim above moved it to
           // "publishing" and only "ready" is ever selected again.
-          status: result.success ? "published" : "ready",
-          postError: result.error ?? null,
+          status: live ? "published" : "ready",
+          postError: live ? null : result.error ?? null,
         },
       });
 
-      if (result.success) {
+      if (live) {
         posted++;
-        console.log(`[Cron:auto-post] ✅ Posted ${post.id} → ${result.linkedinPostId}`);
+        console.log(`[Cron:auto-post] ✅ Posted ${post.id} → ${linkedinPostId}`);
       } else {
         failed++;
         console.error(`[Cron:auto-post] ❌ Failed ${post.id}: ${result.error}`);
@@ -187,18 +202,35 @@ export async function runAutoPost(): Promise<{
 }
 
 // ─── Newsletter Send Job ─────────────────────────────────────────────────────
-// Finds newsletters scheduled within the next 60 seconds and sends them.
+// Sends newsletters whose scheduled time has passed. The cron runs every 15
+// minutes, so this selects everything already due (not a 60-second window
+// ahead of "now", which a 15-minute cron almost never landed in - scheduled
+// newsletters were silently never sent). A failed send stays "scheduled" with
+// its past time, so the next run retries it. Newsletters more than 72 hours
+// overdue are left alone rather than surprising a reader days late.
+const NEWSLETTER_STALE_MS = 72 * 60 * 60 * 1000;
+// A row left "sending" this long belongs to a run that was killed mid-send
+// (route timeout, deploy) and is picked up again. Far above one Resend call.
+const NEWSLETTER_SENDING_TIMEOUT_MS = 10 * 60 * 1000;
+
 export async function runNewsletterSend(): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
 
   const now = new Date();
-  const windowEnd = new Date(now.getTime() + 60 * 1000);
+  const staleThreshold = new Date(now.getTime() - NEWSLETTER_STALE_MS);
+  // Claimable = waiting to be sent, or stuck "sending" from a killed run.
+  const claimable = {
+    OR: [
+      { status: "scheduled" },
+      { status: "sending", updatedAt: { lt: new Date(now.getTime() - NEWSLETTER_SENDING_TIMEOUT_MS) } },
+    ],
+  };
 
   const dueNewsletters = await prisma.newsletter.findMany({
     where: {
-      status: "scheduled",
-      scheduledAt: { gte: now, lt: windowEnd },
+      ...claimable,
+      scheduledAt: { lte: now, gte: staleThreshold },
       // Was ["active", "trialing"], which also dropped cancel_pending - so a
       // user who cancelled kept getting posts published but silently stopped
       // getting the newsletters they had paid through the period for.
@@ -227,26 +259,58 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
       continue;
     }
 
-    const result = await sendNewsletterEmail({
-      to: nl.user.email,
-      authorName: nl.user.name ?? "Author",
-      content,
+    // Claim the row so two overlapping runs (or a retry of a slow run) never
+    // email the same newsletter twice - same updateMany-with-guard pattern as
+    // auto-post.
+    const claimed = await prisma.newsletter.updateMany({
+      where: { id: nl.id, ...claimable },
+      data: { status: "sending" },
     });
+    if (claimed.count === 0) {
+      console.log(`[Cron:newsletter] ${nl.id} already claimed by another run - skipping`);
+      continue;
+    }
 
-    await prisma.newsletter.update({
-      where: { id: nl.id },
-      data: {
-        status: result.success ? "sent" : "scheduled",
-        ...(result.success ? { scheduledAt: null } : {}),
-      },
-    });
+    let emailed = false;
+    try {
+      const result = await sendNewsletterEmail({
+        to: nl.user.email,
+        authorName: nl.user.name ?? "Author",
+        content,
+      });
+      emailed = result.success;
 
-    if (result.success) {
-      sent++;
-      console.log(`[Cron:newsletter] ✅ Sent ${nl.id} to ${nl.user.email}`);
-    } else {
-      failed++;
-      console.error(`[Cron:newsletter] ❌ Failed ${nl.id}: ${result.error}`);
+      await prisma.newsletter.update({
+        where: { id: nl.id },
+        data: {
+          // Back to "scheduled" on failure so the next run retries it.
+          status: result.success ? "sent" : "scheduled",
+          ...(result.success ? { scheduledAt: null } : {}),
+        },
+      });
+
+      if (result.success) {
+        sent++;
+        console.log(`[Cron:newsletter] ✅ Sent ${nl.id}`);
+      } else {
+        failed++;
+        console.error(`[Cron:newsletter] ❌ Failed ${nl.id}: ${result.error}`);
+      }
+    } catch (err) {
+      console.error(`[Cron:newsletter] ❌ Threw while sending ${nl.id}:`, err);
+      // If the email already went out (only the status write failed), the row
+      // must not go back to "scheduled" - the next run would email it again.
+      // Otherwise put it back so it is retried rather than stuck "sending".
+      if (emailed) sent++;
+      else failed++;
+      await prisma.newsletter
+        .updateMany({
+          where: { id: nl.id, status: "sending" },
+          data: emailed ? { status: "sent", scheduledAt: null } : { status: "scheduled" },
+        })
+        .catch((resetErr) =>
+          console.error(`[Cron:newsletter] could not reset ${nl.id}:`, resetErr)
+        );
     }
   }
 

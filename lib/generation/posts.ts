@@ -363,6 +363,11 @@ export async function runPostsGeneration(
 
   send({ type: "save", status: "start", total: posts.length });
   const createdPosts = [];
+  // The allowance for every planned post is already claimed, so whatever this
+  // loop fails to create is handed back in the finally - including when an
+  // insert throws part way, which used to skip the refund entirely and charge
+  // the user for posts that were never saved.
+  try {
   for (let idx = 0; idx < posts.length; idx++) {
     const post = posts[idx];
     const scheduledAt: Date | undefined = postingSlots[idx];
@@ -403,24 +408,34 @@ export async function runPostsGeneration(
       status: "done",
     });
   }
+  } finally {
+    // The allowance was claimed before the loop, so there is nothing to add
+    // here - only something to hand back, when the loop created fewer rows
+    // than it planned to.
+    const shortfall = Math.max(0, posts.length - createdPosts.length);
+    if (!isAdmin && subscription && shortfall > 0) {
+      try {
+        await prisma.subscription.update({
+          where: { id: subscription.id },
+          data: { postsGeneratedThisCycle: { decrement: shortfall } },
+        });
+      } catch (refundErr) {
+        console.error(
+          `[generate/posts] could not refund ${shortfall} post(s) to subscription ${subscription.id}:`,
+          refundErr
+        );
+      }
+    }
+  }
   send({ type: "save", status: "done", count: createdPosts.length });
 
-  // The allowance was claimed before the loop, so there is nothing to add here
-  // - only something to hand back, when the loop created fewer rows than it
-  // planned to. The remaining figure is read from the row rather than computed
-  // from the count this request started with, which another run may have moved
-  // on since.
+  // The remaining figure is read from the row rather than computed from the
+  // count this request started with, which another run may have moved on since.
   let postsRemaining = postLimit;
   if (!isAdmin && subscription) {
-    const shortfall = Math.max(0, posts.length - createdPosts.length);
     const row = await prisma.subscription.update({
       where: { id: subscription.id },
-      data: {
-        ...(shortfall > 0
-          ? { postsGeneratedThisCycle: { decrement: shortfall } }
-          : {}),
-        cyclePostsResetAt: subscription.cyclePostsResetAt ?? new Date(),
-      },
+      data: { cyclePostsResetAt: subscription.cyclePostsResetAt ?? new Date() },
       select: { postsGeneratedThisCycle: true },
     });
     postsRemaining = Math.max(0, postLimit - row.postsGeneratedThisCycle);
