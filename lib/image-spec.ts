@@ -1,4 +1,4 @@
-import { generateStructuredJson, BRIEF_MODEL } from "@/lib/gemini";
+import { generateStructuredJson, BRIEF_MODEL, BRIEF_THINKING_BUDGET } from "@/lib/gemini";
 import {
   buildImageSpecPrompt,
   buildCarouselSpecPrompt,
@@ -676,6 +676,7 @@ async function runSpecCall<T>(
     try {
       const { data, usage } = await generateStructuredJson<Record<string, unknown>>(prompt, schema, {
         model: BRIEF_MODEL,
+        thinkingBudget: BRIEF_THINKING_BUDGET,
         temperature: SPEC_TEMPERATURE,
         signal: opts.signal,
         timeoutMs,

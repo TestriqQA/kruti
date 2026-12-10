@@ -324,7 +324,7 @@ function applyPostEvent(
         "research",
         asStatus(ev.status),
         ev.status === "done"
-          ? `${ev.chars} chars of grounding`
+          ? `${ev.chars} chars of grounding${typeof ev.searches === "number" ? ` \u00b7 ${ev.searches} web search${ev.searches === 1 ? "" : "es"}` : ""}`
           : ev.status === "skipped"
           ? ev.message
           : ev.message,

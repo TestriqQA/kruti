@@ -8,7 +8,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { generateTextWithConfig, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { repurposeResponseSchema } from "@/lib/text-schemas";
 import { buildRepurposePrompt, REPURPOSE_FORMAT_NAMES } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
@@ -68,12 +69,14 @@ export async function POST(
         format,
         effectiveHumanMode,
       );
-      return generateTextWithConfig(prompt, { temperature: 0.8 }).then(
-        (raw) => {
-          const parsed = parseJSON(raw);
-          return { format, type: format, content: parsed, body: (parsed as { body?: string })?.body };
-        },
-      );
+      return generateStructuredJson(prompt, repurposeResponseSchema(format), {
+        temperature: 0.8,
+      }).then(({ data: parsed }) => ({
+        format,
+        type: format,
+        content: parsed,
+        body: (parsed as { body?: string })?.body,
+      }));
     });
 
     const results = await Promise.all(repurposePromises);

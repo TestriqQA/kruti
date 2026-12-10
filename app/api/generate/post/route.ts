@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { generateText, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildSinglePostPrompt } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
@@ -76,13 +77,12 @@ export async function POST(req: NextRequest) {
   );
 
   try {
-    const raw = await generateText(prompt);
-    const generated = parseJSON<{
+    const { data: generated } = await generateStructuredJson<{
       title: string;
       body: string;
       hashtags: string[];
       imagePrompt: string;
-    }>(raw);
+    }>(prompt, SINGLE_POST_SCHEMA);
 
     const updated = await prisma.post.update({
       where: { id: postId },

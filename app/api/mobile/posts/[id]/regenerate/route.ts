@@ -21,7 +21,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
-import { generateText, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson, StructuredJsonError } from "@/lib/gemini";
+import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildSinglePostPrompt } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { formatPostBody } from "@/lib/format";
@@ -127,13 +128,17 @@ export async function POST(
       mode,
     );
 
-    const raw = await generateText(prompt);
-
     let generated: { body?: string };
     try {
-      generated = parseJSON(raw);
-    } catch {
-      console.error("[mobile/regenerate] JSON parse failed. Raw:", raw);
+      ({ data: generated } = await generateStructuredJson<{ body?: string }>(
+        prompt,
+        SINGLE_POST_SCHEMA,
+      ));
+    } catch (err) {
+      // The model answered but not with usable JSON: a retry can succeed, so
+      // 502. An API failure falls through to the generic 500 below.
+      if (!(err instanceof StructuredJsonError)) throw err;
+      console.error("[mobile/regenerate] JSON parse failed:", err.message);
       return NextResponse.json(
         { error: "AI returned invalid JSON - please try again" },
         { status: 502 },

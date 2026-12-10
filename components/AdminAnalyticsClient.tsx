@@ -538,7 +538,7 @@ export default function AdminAnalyticsClient({
       {/* Cost basis note */}
       <p className="text-xs text-gray-400 dark:text-gray-500">
         Costs are <span className="font-medium">estimates</span> (activity counts × published Gemini pricing: Nano Banana Pro 2K images and
-        gemini-2.5-flash text), converted to INR; content cost assumes ~5 posts per generation batch, and cropped images are counted as
+        gemini-3.5-flash-lite text with Google Search grounding), converted to INR; content cost assumes ~5 posts per generation batch, and cropped images are counted as
         their original generation. Actual billing lives in the Google Cloud / Gemini console.
       </p>
     </div>

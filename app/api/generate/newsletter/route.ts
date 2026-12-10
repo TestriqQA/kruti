@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { generateText, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { NEWSLETTER_SCHEMA } from "@/lib/text-schemas";
 import { buildNewsletterPrompt } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
@@ -75,8 +76,7 @@ export async function POST(req: NextRequest) {
   const prompt = buildNewsletterPrompt(profileContext, pillars, month, year);
 
   try {
-    const raw = await generateText(prompt);
-    const newsletter = parseJSON<{
+    const { data: newsletter } = await generateStructuredJson<{
       title: string;
       subject: string;
       intro: { hook: string; preview: string };
@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
       featuredInsight: { quote: string; context: string };
       cta: { heading: string; text: string; action: string };
       signoff: string;
-    }>(raw);
+    }>(prompt, NEWSLETTER_SCHEMA);
 
     const created = await prisma.newsletter.create({
       data: {
