@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/utils";
 import {
-  resolveToneKey,
+  readTonePrefs,
   MAX_AUDIENCE_CHARS,
   MAX_HEADLINE_CHARS,
   MAX_INDUSTRY_CHARS,
@@ -113,27 +113,16 @@ const TONE_DIRECTION: Record<string, string> = {
 };
 
 /**
- * Resolves tonePrefs (a JSON string of either a bare string or an object) into a
- * readable tone label plus concrete voice direction. Safe against bad data and
- * double-encoded rows (e.g. a value that parses to a still-quoted string).
+ * Resolves tonePrefs into a readable tone label plus concrete voice direction.
+ * Every stored shape (bare key, label, `{ tone, voice }`, the old app's array,
+ * double-encoded rows) is read by readTonePrefs() in lib/profile-completeness.ts,
+ * so the prompt and the completeness gate agree on what counts as a set tone.
  */
 function resolveTone(tonePrefs: string | null | undefined): { label: string; direction: string } {
-  // Key normalisation (bare string, object, double-encoded) lives in
-  // lib/profile-completeness.ts so the completeness check and the prompt agree
-  // on what counts as a set tone.
-  const key = resolveToneKey(tonePrefs);
-
-  // A tone stored as an object may also carry free-text voice notes. Those are
-  // not a known key but are still real user direction, so they stand in as the
-  // voice guidance when no key matches.
-  let extra = "";
-  const parsed = safeJsonParse<unknown>(tonePrefs, tonePrefs ?? null);
-  if (parsed && typeof parsed === "object") {
-    const obj = parsed as Record<string, unknown>;
-    const notes = [obj.voice, obj.style, obj.notes, obj.description]
-      .filter((v): v is string => typeof v === "string" && v.trim().length > 0);
-    if (notes.length > 0) extra = notes.join("; ").slice(0, MAX_VOICE_DESCRIPTION_CHARS);
-  }
+  // Free-text voice notes are not a known key but are still real user
+  // direction, so they stand in as the voice guidance when no key matches.
+  const { key, voice } = readTonePrefs(tonePrefs);
+  const extra = voice.slice(0, MAX_VOICE_DESCRIPTION_CHARS);
 
   const direction =
     (key ? TONE_DIRECTION[key] : "") ||

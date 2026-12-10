@@ -8,7 +8,7 @@ import Avatar from "@/components/Avatar";
 import { cn, safeJsonParse } from "@/lib/utils";
 import { parsePostingSchedule, type PostingSchedule } from "@/lib/posting-schedule";
 import {
-  resolveToneKey,
+  readTonePrefs,
   MIN_HEADLINE_CHARS,
   MIN_SUMMARY_CHARS,
   MIN_SKILLS,
@@ -153,8 +153,12 @@ export default function SettingsClient({ user }: { user: User | null }) {
   );
   const [skillInput, setSkillInput] = useState("");
   const [tone, setTone] = useState<string>(
-    () => resolveToneKey(user?.tonePrefs) ?? "professional"
+    () => readTonePrefs(user?.tonePrefs).key ?? "professional"
   );
+  // Voice notes are edited only in the app. Held here so a save sends them
+  // back unchanged - the server stores what it is sent, and a tone without
+  // notes would delete them.
+  const [voiceNotes] = useState(() => readTonePrefs(user?.tonePrefs).voice);
 
   // Content positioning
   const [positioning, setPositioning] = useState(user?.positioning ?? "");
@@ -280,6 +284,7 @@ export default function SettingsClient({ user }: { user: User | null }) {
           industry,
           skills,
           tonePrefs: tone,
+          voiceDescription: voiceNotes,
           positioning,
           contentGoals,
           contentStyles,
