@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { razorpay, verifyWebhookSignature } from "@/lib/razorpay";
 import { startOfCycle } from "@/lib/post-quota";
+import { handleRefundProcessed } from "@/lib/billing";
 
 /**
  * Razorpay Webhook handler.
@@ -10,7 +11,13 @@ import { startOfCycle } from "@/lib/post-quota";
  *   URL:    https://your-domain.com/api/webhooks/razorpay
  *   Events: subscription.activated, subscription.charged,
  *           subscription.pending, subscription.halted,
- *           subscription.cancelled, subscription.completed
+ *           subscription.cancelled, subscription.completed,
+ *           refund.processed
+ *
+ * refund.processed must be ticked in that list too - Razorpay only sends the
+ * events selected there, and without it a refund made from the dashboard never
+ * reaches handleRefundProcessed (lib/billing.ts) and the refunded app month
+ * stays on the user's row.
  */
 export async function POST(req: NextRequest) {
   const body = await req.text();
@@ -32,11 +39,32 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let payload: { event: string; created_at?: number; payload: { subscription: { entity: RazorpaySubscriptionEntity } } };
+  let payload: {
+    event: string;
+    created_at?: number;
+    payload: { subscription?: { entity: RazorpaySubscriptionEntity } } & Record<string, unknown>;
+  };
   try {
     payload = JSON.parse(body);
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  // Refunds. Matched by name before anything else, so every subscription.*
+  // event takes exactly the path it took before. Not subject to the late-event
+  // rule below: a refund is final, and the refund-handled claim makes a late
+  // or repeated delivery a no-op. A body of the wrong shape is answered 200
+  // (a retry would send the same body); only a database failure answers 500,
+  // so Razorpay retries it.
+  if (payload?.event === "refund.processed") {
+    try {
+      const { outcome, detail } = await handleRefundProcessed(payload.payload);
+      console.log(`[razorpay-webhook] refund.processed ${outcome}: ${detail}`);
+    } catch (err) {
+      console.error("Error processing Razorpay refund webhook:", err);
+      return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
+    }
+    return NextResponse.json({ received: true });
   }
 
   let event = payload.event;

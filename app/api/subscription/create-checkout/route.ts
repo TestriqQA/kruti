@@ -71,9 +71,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    // A live one-time app plan must not be overwritten by an unpaid sub_ id
-    // (see checkCanStartWebCheckout). Checked before the customer lookup and
-    // every write, from the row loaded above - no extra query.
+    // A live one-time app plan, or a paid web subscription, must not be
+    // overwritten by an unpaid sub_ id (see checkCanStartWebCheckout). Checked
+    // before the customer lookup and every write, from the row loaded above -
+    // no extra query.
     const gate = checkCanStartWebCheckout(user.subscription, user.timezone);
     if (!gate.ok) {
       return NextResponse.json(gate.body, { status: gate.status });
