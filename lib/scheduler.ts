@@ -2,10 +2,10 @@ import { prisma } from "@/lib/prisma";
 import { postToLinkedIn } from "@/lib/linkedin-post";
 import { getTokenStatus, refreshAccessToken } from "@/lib/linkedin-token";
 import {
+  isSendableNewsletterContent,
   sendNewsletterEmail,
   sendTrialReminderEmail,
   sendProfileUpdateEmail,
-  type NewsletterContent,
 } from "@/lib/email";
 import { cleanupOldImages } from "@/lib/image-cleanup";
 // Shared with "Send now", which may also reclaim a row a killed run left "sending".
@@ -332,11 +332,29 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
       continue;
     }
 
-    let content: NewsletterContent;
+    let content: unknown = null;
     try {
-      content = JSON.parse(nl.body) as NewsletterContent;
+      content = JSON.parse(nl.body);
     } catch {
-      console.error(`[Cron:newsletter] Invalid newsletter body for ${nl.id}`);
+      // handled below with the other unsendable bodies
+    }
+    // A body that cannot be sent never will be: retrying only repeats the
+    // claim + failed send (or, for unparseable JSON, the read and this log)
+    // every run until the 72h stale cut-off. Take it out of the queue instead,
+    // in the one write the failure path already did: back to "draft" with no
+    // time, which the cron never selects and the UI shows as a normal draft
+    // the user can fix and schedule again. Guarded on claimable and on the
+    // updatedAt just read, so a send, or an edit that fixed the body after
+    // this run read it, is not overwritten (same single write, no extra read).
+    if (!isSendableNewsletterContent(content)) {
+      failed++;
+      console.error(`[Cron:newsletter] Invalid newsletter body for ${nl.id} - moved back to draft`);
+      await prisma.newsletter
+        .updateMany({
+          where: { id: nl.id, updatedAt: nl.updatedAt, ...claimable },
+          data: { status: "draft", scheduledAt: null },
+        })
+        .catch((err) => console.error(`[Cron:newsletter] could not unschedule ${nl.id}:`, err));
       continue;
     }
 

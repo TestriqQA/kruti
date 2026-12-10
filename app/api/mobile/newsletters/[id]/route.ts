@@ -12,7 +12,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
-import { isClientSettableStatus, newsletterScheduleTime } from "@/lib/newsletter-send";
+import {
+  applyNewsletterPatch,
+  isClientSettableStatus,
+  isSendInFlight,
+  newsletterScheduleTime,
+} from "@/lib/newsletter-send";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 
@@ -39,6 +44,16 @@ export async function PATCH(
   });
   if (!newsletter || newsletter.userId !== userId) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // A send (cron or "Send now") has claimed this row and is emailing it. Any
+  // write now would bump updatedAt and re-arm its lock, or put it back in the
+  // queue mid-send; refuse, same as the send route does.
+  if (isSendInFlight(newsletter)) {
+    return NextResponse.json(
+      { error: "This newsletter is being sent right now" },
+      { status: 409 },
+    );
   }
 
   const body = await req.json();
@@ -94,12 +109,17 @@ export async function PATCH(
     }
   }
 
-  const updated = await prisma.newsletter.update({
-    where: { id: params.id },
-    data: updateData,
-  });
+  // Compare-and-set against the row read above, so a send that finished in
+  // between is not undone (see applyNewsletterPatch).
+  const result = await applyNewsletterPatch(newsletter, updateData);
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.error, conflict: true },
+      { status: result.status },
+    );
+  }
 
-  return NextResponse.json({ success: true, newsletter: updated });
+  return NextResponse.json({ success: true, newsletter: result.newsletter });
 }
 
 export async function DELETE(
