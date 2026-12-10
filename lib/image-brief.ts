@@ -1,13 +1,11 @@
-import { generateProText, generateTextWithConfig, parseJSON } from "@/lib/gemini";
+import { generateTextWithConfig, parseJSON } from "@/lib/gemini";
 import {
-  buildImageBriefPrompt,
   buildArtBriefPrompt,
   UserVisualProfile,
 } from "@/lib/prompts";
-import { usesCodeRender, type ImageCategory } from "@/lib/image-categories";
+import type { ImageCategory } from "@/lib/image-categories";
 import { IMAGE_THEME_IDS } from "@/lib/image-themes";
 import {
-  VISUAL_STYLE_IDS,
   visualStyleMenuBlock,
   visualStyleIdsFor,
   PAGE_LAYOUT_IDS,
@@ -94,9 +92,6 @@ export interface ImageBrief {
   caption?: string;
 }
 
-const DEFAULT_PALETTE =
-  "warm directional light on rich neutral tones, deep charcoal shadows, one confident accent colour drawn from the subject.";
-
 /** Collapse whitespace, strip wrapping quotes, hard-cap length. */
 /**
  * A supporting line, or nothing at all.
@@ -171,28 +166,6 @@ export function clampThemeId(raw: unknown): string | undefined {
 /** Hero body text for text-card formats (a quote, a big stat, a screenshot line). */
 export function clampBodyText(raw: unknown): string {
   return clampHeadline(String(raw ?? ""), 200);
-}
-
-/** The named aesthetic register. Falls back to a safe marketing-infographic look. */
-export function clampStyle(raw: unknown): string {
-  const s = String(raw ?? "")
-    .replace(/\s+/g, " ")
-    .replace(/^["'“”]+|["'“”]+$/g, "")
-    .trim()
-    .slice(0, 90)
-    .trim();
-  return s || "clean modern marketing infographic";
-}
-
-/** The information-design layout. Falls back to a safe, common structure. */
-export function clampStructure(raw: unknown): string {
-  const s = String(raw ?? "")
-    .replace(/\s+/g, " ")
-    .replace(/^["'“”]+|["'“”]+$/g, "")
-    .trim()
-    .slice(0, 90)
-    .trim();
-  return s || "a clean labeled diagram of connected nodes";
 }
 
 /**
@@ -402,64 +375,6 @@ export function describeDesignBrief(category: ImageCategory, brief: ImageBrief):
 export function headlineFromTitle(title: string): string {
   const words = (title || "Key insight").trim().split(/\s+/).slice(0, 6).join(" ");
   return clampHeadline(words, 34) || "Key insight";
-}
-
-/** Scene brief for the photographic formats, when the model is down. */
-function fallbackSceneBrief(
-  post: { title: string; postType: string },
-  category: ImageCategory,
-  headline?: string
-): ImageBrief {
-  const role = (headline || "").trim() || "professional";
-  const isMeme = category.genApproach === "meme";
-  return {
-    style: "editorial photoreal, natural light",
-    structure: "",
-    headline: isMeme ? headlineFromTitle(post.title) : "",
-    subheadline: "",
-    visual: `A tasteful, realistic editorial scene representing "${post.title}" for the world of a ${role} - believable real objects and natural light; ${category.briefGuidance}`,
-    nodes: [],
-    cards: [],
-    palette: "natural daylight, real materials, soft true-to-life colour.",
-    caption: isMeme ? headlineFromTitle(post.title) : "",
-  };
-}
-
-/** Brief for a PHOTOGRAPHIC format: an art direction the image model consumes. */
-async function getSceneBrief(
-  post: { title: string; body: string; postType: string },
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): Promise<ImageBrief> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      // Pro-tier planner here: a believable scene brief genuinely benefits from
-      // it, and these are now a minority of images.
-      const { text: raw } = await generateProText(
-        buildImageBriefPrompt(post.title, post.body, post.postType, category, userProfile),
-        { temperature: 1.1, topP: 0.95 }
-      );
-      const parsed = parseJSON<Partial<ImageBrief>>(raw);
-      if (parsed.visual) {
-        return {
-          style: clampStyle(parsed.style),
-          structure: clampStructure(parsed.structure),
-          headline: clampHeadline(parsed.headline || "", 34),
-          subheadline: clampSubhead(parsed.subheadline),
-          visual: String(parsed.visual),
-          nodes: clampLabels(parsed.nodes, 5, 28),
-          cards: clampLabels(parsed.cards, 4, 22),
-          palette: parsed.palette ? String(parsed.palette) : DEFAULT_PALETTE,
-          theme: clampHeadline(String(parsed.theme ?? ""), 120),
-          bodyText: clampBodyText(parsed.bodyText),
-          caption: clampHeadline(String(parsed.caption ?? ""), 120),
-        };
-      }
-    } catch (err) {
-      console.error(`[SceneBrief] attempt ${attempt + 1} failed:`, (err as Error).message);
-    }
-  }
-  return fallbackSceneBrief(post, category, userProfile?.headline ?? undefined);
 }
 
 /** The art-directed brief, for dev tooling only (/api/dev/art-prompt, bake-off). */

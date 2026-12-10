@@ -71,26 +71,6 @@ export async function generateTextWithConfig(
   return generateTextRaw(prompt, config.temperature ?? 1.0);
 }
 
-/**
- * "Pro" text for the legacy scene brief. The gemini-2.5-pro chain it used to walk is
- * dead (the API reroutes 2.5-pro to another model), so this is TEXT_MODEL now. The
- * signature and the `{ text, model }` return stay so the caller keeps logging which
- * model answered.
- */
-export async function generateProText(
-  prompt: string,
-  generationConfig?: { temperature?: number; topP?: number }
-): Promise<{ text: string; model: string }> {
-  const response = await getGenAIClient().models.generateContent({
-    model: TEXT_MODEL,
-    contents: prompt,
-    config: generationConfig,
-  });
-  const text = response.text ?? "";
-  if (!text.trim()) throw new Error(`Pro text generation returned no text (${TEXT_MODEL})`);
-  return { text, model: TEXT_MODEL };
-}
-
 export function parseJSON<T>(text: string): T {
   // Strip markdown code fences if present
   const cleaned = text
