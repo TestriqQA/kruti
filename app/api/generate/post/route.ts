@@ -9,7 +9,7 @@ import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
-import { formatPostBody, cleanInline } from "@/lib/format";
+import { formatPostBody, cleanGeneratedTitle } from "@/lib/format";
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
     const updated = await prisma.post.update({
       where: { id: postId },
       data: {
-        title: cleanInline(generated.title),
+        title: cleanGeneratedTitle(generated.title),
         body: formatPostBody(generated.body),
         hashtags: JSON.stringify(generated.hashtags),
         imagePrompt: generated.imagePrompt,

@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { generateStructuredJson } from "@/lib/gemini";
+import { cleanGeneratedTitle } from "@/lib/format";
 import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildVariantPostPrompt, VARIANT_STYLE_NAMES } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
@@ -90,7 +91,13 @@ export async function POST(req: NextRequest) {
       );
       return generateStructuredJson<GeneratedVariant>(prompt, SINGLE_POST_SCHEMA, {
         temperature: VARIANT_TEMPERATURES[i],
-      }).then(({ data }) => ({ ...data, style }));
+      }).then(({ data }) => ({
+        ...data,
+        // Same clamp as every other generated title; the editor drops this
+        // straight into the title field when a variant is picked.
+        title: cleanGeneratedTitle(data.title),
+        style,
+      }));
     });
 
     const variants = await Promise.all(variantPromises);
