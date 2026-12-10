@@ -56,6 +56,15 @@ export interface ImageCategory {
   imageDirection: string;
   /** True = a representative scene with people, never a fabricated portrait. */
   personal?: boolean;
+  /**
+   * Who draws this style when the AI route is on (see routeFor()):
+   *   "model" - the Gemini image model, from an ImageSpec. Only styles that need
+   *             a picture (photo, cartoon, illustration) and have no honest code
+   *             layout of their own.
+   *   "code"  - satori (lib/render-card.tsx), $0, deterministic.
+   * Set per entry, never inferred, so adding a style forces the decision.
+   */
+  renderer: "model" | "code";
 }
 
 export const GROUP_PHOTO = "Photographic & Human";
@@ -74,6 +83,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   // ── Photographic & Human ──────────────────────────────────────────────────
   {
     id: "photorealistic-photo",
+    renderer: "model",
     paletteFamilies: ["neutral", "natural"],
     label: "Photorealistic Photo",
     group: GROUP_PHOTO,
@@ -87,6 +97,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "meme-humor",
+    renderer: "model",
     paletteFamilies: ["vivid", "warm"],
     label: "Meme / Relatable Humor",
     group: GROUP_PHOTO,
@@ -99,6 +110,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "comic-strip",
+    renderer: "model",
     paletteFamilies: ["vivid", "warm"],
     label: "Comic Strip / Editorial Cartoon",
     group: GROUP_PHOTO,
@@ -113,6 +125,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   // ── Data & Structure ──────────────────────────────────────────────────────
   {
     id: "infographic",
+    renderer: "code",
     paletteFamilies: ["cool", "vivid"],
     label: "Infographic / Cheat Sheet",
     group: GROUP_DATA,
@@ -125,6 +138,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "data-chart",
+    renderer: "code",
     paletteFamilies: ["cool", "neutral"],
     label: "Data Chart / Statistical Visual",
     group: GROUP_DATA,
@@ -137,6 +151,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "flowchart-framework",
+    renderer: "code",
     paletteFamilies: ["cool", "natural"],
     label: "Flowchart / Process / Framework",
     group: GROUP_DATA,
@@ -149,6 +164,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "mind-map",
+    renderer: "code",
     paletteFamilies: ["vivid", "natural"],
     label: "Mind Map / Concept Map",
     group: GROUP_DATA,
@@ -161,6 +177,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "before-after",
+    renderer: "code",
     paletteFamilies: ["neutral", "cool"],
     label: "Comparison / Before & After",
     group: GROUP_DATA,
@@ -175,6 +192,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   // ── Illustration & Sketch ─────────────────────────────────────────────────
   {
     id: "vector-illustration",
+    renderer: "model",
     paletteFamilies: ["vivid", "warm"],
     label: "Vector Illustration / Flat 2D",
     group: GROUP_ILLUSTRATION,
@@ -187,6 +205,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "isometric-3d",
+    renderer: "model",
     paletteFamilies: ["cool", "vivid"],
     label: "3D Isometric / Rendered",
     group: GROUP_ILLUSTRATION,
@@ -199,6 +218,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "handwritten-sketch",
+    renderer: "model",
     paletteFamilies: ["warm", "neutral"],
     label: "Handwritten Note / Whiteboard",
     group: GROUP_ILLUSTRATION,
@@ -213,6 +233,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   // ── Cards & Product ───────────────────────────────────────────────────────
   {
     id: "quote-card",
+    renderer: "code",
     paletteFamilies: ["neutral", "warm"],
     label: "Quote / Typography Card",
     group: GROUP_CARD,
@@ -225,6 +246,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "social-screenshot",
+    renderer: "code",
     paletteFamilies: ["neutral", "cool"],
     label: "Social Media Screenshot",
     group: GROUP_CARD,
@@ -237,6 +259,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "ui-mockup",
+    renderer: "model",
     paletteFamilies: ["cool", "neutral"],
     label: "UI Mockup / Dashboard / Device",
     group: GROUP_CARD,
@@ -249,6 +272,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "playbook-cover",
+    renderer: "code",
     paletteFamilies: ["warm", "neutral"],
     label: "Book / Playbook / Checklist Mockup",
     group: GROUP_CARD,
@@ -261,6 +285,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "event-banner",
+    renderer: "code",
     paletteFamilies: ["vivid", "cool"],
     label: "Event / Webinar / Announcement",
     group: GROUP_CARD,
@@ -348,9 +373,10 @@ export function isResolvableImageStyle(raw: string | null | undefined): boolean 
 }
 
 /**
- * The styles the code renderer (lib/render-card.tsx) draws well, and so the
- * only ones offered now. Every image is laid out on the server in code - no
- * image model, no GPU, $0 per image - by company decision (Dec 2026, cost).
+ * The styles the code renderer (lib/render-card.tsx) draws well - exactly the
+ * entries with renderer "code". These are drawn on the server by satori, $0 per
+ * image. The other seven (renderer "model") go to the Gemini image model while
+ * the AI route is on (routeFor()); with it off, only these nine are offered.
  *
  * Each id maps to its own layout in render-card's Layout():
  *   infographic         -> Infographic (icon tiles)
@@ -363,8 +389,8 @@ export function isResolvableImageStyle(raw: string | null | undefined): boolean 
  *   social-screenshot   -> SocialCard
  *   event-banner        -> Banner
  *
- * The other ids stay in IMAGE_CATEGORIES because Post.imageStyle already holds
- * them; CODE_STYLE_FOR maps each one onto the nearest style above.
+ * CODE_STYLE_FOR maps each model-routed id onto the nearest style above, for
+ * the kill switch and for the AI-failure fallback (codeFallbackFor()).
  */
 export const CODE_RENDER_STYLE_IDS = [
   "infographic",
@@ -378,12 +404,11 @@ export const CODE_RENDER_STYLE_IDS = [
   "event-banner",
 ] as const;
 
-const CODE_RENDER_SET = new Set<string>(CODE_RENDER_STYLE_IDS);
-
 /**
  * Styles that need a picture (photos, cartoons, illustration) and so have no
  * honest code layout, mapped to the code style that carries the same post
  * best. Without this they would all fall to render-card's default layout.
+ * Keys must be exactly the renderer "model" entries.
  */
 const CODE_STYLE_FOR: Record<string, string> = {
   "photorealistic-photo": "quote-card",
@@ -395,8 +420,40 @@ const CODE_STYLE_FOR: Record<string, string> = {
   "ui-mockup": "playbook-cover",
 };
 
+/**
+ * Kill switch for the AI image route. ON by default; IMAGE_AI_ROUTE=off|0|false
+ * puts every model-routed style back on its CODE_STYLE_FOR code style (the
+ * pre-router behaviour). Also OFF when GOOGLE_AI_API_KEY is missing - a model
+ * route that can only fail would just burn the deadline before the fallback.
+ *
+ * Reads env on each call (two property lookups) so a changed env needs no
+ * restart in dev. Server-only in effect: in a client bundle neither variable is
+ * inlined, so this answers false there - client code must not decide routing.
+ */
+export function isAiImageRouteEnabled(): boolean {
+  if (typeof process === "undefined" || !process.env) return false;
+  if (!process.env.GOOGLE_AI_API_KEY) return false;
+  const flag = (process.env.IMAGE_AI_ROUTE ?? "").trim().toLowerCase();
+  return !(flag === "off" || flag === "0" || flag === "false");
+}
+
+/** Which renderer draws this category right now (kill switch applied). */
+export function routeFor(category: ImageCategory): "model" | "code" {
+  return category.renderer === "model" && isAiImageRouteEnabled() ? "model" : "code";
+}
+
 export function usesCodeRender(category: ImageCategory): boolean {
-  return CODE_RENDER_SET.has(category.id);
+  return routeFor(category) === "code";
+}
+
+/**
+ * The code style that stands in for a category when it cannot be drawn by the
+ * model - AI route off, or the AI image failed verification / ran out of time.
+ * Code-routed categories are their own fallback.
+ */
+export function codeFallbackFor(category: ImageCategory): ImageCategory {
+  const mapped = CODE_STYLE_FOR[category.id];
+  return mapped ? getImageCategory(mapped) : category;
 }
 
 /** Look up a style, mapping legacy ids forward, else the safe default. */
@@ -409,23 +466,36 @@ export function getImageCategory(id: string | null | undefined): ImageCategory {
 }
 
 /**
- * The style the renderer should use: the stored style, moved onto its nearest
- * code-renderable style when the code renderer cannot draw it. Every image
- * route calls this, so old posts stored as "photorealistic-photo" or
- * "meme-humor" still get a fitting layout rather than the default one.
+ * The style the image pipeline should use. With the AI route on, every style
+ * is drawn as itself (model styles by the image model). With it off, a
+ * model-routed style moves onto its nearest code style, so old posts stored as
+ * "photorealistic-photo" or "meme-humor" still get a fitting layout rather
+ * than the default one.
  */
 export function resolveImageCategory(id: string | null | undefined): ImageCategory {
   const category = getImageCategory(id);
-  const mapped = CODE_STYLE_FOR[category.id];
-  return mapped ? getImageCategory(mapped) : category;
+  return routeFor(category) === "model" ? category : codeFallbackFor(category);
 }
 
 /**
- * Normalise a model-supplied value to a valid, code-renderable style id, else
- * the default. New posts are only ever stored with a style we can draw.
+ * The style ids the posts model may choose from right now: all 16 with the AI
+ * route on, only the 9 code-renderable ones with it off. Single source for the
+ * taxonomy block, the prompt's id list and clampImageStyle().
+ */
+export function offeredImageStyleIds(): string[] {
+  return isAiImageRouteEnabled()
+    ? IMAGE_CATEGORIES.map((c) => c.id)
+    : [...CODE_RENDER_STYLE_IDS];
+}
+
+/**
+ * Normalise a model-supplied value to a valid, currently offered style id,
+ * else the default. With the AI route off, model styles are stored as their
+ * code style so a post is only ever stored with a style we can draw.
  */
 export function clampImageStyle(raw: unknown): string {
   const id = canonicalId(raw as string) ?? DEFAULT_IMAGE_CATEGORY;
+  if (isAiImageRouteEnabled()) return id;
   return CODE_STYLE_FOR[id] ?? id;
 }
 
@@ -447,12 +517,14 @@ export function getImageCategoryColor(id: string | null | undefined): string {
 
 /**
  * Grouped "- id: guidance" block injected into the posts prompt so flash can
- * choose. Only code-renderable styles are offered - see CODE_RENDER_STYLE_IDS.
+ * choose. Offers exactly offeredImageStyleIds() - all 16 with the AI route on,
+ * the 9 code-renderable ones with it off.
  */
 export function imageStyleTaxonomyBlock(): string {
+  const offered = new Set(offeredImageStyleIds());
   return IMAGE_CATEGORY_GROUPS.map(({ group, items }) => ({
     group,
-    items: items.filter((c) => CODE_RENDER_SET.has(c.id)),
+    items: items.filter((c) => offered.has(c.id)),
   }))
     .filter(({ items }) => items.length > 0)
     .map(({ group, items }) => {

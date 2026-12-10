@@ -1,8 +1,11 @@
 import { prisma } from "@/lib/prisma";
-import { renderAndStoreDesignedImage } from "@/lib/imagen";
-import { assignThemeFrom } from "@/lib/image-themes";
-import { getImageBrief, describeDesignBrief } from "@/lib/image-brief";
-import { resolveImageCategory } from "@/lib/image-categories";
+import { describeImageSpec } from "@/lib/image-spec";
+import { resolveImageCategory, routeFor } from "@/lib/image-categories";
+import {
+  produceVerifiedImage,
+  WEB_IMAGE_BUDGET_MS,
+  IMAGE_PIPELINE_MIN_START_MS,
+} from "@/lib/generation/image-pipeline";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
@@ -16,14 +19,34 @@ import { appendImageHistory } from "@/lib/image-history";
  * same code rather than two copies that drift.
  *
  * Note there is no rate limit here, unlike the other AI pipelines. The hard cap
- * of 10 posts per call plus sequential rendering is what bounds it, so a caller
+ * of 10 posts per call plus bounded concurrency (code posts one at a time, AI
+ * posts at most MODEL_CONCURRENCY at a time) is what bounds it, so a caller
  * never sees a 429 from this one.
+ *
+ * Every run has a deadline. A post that cannot START in the time left is
+ * reported as skipped (reason "time") rather than begun and killed by the
+ * platform mid-upload - the user can simply run it again.
  *
  * Authentication happens BEFORE this is called, so an auth failure is an HTTP
  * 401 rather than an event inside a 200 stream.
  */
 
 const IMAGE_GEN_LIMIT_PER_POST = 2;
+/**
+ * AI-routed posts draw at most two images at once. Each is a ~30s paid model
+ * call plus an OCR pass, and the OCR worker is a single process-wide slot -
+ * more in parallel would only queue there and spend the deadline waiting.
+ */
+const MODEL_CONCURRENCY = 2;
+
+/** Run `fn` over `items` with at most `limit` in flight, in order of the list. */
+async function runPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) await fn(items[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+}
 
 export async function runBulkImageGeneration(
   userId: string,
@@ -31,6 +54,11 @@ export async function runBulkImageGeneration(
   send: SendFn,
   /** The route's request.signal, so a user who cancels is not charged. */
   signal?: AbortSignal,
+  /**
+   * Epoch ms the run must finish by. The website route (maxDuration 300) takes
+   * the default; the mobile route (maxDuration 300) passes its own.
+   */
+  deadline: number = Date.now() + WEB_IMAGE_BUDGET_MS,
 ): Promise<void> {
   // The caller has already authenticated. Emitted so the website client still
   // sees its "auth" pipeline step complete.
@@ -124,19 +152,40 @@ export async function runBulkImageGeneration(
   });
 
   let generated = 0;
+  let skippedForTime = 0;
   const errors: string[] = [];
   const images: { id: string; imageUrl: string }[] = [];
 
-  // Sequential: each post makes one text-model call for its brief, and a burst
-  // of ten in parallel would trip that API's rate limit.
-  for (let i = 0; i < posts.length; i++) {
+  // Once any lane sees the cancel, the whole run stops and reports it once.
+  // Images already saved stay saved - they were delivered, and the user
+  // keeps them.
+  let cancelled = false;
+  const checkCancelled = (): boolean => {
+    if (cancelled) return true;
+    if (stopIfCancelled(signal, send)) cancelled = true;
+    return cancelled;
+  };
+
+  const runPost = async (i: number): Promise<void> => {
     const post = posts[i];
     const base = { type: "post", index: i, id: post.id, title: post.title };
 
     // Checked per post rather than once up front: a batch of ten runs for
-    // minutes, so this is what stops the rest of it. Images already saved
-    // above stay saved - they were delivered, and the user keeps them.
-    if (stopIfCancelled(signal, send)) return;
+    // minutes, so this is what stops the rest of it.
+    if (checkCancelled()) return;
+
+    // A post that cannot finish before the deadline is not started: the
+    // platform would kill it mid-render and the user would see nothing at all.
+    if (deadline - Date.now() < IMAGE_PIPELINE_MIN_START_MS) {
+      skippedForTime++;
+      send({
+        ...base,
+        status: "skipped",
+        reason: "time",
+        message: "Not enough time left in this run - generate this one again",
+      });
+      return;
+    }
 
     try {
       const industry = post.plan.user.industry || "business";
@@ -146,85 +195,89 @@ export async function runBulkImageGeneration(
         industry,
         name: post.plan.user.name,
         headline: post.plan.user.headline,
-    summary: post.plan.user.summary,
-    targetAudience: post.plan.user.targetAudience,
+        summary: post.plan.user.summary,
+        targetAudience: post.plan.user.targetAudience,
       };
       const category = resolveImageCategory(post.imageStyle);
-      send({ ...base, status: "brief", category: category.label });
 
-      const brief = await getImageBrief(
-        { title: post.title, body: post.body, postType: post.postType },
+      const result = await produceVerifiedImage({
+        post: { id: post.id, title: post.title, body: post.body, postType: post.postType },
         category,
-        userVisualProfile
-      );
-
-      // The text model was unavailable, so this brief knows only the title.
-      // Skip the post rather than spend its generation on an empty card.
-      if (brief.degraded) {
-        errors.push(post.id);
-        send({
-          ...base,
-          status: "error",
-          message: "AI is temporarily unavailable, so this post was skipped - please try again shortly.",
-        });
-        continue;
-      }
-
-      send({
-        ...base,
-        status: "rendering",
-        category: category.label,
-        headline: brief.headline || brief.bodyText || "",
-        renderer: "code-renderer",
-      });
-
-      // Laid out in code on the server - no image model, $0 - the same way the
-      // editor and the carousel do it now.
-      const imageUrl = await renderAndStoreDesignedImage(category, brief, post.id, {
-        author: { name: post.plan.user.name, headline: post.plan.user.headline },
+        userProfile: userVisualProfile,
         // One seed for the whole run, plus this image's place in it: a batch
         // comes out in consecutive palettes instead of wherever each id hashes.
         // A style's pool is 8 palettes and a run can be 10, so two images in a
         // long run may share a palette.
-        theme: assignThemeFrom(category.paletteFamilies, posts[0].id, i),
+        seed: posts[0].id,
+        themeOffset: i,
+        author: { name: post.plan.user.name, headline: post.plan.user.headline },
+        deadline,
+        signal,
+        onStage: (e) => send({ ...base, ...e }),
       });
 
-      // This post's image exists but has not been charged for yet, so a
-      // cancel landing here discards it rather than billing for it.
-      if (stopIfCancelled(signal, send)) return;
+      // This post's image (if any) has not been charged for yet, so a cancel
+      // landing here discards it rather than billing for it.
+      if (checkCancelled()) return;
 
-      if (imageUrl) {
-        // Re-read the history now: the post row was loaded before a render
-        // loop that can run for a minute, and an editor generation in that
-        // time would otherwise be dropped from the history by this write.
-        const fresh = await prisma.post.findUnique({
-          where: { id: post.id },
-          select: { imageHistory: true },
+      // Out of time - before the spec was in, or before any render could
+      // pass - is the same outcome as a post that could not start: nothing
+      // is wrong with the post, the run was just too late for it. Counted and
+      // reported as skipped, not as a failure.
+      if (!result.ok && result.reason === "time") {
+        skippedForTime++;
+        send({
+          ...base,
+          status: "skipped",
+          reason: "time",
+          message: "Not enough time left in this run - generate this one again",
         });
-        // Conditional write: if the editor gave this post an image or a PDF
-        // while the batch was rendering, the user's choice wins and this
-        // image is dropped (the orphan cleanup removes the blob).
-        const saved = await prisma.post.updateMany({
-          where: { id: post.id, imageUrl: null, documentUrl: null },
-          data: {
-            imageUrl,
-            imagePrompt: describeDesignBrief(category, brief),
-            imageGenCount: { increment: 1 },
-            // Same as the editor path: every generation stays restorable
-            imageHistory: appendImageHistory(fresh?.imageHistory ?? post.imageHistory, [imageUrl]),
-          },
-        });
-        if (saved.count === 0) {
-          send({ ...base, status: "skipped", message: "This post got an image while the batch was running" });
-          continue;
-        }
-        images.push({ id: post.id, imageUrl });
-        generated++;
-        send({ ...base, status: "done", url: imageUrl });
-      } else {
-        errors.push(post.id);
-        send({ ...base, status: "error", message: "No image was produced" });
+        return;
       }
+
+      if (!result.ok) {
+        errors.push(post.id);
+        send({
+          ...base,
+          status: "error",
+          message:
+            result.reason === "degraded"
+              ? // The text model was unavailable, so the spec knows only the
+                // title. Skipped rather than spend its generation on an empty card.
+                "AI is temporarily unavailable, so this post was skipped - please try again shortly."
+              : result.message,
+        });
+        return;
+      }
+
+      const imageUrl = result.url;
+      // Re-read the history now: the post row was loaded before a render
+      // loop that can run for a minute, and an editor generation in that
+      // time would otherwise be dropped from the history by this write.
+      const fresh = await prisma.post.findUnique({
+        where: { id: post.id },
+        select: { imageHistory: true },
+      });
+      // Conditional write: if the editor gave this post an image or a PDF
+      // while the batch was rendering, the user's choice wins and this
+      // image is dropped (the orphan cleanup removes the blob).
+      const saved = await prisma.post.updateMany({
+        where: { id: post.id, imageUrl: null, documentUrl: null },
+        data: {
+          imageUrl,
+          imagePrompt: describeImageSpec(result.spec),
+          imageGenCount: { increment: 1 },
+          // Same as the editor path: every generation stays restorable
+          imageHistory: appendImageHistory(fresh?.imageHistory ?? post.imageHistory, [imageUrl]),
+        },
+      });
+      if (saved.count === 0) {
+        send({ ...base, status: "skipped", message: "This post got an image while the batch was running" });
+        return;
+      }
+      images.push({ id: post.id, imageUrl });
+      generated++;
+      send({ ...base, status: "done", url: imageUrl, renderer: result.kind, verify: result.verify });
     } catch (err) {
       errors.push(post.id);
       send({
@@ -233,7 +286,20 @@ export async function runBulkImageGeneration(
         message: (err as Error)?.message || "Image generation failed",
       });
     }
-  }
+  };
+
+  // Two lanes side by side. Code posts stay sequential as before - each is
+  // one Flash-Lite call, and a burst of ten would trip that API's rate limit.
+  // AI posts run up to MODEL_CONCURRENCY at once, so one slow 4K draw does not
+  // hold every other post past the deadline. At most three spec calls are
+  // ever in flight.
+  const indices = posts.map((_, i) => i);
+  const isModel = (i: number) => routeFor(resolveImageCategory(posts[i].imageStyle)) === "model";
+  await Promise.all([
+    runPool(indices.filter((i) => !isModel(i)), 1, runPost),
+    runPool(indices.filter(isModel), MODEL_CONCURRENCY, runPost),
+  ]);
+  if (cancelled) return;
 
   send({
     type: "done",
@@ -241,5 +307,7 @@ export async function runBulkImageGeneration(
     total: posts.length,
     images,
     errors: errors.length > 0 ? `Failed for ${errors.length} post(s)` : undefined,
+    // Additive: posts not started because the run's time was up.
+    ...(skippedForTime > 0 ? { skipped: skippedForTime } : {}),
   });
 }

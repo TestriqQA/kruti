@@ -503,6 +503,38 @@ export function assignThemeFrom(
   return list[(hash32(seed || "") + offset) % list.length];
 }
 
+/**
+ * A SHORT palette menu for the image-spec model: `size` consecutive palettes
+ * from the same family pool assignThemeFrom() draws from.
+ *
+ * Why a window and not the whole list: the model choosing from all twenty is
+ * what made every image green (see assignThemeFrom). Three neighbours from the
+ * style's own pool let the model pick on mood while the seed + offset still
+ * decide which three.
+ *
+ * The window STRIDES by its own size: offset k starts at hash + k * size, so
+ * consecutive offsets get disjoint windows (until the 8-palette pool wraps).
+ * A step of 1 overlapped by two palettes, so a regenerate (offset + 1) could
+ * hand the model the very palette it just chose and come back the same colour,
+ * and neighbours in a bulk run (shared seed + index) shared most of a menu.
+ * Offset 0 still starts where assignThemeFrom(families, seed, 0) lands; other
+ * offsets do not, and menu[0] is simply this window's fallback.
+ */
+export function themeMenuFrom(
+  families: readonly ThemeFamily[] | undefined,
+  seed: string,
+  offset = 0,
+  size = 3
+): ImageTheme[] {
+  const pool = families?.length
+    ? IMAGE_THEMES.filter((t) => families.includes(t.family))
+    : [];
+  const list = pool.length > 0 ? pool : IMAGE_THEMES;
+  const n = Math.min(size, list.length);
+  const start = (hash32(seed || "") + offset * n) % list.length;
+  return Array.from({ length: n }, (_, i) => list[(start + i) % list.length]);
+}
+
 export function assignTheme(seed: string, offset = 0): ImageTheme {
   const i = (hash32(seed || "") + offset) % IMAGE_THEMES.length;
   return IMAGE_THEMES[i];

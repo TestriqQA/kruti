@@ -1,5 +1,30 @@
 import { buildRedirects, buildCanonicalHostRedirect } from "./lib/redirects.mjs";
 
+/**
+ * Files the OCR verifier (lib/ocr.ts) needs at runtime that the tracer cannot
+ * find on its own: the worker script is spawned by path (`new Worker(file)`),
+ * the Tesseract core is picked by CPU feature at runtime (`require()` of one of
+ * three builds), and the language data is read with fs. Only the LSTM builds
+ * and the LSTM "best_int" data are listed - that is all OEM.LSTM_ONLY loads,
+ * and the legacy builds would add ~30MB to every function. The small packages
+ * are the worker's own dependencies, which nothing else traces either.
+ * Keep in step with the Dockerfile.
+ */
+const OCR_TRACE_INCLUDES = [
+  "./node_modules/tesseract.js/package.json",
+  "./node_modules/tesseract.js/src/**",
+  "./node_modules/tesseract.js-core/package.json",
+  "./node_modules/tesseract.js-core/index.js",
+  "./node_modules/tesseract.js-core/tesseract-core*-lstm.js",
+  "./node_modules/tesseract.js-core/tesseract-core*-lstm.wasm",
+  "./node_modules/@tesseract.js-data/eng/package.json",
+  "./node_modules/@tesseract.js-data/eng/4.0.0_best_int/**",
+  "./node_modules/wasm-feature-detect/**",
+  "./node_modules/is-url/**",
+  "./node_modules/bmp-js/**",
+  "./node_modules/regenerator-runtime/**",
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   /**
@@ -24,10 +49,17 @@ const nextConfig = {
      * lib/og-fonts.ts if the fonts ever move.
      */
     outputFileTracingIncludes: {
-      "/api/generate/**": ["./lib/fonts/**"],
+      "/api/generate/**": ["./lib/fonts/**", ...OCR_TRACE_INCLUDES],
       // The mobile app renders images through the same lib/render-card.tsx.
-      "/api/mobile/**": ["./lib/fonts/**"],
+      "/api/mobile/**": ["./lib/fonts/**", ...OCR_TRACE_INCLUDES],
     },
+    /**
+     * lib/ocr.ts runs tesseract.js, which starts a worker_threads Worker from a
+     * file path and loads its wasm + language data from disk at runtime.
+     * Bundled by webpack, those `__dirname`-relative paths point into .next and
+     * the worker fails to spawn - so these stay real node_modules packages.
+     */
+    serverComponentsExternalPackages: ["tesseract.js", "tesseract.js-core", "@tesseract.js-data/eng"],
   },
   /**
    * D-10 (one canonical hostname) and D-19 (redirect map).

@@ -33,7 +33,7 @@ import RepurposeModal, { RepurposeResult } from "@/components/RepurposeModal";
 import { useGeneration } from "@/components/GenerationProvider";
 import { PREVIEW_TOOLS_ENABLED } from "@/lib/preview-tools";
 import {
-  resolveImageCategory,
+  getImageCategory,
   getImageCategoryColor,
   isResolvableImageStyle,
 } from "@/lib/image-categories";
@@ -264,10 +264,13 @@ export default function PostEditorClient({
   const generatingImage = singleImagePostId === post.id;
   const generatingCarousel = carouselPostId === post.id;
   // Read only where it is rendered, so production does no work for a panel
-  // it will never draw. resolveImageCategory() always answers - an unset or
+  // it will never draw. getImageCategory() always answers - an unset or
   // unrecognised value falls back to the default category - so the raw
   // stored value is shown alongside it rather than being papered over.
-  const imageCategory = PREVIEW_TOOLS_ENABLED ? resolveImageCategory(post.imageStyle) : null;
+  // getImageCategory, not resolveImageCategory: the AI-route kill switch is a
+  // server env var the client cannot see, so the client shows the stored style
+  // and its declared renderer, and leaves routing to the server.
+  const imageCategory = PREVIEW_TOOLS_ENABLED ? getImageCategory(post.imageStyle) : null;
   const imageStyleIsFallback = Boolean(imageCategory) && !isResolvableImageStyle(post.imageStyle);
   const [posting, setPosting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1805,7 +1808,7 @@ export default function PostEditorClient({
                   )}
                   <p className="text-[10px] text-text-3 mt-1.5">
                     {imageCategory.group} &middot; {imageCategory.genApproach} &middot;{" "}
-                    {imageCategory.visualStyle}
+                    {imageCategory.visualStyle} &middot; {imageCategory.renderer} renderer
                   </p>
                   <details className="mt-1.5 group">
                     <summary className="cursor-pointer select-none text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300">

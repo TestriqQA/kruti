@@ -1,0 +1,586 @@
+import {
+  generateModelImageBuffer,
+  renderCodeImageBuffer,
+  storeImageBuffer,
+  type ImageBufferResult,
+} from "@/lib/imagen";
+import { resolveImageSize, type ImageSize } from "@/lib/pricing";
+import { getImageCategory, routeFor, type ImageCategory } from "@/lib/image-categories";
+import {
+  getImageSpec,
+  normalizeSpecForLayout,
+  toCodeFallbackSpec,
+  type ImageSpec,
+} from "@/lib/image-spec";
+import { verifyCodeRender, verifyModelImage } from "@/lib/image-verify";
+import { warmUpOcr } from "@/lib/ocr";
+import { clampHeadline } from "@/lib/image-brief";
+import { promptField } from "@/lib/preview-tools";
+import type { ImageTheme } from "@/lib/image-themes";
+import type { UserVisualProfile } from "@/lib/prompts";
+import type { StreamEvent } from "@/lib/ndjson";
+
+/**
+ * One verified image, start to finish (server-only).
+ *
+ *   route (routeFor, via getImageSpec) -> ImageSpec (Flash-Lite, JSON schema)
+ *   -> render (model: Gemini image / code: satori)
+ *   -> verify against the SAME spec (model: sharp + OCR / code: satori nodes)
+ *   -> retry (model: redraw with fix notes / code: tighten the spec)
+ *   -> AI final fallback: the mapped code style, verified the same way
+ *   -> upload ONLY the buffer that passed.
+ *
+ * Shared by the editor's single image and the bulk run; the carousel uses
+ * renderVerifiedCode() per slide. Nothing here writes to the database or
+ * decides policy (refuse vs skip a degraded spec, cancel vs charge) - those
+ * stay with the callers, which already own the post row and the events.
+ *
+ * Failed attempts are never uploaded: lib/usage-analytics.ts counts paid
+ * images from `post-` blobs, so a rejected draft must not look like a
+ * delivered one - and the orphan cleanup would only find it a day later.
+ * What they cost is not lost: the delivered image's name carries -m<N>, the
+ * number of Gemini draws made for it (storeImageBuffer).
+ */
+
+// ─── Time budget ─────────────────────────────────────────────────────────────
+// Every step below starts only when the time left covers its EXPECTED duration,
+// so a retry can never push a route past its maxDuration.
+
+/**
+ * Web image routes run with maxDuration 300, like mobile. Measured live: the
+ * spec call takes 7-21s and a 4K Gemini image ~38s, so 60s could not fit even
+ * one AI draw plus its verify - every AI image fell back to code. 15s of
+ * headroom for the stream to close.
+ */
+export const WEB_IMAGE_BUDGET_MS = 285_000;
+/** The three mobile image routes run with maxDuration 300. */
+export const MOBILE_IMAGE_BUDGET_MS = 285_000;
+
+/**
+ * Typical Gemini image draw by size (measured: 4K ~38s, 2K ~19s). A draw only
+ * starts when the time left covers this, so a retry never overruns the route.
+ */
+const AI_IMAGE_EXPECTED_BY_SIZE: Record<ImageSize, number> = { "1K": 15_000, "2K": 25_000, "4K": 45_000 };
+export function aiImageExpectedMs(): number {
+  return AI_IMAGE_EXPECTED_BY_SIZE[resolveImageSize()];
+}
+/** Satori + sharp measured ~260ms a render; 1.5s covers a cold font load and a busy box. */
+export const CODE_RENDER_EXPECTED_MS = 1_500;
+/** sharp checks + OCR (4s budget, up to two passes, inside verifyModelImage) on a warm worker. */
+const MODEL_VERIFY_EXPECTED_MS = 4_500;
+/** OCR budget passed to verifyModelImage - same as its own default. */
+const OCR_BUDGET_MS = 4_000;
+/** Blob upload plus the caller's one DB write. */
+const SAVE_RESERVE_MS = 2_000;
+/**
+ * An ImageSpec call at its measured worst (7-21s, so 22s). Used only to decide
+ * whether a bulk post can still START: below this the spec call would most
+ * likely be cut off by the deadline. Sized to the worst case, not the median -
+ * a post started at the median is cut off about half the time.
+ */
+const SPEC_TYPICAL_MS = 22_000;
+
+/** The least time a whole image (spec + code render + save) needs to be worth starting. */
+export const IMAGE_PIPELINE_MIN_START_MS = SPEC_TYPICAL_MS + CODE_RENDER_EXPECTED_MS + SAVE_RESERVE_MS;
+
+/** The tail a model-route attempt must leave free: its verify, the code fallback, the save. */
+const MODEL_TAIL_RESERVE_MS = MODEL_VERIFY_EXPECTED_MS + CODE_RENDER_EXPECTED_MS + SAVE_RESERVE_MS;
+
+/** A draw plus one redraw with fix notes. A third rarely fixes what two did not, and costs a paid image. */
+const MODEL_MAX_ATTEMPTS = 2;
+/**
+ * The first render plus two tightened ones. Each tightening shortens or drops
+ * what failed, so by the third there is little left that can still fail.
+ */
+const CODE_MAX_ATTEMPTS = 3;
+
+const FAILED_CHECKS_MESSAGE =
+  "We couldn't build an image for this post that passed our quality checks. Please try again.";
+const OUT_OF_TIME_MESSAGE = "Image generation ran out of time. Please try again in a moment.";
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export type ImageRendererKind = "model" | "code";
+
+/**
+ * Additive event fields the pipeline reports. The caller adds its own frame
+ * (type "post", index, id, title) - so the website reducer and the mobile app
+ * keep the event shape they already read, with new statuses only.
+ */
+export type StageEmitter = (event: StreamEvent) => void;
+
+export interface ProduceImageInput {
+  post: { id: string; title: string; body: string; postType: string };
+  /** Already resolved (resolveImageCategory). */
+  category: ImageCategory;
+  userProfile?: UserVisualProfile;
+  /** Palette seed: the post id, or a shared seed for a bulk run. */
+  seed: string;
+  /** Palette step: regenerate = 1 + imageHistory.length, bulk = index. */
+  themeOffset: number;
+  author?: { name?: string | null; headline?: string | null };
+  /** Epoch ms by which the image must be stored. */
+  deadline: number;
+  signal?: AbortSignal;
+  onStage?: StageEmitter;
+}
+
+export type ProducedImage =
+  | {
+      ok: true;
+      url: string;
+      kind: ImageRendererKind;
+      /** The spec actually drawn (tightened or code-fallback version included). */
+      spec: ImageSpec;
+      /** The category actually drawn - the code fallback's when the AI image lost. */
+      category: ImageCategory;
+      theme: ImageTheme;
+      verify: "pass" | "skipped";
+      /** Renders tried, across both renderers. */
+      attempts: number;
+    }
+  | {
+      ok: false;
+      /**
+       * degraded  - the spec model was unavailable; callers refuse (editor) or skip (bulk)
+       * cancelled - the signal fired; callers report it with stopIfCancelled
+       * time      - the deadline left no room for a render, or cut the spec call short
+       * failed    - every render failed verification, or the renderer threw
+       */
+      reason: "degraded" | "cancelled" | "time" | "failed";
+      message: string;
+      attempts: number;
+      spec?: ImageSpec;
+    };
+
+type CodeRenderResult =
+  | { ok: true; buffer: Buffer; spec: ImageSpec; attempts: number; verify: "pass" | "skipped" }
+  | { ok: false; reason: "failed" | "time"; attempts: number; issues: string[] };
+
+// ─── Entry point ─────────────────────────────────────────────────────────────
+
+export async function produceVerifiedImage(input: ProduceImageInput): Promise<ProducedImage> {
+  const { post, category, deadline, signal } = input;
+  const emit = input.onStage ?? (() => {});
+  const route = routeFor(category);
+
+  // Start the OCR worker now so its ~1s cold start overlaps the spec call
+  // instead of eating the verify budget. Only for the model route: the code
+  // verifier never reads pixels.
+  if (route === "model") warmUpOcr();
+
+  emit({ status: "brief", category: category.label, renderer: route });
+
+  // The spec may use everything except the time a code render + save needs:
+  // a model route whose spec ran long still ends in a (code) image.
+  const { spec, theme, degraded, degradedReason } = await getImageSpec(
+    { title: post.title, body: post.body, postType: post.postType },
+    category,
+    input.userProfile,
+    {
+      seed: input.seed,
+      themeOffset: input.themeOffset,
+      deadline: deadline - CODE_RENDER_EXPECTED_MS - SAVE_RESERVE_MS,
+      signal,
+    }
+  );
+  if (signal?.aborted) return cancelledResult(0, spec);
+  // The deadline cut the spec call short (or it never started): the run was
+  // late, the model may be fine. Reported as "time" so callers say "try again"
+  // instead of "AI is unavailable".
+  if (degraded && degradedReason === "time") {
+    return { ok: false, reason: "time", message: OUT_OF_TIME_MESSAGE, attempts: 0, spec };
+  }
+  if (degraded) {
+    return {
+      ok: false,
+      reason: "degraded",
+      message: "AI is temporarily unavailable, so this post could not be read properly.",
+      attempts: 0,
+      spec,
+    };
+  }
+
+  // getImageSpec moved a model style onto its code style when the AI route is
+  // off; spec.categoryId names what it was actually written for.
+  const specCategory = getImageCategory(spec.categoryId);
+
+  if (spec.renderer === "code") {
+    const res = await renderVerifiedCode(specCategory, spec, theme, post.id, {
+      author: input.author,
+      deadline,
+      signal,
+      onStage: emit,
+    });
+    if (signal?.aborted) return cancelledResult(res.attempts, spec);
+    if (!res.ok) return codeFailure(res);
+    return storeResult("code", post.id, pngOf(res.buffer), res.spec, specCategory, theme, res.verify, res.attempts);
+  }
+
+  return runModelRoute(input, spec, specCategory, theme, emit);
+}
+
+// ─── Model route ─────────────────────────────────────────────────────────────
+
+async function runModelRoute(
+  input: ProduceImageInput,
+  spec: ImageSpec,
+  category: ImageCategory,
+  theme: ImageTheme,
+  emit: StageEmitter
+): Promise<ProducedImage> {
+  const { post, deadline, signal } = input;
+  let attempts = 0;
+  let fixNotes: string[] = [];
+  let lastProblem = "";
+
+  for (let attempt = 1; attempt <= MODEL_MAX_ATTEMPTS; attempt++) {
+    if (signal?.aborted) return cancelledResult(attempts, spec);
+    // Everything left after the tail reserve may go to the draw itself; it
+    // only STARTS when that covers a typical draw.
+    const drawBudget = deadline - Date.now() - MODEL_TAIL_RESERVE_MS;
+    if (drawBudget < aiImageExpectedMs()) {
+      lastProblem = lastProblem || "not enough time left for an AI image";
+      break;
+    }
+
+    if (attempt === 1) {
+      emit({ status: "rendering", category: category.label, headline: spec.headline, renderer: "model", attempt });
+    } else {
+      emit({ status: "retry", renderer: "model", reason: lastProblem, attempt });
+    }
+
+    attempts++;
+    let drawError = "";
+    const drawn = await generateModelImageBuffer(spec, category, theme, {
+      fixNotes,
+      signal,
+      timeoutMs: drawBudget,
+      onError: (m) => {
+        drawError = m;
+      },
+    });
+    if (signal?.aborted) return cancelledResult(attempts, spec);
+    if (!drawn) {
+      // No new fix notes: the draw failed, not the checks, so the same prompt
+      // is the right one to try again.
+      lastProblem = drawError || "the image model returned no image";
+      console.warn(`[ImagePipeline] ${post.id} model attempt ${attempt}: ${lastProblem}`);
+      continue;
+    }
+
+    emit({ status: "verifying", renderer: "model", attempt, ...promptField(drawn.prompt) });
+    const remainingForOcr = deadline - Date.now() - CODE_RENDER_EXPECTED_MS - SAVE_RESERVE_MS;
+    const verdict = await verifyModelImage(drawn.buffer, spec, {
+      // A short budget makes OCR return null -> "skipped" -> delivered. That is
+      // the documented trade: never fail an image because our checker was slow.
+      timeoutMs: Math.max(250, Math.min(OCR_BUDGET_MS, remainingForOcr)),
+    });
+    if (signal?.aborted) return cancelledResult(attempts, spec);
+
+    if (verdict.status !== "fail") {
+      if (verdict.status === "skipped") {
+        console.warn(`[ImagePipeline] ${post.id} model image delivered unverified: ${verdict.issues.join("; ")}`);
+      }
+      return storeResult("model", post.id, drawn, spec, category, theme, verdict.status, attempts, attempts);
+    }
+
+    console.warn(`[ImagePipeline] ${post.id} model attempt ${attempt} failed checks: ${verdict.issues.join("; ")}`);
+    fixNotes = verdict.issues;
+    lastProblem = verdict.issues[0] ?? "the image failed its checks";
+  }
+
+  // The AI image lost (failed checks, no image, or no time): draw the same
+  // words in the category's mapped code style, same palette, no model call.
+  const fallback = toCodeFallbackSpec(spec, category);
+  emit({
+    status: "retry",
+    renderer: "code",
+    reason: lastProblem ? `${lastProblem} - drawing it in code instead` : "drawing it in code instead",
+    category: fallback.category.label,
+  });
+  const res = await renderVerifiedCode(fallback.category, fallback.spec, theme, post.id, {
+    author: input.author,
+    deadline,
+    signal,
+    onStage: emit,
+    attemptOffset: attempts,
+    announced: true,
+  });
+  if (signal?.aborted) return cancelledResult(attempts + res.attempts, fallback.spec);
+  if (!res.ok) return codeFailure({ ...res, attempts: attempts + res.attempts });
+  return storeResult(
+    "code",
+    post.id,
+    pngOf(res.buffer),
+    res.spec,
+    fallback.category,
+    theme,
+    res.verify,
+    attempts + res.attempts,
+    // Every paid draw the AI route made before falling back - failed and
+    // aborted ones included - so analytics can bill this "free" card for them.
+    attempts
+  );
+}
+
+// ─── Code route (also the carousel's per-slide path) ─────────────────────────
+
+/**
+ * Render a code spec, verify the laid-out nodes, and on failure TIGHTEN the
+ * spec and render again. A plain re-render would fail identically - satori is
+ * deterministic - so each retry shortens or drops exactly the strings the
+ * verifier named. Returns the passing buffer, never uploads.
+ */
+export async function renderVerifiedCode(
+  category: ImageCategory,
+  spec: ImageSpec,
+  theme: ImageTheme,
+  postId: string,
+  opts: {
+    author?: { name?: string | null; headline?: string | null };
+    slide?: { index: number; total: number };
+    deadline: number;
+    signal?: AbortSignal;
+    onStage?: StageEmitter;
+    /** Attempts already spent by the caller (the model route), for event numbering. */
+    attemptOffset?: number;
+    /** The caller already announced this render (the model fallback's "retry"). */
+    announced?: boolean;
+  }
+): Promise<CodeRenderResult> {
+  const emit = opts.onStage ?? (() => {});
+  const offset = opts.attemptOffset ?? 0;
+  let current = spec;
+  let attempts = 0;
+  let issues: string[] = [];
+
+  for (let round = 1; round <= CODE_MAX_ATTEMPTS; round++) {
+    if (opts.signal?.aborted) return { ok: false, reason: "failed", attempts, issues: ["Cancelled"] };
+    // The first render always runs: it takes well under a second and the web
+    // budget keeps 5s of headroom under maxDuration. Retries need room for a
+    // render AND the save that follows it.
+    if (round > 1 && opts.deadline - Date.now() < CODE_RENDER_EXPECTED_MS + SAVE_RESERVE_MS) {
+      return { ok: false, reason: "time", attempts, issues };
+    }
+
+    if (round === 1 && !opts.announced) {
+      emit({ status: "rendering", category: category.label, headline: current.headline || current.bodyText || "", renderer: "code", attempt: offset + 1 });
+    }
+
+    attempts++;
+    let rendered: Awaited<ReturnType<typeof renderCodeImageBuffer>>;
+    try {
+      rendered = await renderCodeImageBuffer(category, current, postId, {
+        theme,
+        author: opts.author,
+        slide: opts.slide,
+        collect: true,
+      });
+    } catch (err) {
+      // Deterministic: the same spec would throw again, so no retry.
+      console.error(`[ImagePipeline] ${postId} code render (${category.id}) threw:`, (err as Error).message);
+      return { ok: false, reason: "failed", attempts, issues: ["the renderer failed"] };
+    }
+
+    emit({ status: "verifying", renderer: "code", attempt: offset + attempts });
+    let verdict: ReturnType<typeof verifyCodeRender>;
+    try {
+      verdict = verifyCodeRender(rendered.nodes ?? [], current, theme);
+    } catch (err) {
+      // A checker bug is not the image's fault: deliver and log, the same
+      // rule as an OCR that could not run.
+      console.error(`[ImagePipeline] ${postId} code verify threw - delivering unverified:`, (err as Error).message);
+      return { ok: true, buffer: rendered.buffer, spec: current, attempts, verify: "skipped" };
+    }
+    if (verdict.status === "pass") {
+      return { ok: true, buffer: rendered.buffer, spec: current, attempts, verify: "pass" };
+    }
+
+    issues = verdict.issues;
+    console.warn(`[ImagePipeline] ${postId} code render (${category.id}) round ${round} failed: ${issues.join("; ")}`);
+    const tighter = tightenSpec(current, category, verdict.failing, round);
+    if (!tighter) break; // nothing left to shorten or drop
+    current = tighter;
+    if (round < CODE_MAX_ATTEMPTS) {
+      emit({ status: "retry", renderer: "code", reason: issues[0] ?? "layout check failed", attempt: offset + attempts + 1 });
+    }
+  }
+
+  return { ok: false, reason: "failed", attempts, issues };
+}
+
+// ─── Tightening ──────────────────────────────────────────────────────────────
+
+/** ~70% of the string, cut back to a whole word; null if that changes nothing. */
+function shorten(s: string): string | null {
+  const next = clampHeadline(s, Math.max(6, Math.floor(s.length * 0.7)));
+  return next && next.length < s.length ? next : null;
+}
+
+const INDEXED = /^(\w+)\[(\d+)\](?:\.(\w+))?$/;
+
+/**
+ * Deterministically shrink a code spec where the verifier said it failed.
+ *
+ * Round 1 shortens a failing list item; round 2+ drops it (a shortened label
+ * that still does not fit will not fit shorter by luck). Optional single lines
+ * (subheadline, a note, the chart's note) are dropped at once - the layout
+ * reads fine without them. The headline is only ever shortened: every layout
+ * needs one. When the verifier failed the frame as a whole (no field named),
+ * the least important content goes first: subheadline, then the last node,
+ * then the last card.
+ *
+ * Returns null when nothing changed, so the caller stops instead of rendering
+ * the same spec again. Always re-normalised, so requiredText matches the
+ * tightened spec.
+ */
+export function tightenSpec(
+  spec: ImageSpec,
+  category: ImageCategory,
+  failing: { field: string; text: string }[],
+  round: number
+): ImageSpec | null {
+  const s: ImageSpec = {
+    ...spec,
+    nodes: [...spec.nodes],
+    icons: [...spec.icons],
+    notes: [...spec.notes],
+    cards: [...spec.cards],
+    chart: spec.chart ? { ...spec.chart, points: spec.chart.points.map((p) => ({ ...p })) } : undefined,
+  };
+  const dropNodes = new Set<number>();
+  const dropCards = new Set<number>();
+  const dropPoints = new Set<number>();
+
+  for (const { field } of failing) {
+    if (field === "headline") {
+      s.headline = shorten(s.headline) ?? s.headline;
+      continue;
+    }
+    if (field === "subheadline") {
+      s.subheadline = "";
+      continue;
+    }
+    if (field === "bodyText") {
+      s.bodyText = (round === 1 && shorten(s.bodyText)) || "";
+      continue;
+    }
+    if (field === "chart.note") {
+      if (s.chart) s.chart = { ...s.chart, note: undefined };
+      continue;
+    }
+    // "chart.points[i].label" -> "points[i].label", the same shape as the lists.
+    const m = INDEXED.exec(field.startsWith("chart.") ? field.slice("chart.".length) : field);
+    if (!m) continue; // requiredText[i]: unmapped, handled by the frame-level fallback below
+    const [, list, idxRaw, sub] = m;
+    const i = Number(idxRaw);
+    if (list === "nodes") {
+      const shorter = round === 1 ? shorten(s.nodes[i] ?? "") : null;
+      if (shorter) s.nodes[i] = shorter;
+      else dropNodes.add(i);
+    } else if (list === "notes") {
+      // Blank in place: notes run parallel to nodes, index for index.
+      if (i < s.notes.length) s.notes[i] = "";
+    } else if (list === "cards") {
+      const shorter = round === 1 ? shorten(s.cards[i] ?? "") : null;
+      if (shorter) s.cards[i] = shorter;
+      else dropCards.add(i);
+    } else if (list === "sideLabels") {
+      // Both or neither (clampSideLabels): the layout falls back to BEFORE / AFTER.
+      s.sideLabels = undefined;
+    } else if (list === "points" && s.chart) {
+      const p = s.chart.points[i];
+      const shorter = p && sub === "label" && round === 1 ? shorten(p.label) : null;
+      if (p && shorter) p.label = shorter;
+      else dropPoints.add(i);
+    }
+  }
+
+  // Remove from the end so earlier indices stay valid, keeping icons and
+  // notes aligned with their node.
+  for (const i of Array.from(dropNodes).sort((a, b) => b - a)) {
+    if (i >= s.nodes.length) continue;
+    s.nodes.splice(i, 1);
+    if (i < s.icons.length) s.icons.splice(i, 1);
+    if (i < s.notes.length) s.notes.splice(i, 1);
+  }
+  for (const i of Array.from(dropCards).sort((a, b) => b - a)) {
+    if (i < s.cards.length) s.cards.splice(i, 1);
+  }
+  if (s.chart && dropPoints.size > 0) {
+    const points = s.chart.points.filter((_, i) => !dropPoints.has(i));
+    // A chart needs two points to compare; with fewer the layout shows the headline alone.
+    s.chart = points.length >= 2 ? { ...s.chart, points } : undefined;
+  }
+
+  let next = normalizeSpecForLayout(s, category);
+  if (sameContent(next, spec)) {
+    // Nothing named, or nothing nameable could change: shed the least
+    // important content instead.
+    const t: ImageSpec = { ...next, nodes: [...next.nodes], icons: [...next.icons], notes: [...next.notes], cards: [...next.cards] };
+    if (t.subheadline) t.subheadline = "";
+    else if (t.nodes.length > 2) {
+      t.nodes.pop();
+      if (t.icons.length > t.nodes.length) t.icons.length = t.nodes.length;
+      if (t.notes.length > t.nodes.length) t.notes.length = t.nodes.length;
+    } else if (t.cards.length > 0) t.cards.pop();
+    else if (t.notes.some(Boolean)) t.notes = [];
+    else return null;
+    next = normalizeSpecForLayout(t, category);
+    if (sameContent(next, spec)) return null;
+  }
+  return next;
+}
+
+function sameContent(a: ImageSpec, b: ImageSpec): boolean {
+  return (
+    a.headline === b.headline &&
+    a.subheadline === b.subheadline &&
+    a.bodyText === b.bodyText &&
+    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null]) ===
+      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null])
+  );
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function cancelledResult(attempts: number, spec?: ImageSpec): ProducedImage {
+  return { ok: false, reason: "cancelled", message: "Cancelled", attempts, spec };
+}
+
+function codeFailure(res: { reason: "failed" | "time"; attempts: number; issues: string[] }): ProducedImage {
+  if (res.issues[0] === "Cancelled") return cancelledResult(res.attempts);
+  return {
+    ok: false,
+    reason: res.reason,
+    message: res.reason === "time" ? OUT_OF_TIME_MESSAGE : FAILED_CHECKS_MESSAGE,
+    attempts: res.attempts,
+  };
+}
+
+async function storeResult(
+  kind: ImageRendererKind,
+  postId: string,
+  buf: ImageBufferResult,
+  spec: ImageSpec,
+  category: ImageCategory,
+  theme: ImageTheme,
+  verify: "pass" | "skipped",
+  attempts: number,
+  /** Gemini image draws behind this image (0 on the code route); see storeImageBuffer. */
+  modelDraws = 0
+): Promise<ProducedImage> {
+  try {
+    const url = await storeImageBuffer(kind, postId, buf, undefined, modelDraws);
+    console.log(`[ImagePipeline] ${postId} ${kind} image stored (${category.id}, ${verify}, ${attempts} attempt(s)): ${url}`);
+    return { ok: true, url, kind, spec, category, theme, verify, attempts };
+  } catch (err) {
+    console.error(`[ImagePipeline] ${postId} upload failed:`, (err as Error).message);
+    return { ok: false, reason: "failed", message: "Couldn't save the image. Please try again in a moment.", attempts, spec };
+  }
+}
+
+function pngOf(buffer: Buffer): ImageBufferResult {
+  return { buffer, ext: "png", contentType: "image/png" };
+}

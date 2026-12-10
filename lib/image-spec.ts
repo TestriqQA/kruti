@@ -1,0 +1,835 @@
+import { generateStructuredJson, BRIEF_MODEL } from "@/lib/gemini";
+import {
+  buildImageSpecPrompt,
+  buildCarouselSpecPrompt,
+  type ImageSpecFieldSet,
+  type UserVisualProfile,
+} from "@/lib/prompts";
+import {
+  routeFor,
+  codeFallbackFor,
+  getImageCategory,
+  type ImageCategory,
+} from "@/lib/image-categories";
+import { themeMenuFrom, type ImageTheme } from "@/lib/image-themes";
+import { resolveVisualStyle, resolvePageLayout, PAGE_LAYOUT_IDS, pageLayoutMenuBlock } from "@/lib/image-styles";
+import { iconMenuBlock } from "@/lib/image-icons";
+import {
+  clampHeadline,
+  clampSentence,
+  clampSubhead,
+  clampBodyText,
+  clampLabels,
+  clampNodeSet,
+  clampSideLabels,
+  clampChart,
+  headlineFromTitle,
+} from "@/lib/image-brief";
+import type { ChartSpec, DesignBrief } from "@/lib/render-card";
+
+/**
+ * ImageSpec - the ONE JSON contract behind every image (server-only).
+ *
+ * Flash-Lite in JSON-schema mode writes it once per image; then BOTH renderers
+ * read it (the Gemini image model on the "model" route, satori on the "code"
+ * route) and the verifier checks the result against the SAME spec. That is the
+ * point of a single contract: the words the verifier looks for are, by
+ * construction, the words the renderer was told to set - not a second guess.
+ *
+ * Everything the model returns is clamped here after parse with the existing
+ * lib/image-brief.ts helpers. Schema length hints are not enforced by the API,
+ * and a label one character over its cap is exactly the "Optimize Core Web Vita"
+ * bug those helpers already fixed once.
+ *
+ * Server-only: pulls in the Gemini SDK through lib/gemini.ts.
+ */
+
+export type SpecRenderer = "model" | "code";
+export type AccentTarget = "headline" | "nodes" | "cards" | "chart" | "none";
+
+export interface ColorUsage {
+  /** The one element that carries the accent colour. */
+  accentOn: AccentTarget;
+  /** Which of the palette's two fields the page sits on. */
+  background: "bg" | "bgAlt";
+}
+
+/**
+ * A superset of render-card's DesignBrief (so the code renderer accepts it as
+ * is) and imagen's ArtBriefInput (so the model prompt builder does too).
+ */
+export interface ImageSpec extends DesignBrief {
+  /** Who draws it. Set by code (routeFor), never by the model. */
+  renderer: SpecRenderer;
+  /**
+   * The category the spec was written for. Differs from the requested one
+   * when the AI route is off and a model style was moved onto its code style,
+   * so callers render with getImageCategory(spec.categoryId).
+   */
+  categoryId: string;
+  /** Always one of the menu ids (menu[0] when the model went off-menu). */
+  themeId: string;
+  colorUsage: ColorUsage;
+  alignment: "left" | "center";
+  /** PAGE_LAYOUTS id. Model route only. */
+  layout?: string;
+
+  headline: string;
+  subheadline: string;
+  bodyText: string;
+  nodes: string[];
+  icons: string[];
+  notes: string[];
+  cards: string[];
+  heroIcon: string;
+  chart?: ChartSpec;
+  sideLabels?: [string, string];
+
+  // ── Model route: art direction ──
+  /** 45-80 word composition for the image model. */
+  scene?: string;
+  /** The single focal object or character. */
+  subject?: string;
+  /** The one big figure, when the post turns on a number. */
+  statLine?: string;
+  /** Mirror of `subheadline` under the name imagen's ArtBriefInput reads. */
+  subhead?: string;
+  /** Short benefit pills. */
+  chips?: string[];
+  /** Short words lettered on elements in the scene, already capped to the style's text load. */
+  labels?: string[];
+  /** Real products the post names, drawn as genuine logos (not required text). */
+  brands?: string[];
+
+  /**
+   * Every string that MUST appear on the finished image, computed by code from
+   * what the renderer will actually set. The verifier's checklist. Compare
+   * case-insensitively after collapsing whitespace: the comparison layout
+   * upper-cases its side labels, for example.
+   */
+  requiredText: string[];
+  /** True when the model was unavailable and this spec knows only the title. */
+  degraded?: boolean;
+}
+
+/**
+ * Why a spec came back degraded. "time": the call never started, or the
+ * deadline (not the model) cut it short - the run was simply too late, and a
+ * retry would most likely work. "unavailable": the model itself failed or
+ * answered with nothing usable. Callers word the two differently: telling a
+ * user "AI is unavailable" when their run only ran out of time sends them
+ * away instead of pressing retry.
+ */
+export type SpecDegradedReason = "time" | "unavailable";
+
+export interface ImageSpecResult {
+  spec: ImageSpec;
+  theme: ImageTheme;
+  degraded: boolean;
+  /** Set only when degraded. */
+  degradedReason?: SpecDegradedReason;
+}
+
+export interface CarouselSpecResult {
+  slides: ImageSpec[];
+  theme: ImageTheme;
+  degraded: boolean;
+}
+
+export interface SpecCallOptions {
+  /** Stable palette seed: the post id, or a shared seed for a bulk run. */
+  seed: string;
+  /** Palette step: regenerate = 1 + imageHistory.length, bulk = index, carousel = 0. */
+  themeOffset: number;
+  /**
+   * Epoch ms by which the spec must be in hand. The caller reserves its own
+   * render/verify time BEFORE passing this - the spec call does not guess it.
+   */
+  deadline?: number;
+  /** The pipeline's cancel signal (user cancelled / route aborted). */
+  signal?: AbortSignal;
+}
+
+// ─── Timing ──────────────────────────────────────────────────────────────────
+
+/** Measured 7-21s; a second attempt only starts when this much time is left. */
+const SPEC_EXPECTED_MS = 20_000;
+/** Hard cap per attempt, so one stuck call cannot eat a whole 60s route. */
+const SPEC_ATTEMPT_CAP_MS = 35_000;
+/** Below this there is no point starting even the first call. */
+const SPEC_MIN_START_MS = 4_000;
+const SPEC_MAX_ATTEMPTS = 2;
+/** JSON-schema mode keeps shape; a little heat keeps two similar posts apart. */
+const SPEC_TEMPERATURE = 1.0;
+const PALETTE_MENU_SIZE = 3;
+
+// ─── Palette menu ────────────────────────────────────────────────────────────
+
+/**
+ * The three palettes this image may choose from. A window onto the category's
+ * own family pool, placed by seed and strided by offset (see themeMenuFrom):
+ * consecutive offsets - a regenerate, the next post in a bulk run - get
+ * disjoint windows, so a "generate again" cannot be handed the palette it just
+ * used. menu[0] is the fallback for an off-menu answer or a degraded spec.
+ */
+export function themeMenuFor(category: ImageCategory, seed: string, offset: number): ImageTheme[] {
+  return themeMenuFrom(category.paletteFamilies, seed, offset, PALETTE_MENU_SIZE);
+}
+
+function paletteMenuBlock(menu: ImageTheme[]): string {
+  return menu.map((t) => `- "${t.id}" (${t.name}, ${t.mode}): ${t.when}`).join("\n");
+}
+
+function pickTheme(menu: ImageTheme[], raw: unknown): ImageTheme {
+  const id = String(raw ?? "").trim().toLowerCase();
+  return menu.find((t) => t.id === id) ?? menu[0];
+}
+
+// ─── Per-category fields ─────────────────────────────────────────────────────
+
+/**
+ * The text fields each code layout actually draws (lib/render-card.tsx
+ * Layout()). Only these go in the schema and the prompt: a field the layout
+ * throws away costs thinking and output tokens and, worse, would put a string
+ * on the verifier's checklist that can never appear.
+ */
+export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
+  const none: ImageSpecFieldSet = {
+    nodes: false,
+    notes: false,
+    cards: false,
+    bodyText: false,
+    chart: false,
+    sideLabels: false,
+  };
+  switch (category.id) {
+    case "infographic":
+    case "flowchart-framework":
+      return { ...none, nodes: true, notes: true, cards: true };
+    case "mind-map":
+    case "playbook-cover":
+    case "event-banner":
+      return { ...none, nodes: true, cards: true };
+    case "before-after":
+      return { ...none, nodes: true, cards: true, bodyText: true, sideLabels: true };
+    case "data-chart":
+      // No chart -> StatHero, which is built on bodyText and shows chips.
+      return { ...none, chart: true, bodyText: true, cards: true };
+    case "quote-card":
+    case "social-screenshot":
+      return { ...none, bodyText: true };
+    default:
+      // A future code style without an entry here still gets the common
+      // shape every node layout handles.
+      return { ...none, nodes: true, cards: true };
+  }
+}
+
+const ACCENT_TARGETS: AccentTarget[] = ["headline", "nodes", "cards", "chart", "none"];
+
+// ─── JSON schemas ────────────────────────────────────────────────────────────
+//
+// Plain JSON Schema for `responseJsonSchema`. Only structural keywords the API
+// honours (type, enum, items, min/maxItems, required) - lengths live in the
+// prompt and in the clamps, because the API does not enforce them anyway.
+
+const STR = { type: "string" } as const;
+const STR_LIST = (maxItems: number) => ({ type: "array", items: STR, maxItems });
+
+/**
+ * The palette (both routes) and - model route only - colour usage and
+ * alignment. The image model is told both in its prompt (buildModelImagePrompt);
+ * the satori layouts fix accent placement and alignment themselves and read
+ * neither, so the code route does not ask for them (normalizeSpecForLayout resets them).
+ */
+function commonProperties(menuIds: string[], route: SpecRenderer) {
+  const themeId = { type: "string", enum: menuIds };
+  if (route === "code") return { themeId };
+  return {
+    themeId,
+    colorUsage: {
+      type: "object",
+      properties: {
+        accentOn: { type: "string", enum: ACCENT_TARGETS },
+        background: { type: "string", enum: ["bg", "bgAlt"] },
+      },
+      required: ["accentOn", "background"],
+    },
+    alignment: { type: "string", enum: ["left", "center"] },
+  };
+}
+
+/**
+ * The response schema for one image spec: only the fields this category's
+ * route and layout use. Property order is the order the model writes in, so
+ * the words come first and the palette is chosen after the model has read and
+ * summarised the post.
+ */
+export function imageSpecSchema(category: ImageCategory, route: SpecRenderer, menuIds: string[]): object {
+  if (route === "model") {
+    const properties = {
+      layout: { type: "string", enum: PAGE_LAYOUT_IDS },
+      scene: STR,
+      subject: STR,
+      statLine: STR,
+      headline: STR,
+      subhead: STR,
+      chips: STR_LIST(3),
+      labels: STR_LIST(4),
+      brands: STR_LIST(4),
+      ...commonProperties(menuIds, "model"),
+    };
+    return { type: "object", properties, required: Object.keys(properties) };
+  }
+
+  const f = specFieldsFor(category);
+  const properties: Record<string, unknown> = { headline: STR, subheadline: STR };
+  if (f.bodyText) properties.bodyText = STR;
+  if (f.nodes) {
+    properties.nodes = STR_LIST(5);
+    properties.icons = STR_LIST(5);
+  }
+  if (f.notes) properties.notes = STR_LIST(5);
+  if (f.chart) {
+    properties.chart = {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["bar", "line", "donut"] },
+        points: {
+          type: "array",
+          maxItems: 6,
+          items: {
+            type: "object",
+            properties: { label: STR, value: { type: "number" }, display: STR },
+            required: ["label", "value", "display"],
+          },
+        },
+        note: STR,
+      },
+      required: ["kind", "points"],
+    };
+  }
+  if (f.sideLabels) properties.sideLabels = { type: "array", items: STR, minItems: 2, maxItems: 2 };
+  if (f.cards) properties.cards = STR_LIST(4);
+  properties.heroIcon = STR;
+  Object.assign(properties, commonProperties(menuIds, "code"));
+  return { type: "object", properties, required: Object.keys(properties) };
+}
+
+function carouselSpecSchema(count: number, menuIds: string[]): object {
+  return {
+    type: "object",
+    properties: {
+      slides: {
+        type: "array",
+        minItems: count,
+        maxItems: count,
+        items: {
+          type: "object",
+          properties: {
+            headline: STR,
+            subheadline: STR,
+            nodes: STR_LIST(4),
+            icons: STR_LIST(4),
+            heroIcon: STR,
+          },
+          required: ["headline", "subheadline", "nodes", "icons", "heroIcon"],
+        },
+      },
+      themeId: { type: "string", enum: menuIds },
+    },
+    required: ["slides", "themeId"],
+  };
+}
+
+// ─── Layout normalisation + required text ────────────────────────────────────
+
+/** The colorUsage every code spec carries - see normalizeSpecForLayout. */
+const CODE_COLOR_USAGE: ColorUsage = { accentOn: "headline", background: "bg" };
+
+const NODE_LAYOUTS = new Set(["infographic", "flowchart-framework", "mind-map", "playbook-cover", "before-after", "event-banner"]);
+
+/**
+ * Make a CODE spec say exactly what its layout will draw, then list the words
+ * the verifier must find.
+ *
+ * Several layouts quietly drop fields (render-card.tsx): a node layout with no
+ * nodes falls back to a Statement that shows no chips; the comparison hides
+ * its chips when it carries a body line; a chart replaces the hero figure; the
+ * banner uses only its first card, as the call to action. Clearing those here
+ * keeps requiredText honest - a string the layout never sets would fail
+ * verification on every attempt. Pure and cheap; also the entry point for a
+ * tightened retry, so requiredText is always recomputed from the final spec.
+ */
+export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory): ImageSpec {
+  const f = specFieldsFor(category);
+  const s: ImageSpec = {
+    ...spec,
+    renderer: "code",
+    categoryId: category.id,
+    // Presentation fields are a model-route contract. Every code spec - parsed,
+    // tightened, carousel slide or the fallback for a model spec - carries the
+    // same defaults, so a value copied over from a model spec cannot pose as a
+    // choice the satori layouts honour (they read neither).
+    colorUsage: { ...CODE_COLOR_USAGE },
+    alignment: defaultAlignment(category),
+    bodyText: f.bodyText ? spec.bodyText : "",
+    nodes: f.nodes ? spec.nodes : [],
+    icons: f.nodes ? spec.icons : [],
+    notes: f.notes ? spec.notes : [],
+    cards: f.cards ? spec.cards : [],
+    chart: f.chart ? spec.chart : undefined,
+    sideLabels: f.sideLabels ? spec.sideLabels : undefined,
+  };
+
+  if (NODE_LAYOUTS.has(category.id) && s.nodes.length === 0) {
+    s.cards = [];
+    s.notes = [];
+    s.icons = [];
+  }
+  if (s.notes.length !== s.nodes.length || !s.notes.some(Boolean)) s.notes = [];
+  if (category.id === "before-after" && s.bodyText) s.cards = [];
+  if (category.id === "event-banner") s.cards = s.cards.slice(0, 1);
+  if (category.id === "data-chart" && s.chart && s.chart.points.length > 0) {
+    s.cards = [];
+    s.bodyText = "";
+  }
+
+  s.requiredText = codeRequiredText(s, category);
+  return s;
+}
+
+function codeRequiredText(s: ImageSpec, category: ImageCategory): string[] {
+  const out: string[] = [];
+  // The social card prints bodyText INSTEAD of the headline when it has one.
+  const headlineHidden = category.id === "social-screenshot" && !!s.bodyText;
+  if (s.headline && !headlineHidden) out.push(s.headline);
+  if (s.subheadline) out.push(s.subheadline);
+  if (s.bodyText) out.push(s.bodyText);
+  out.push(...s.nodes);
+  out.push(...s.notes.filter(Boolean));
+  out.push(...s.cards);
+  if (s.sideLabels) out.push(...s.sideLabels);
+  if (s.chart) {
+    for (const p of s.chart.points) out.push(p.label, p.display);
+    if (s.chart.note) out.push(s.chart.note);
+  }
+  return dedupe(out);
+}
+
+function modelRequiredText(s: ImageSpec): string[] {
+  // Brands are drawn as logos, not lettered, so they are never required text.
+  return dedupe([s.statLine ?? "", s.headline, s.subheadline, ...(s.chips ?? []), ...(s.labels ?? [])]);
+}
+
+function dedupe(list: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const v = (raw ?? "").trim();
+    const key = v.toLowerCase();
+    if (v && !seen.has(key)) {
+      seen.add(key);
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+/** How many scene labels the pinned visual style can carry (imagen's labelsFor, applied up front). */
+function labelCapFor(textLoad: "low" | "medium" | "high"): number {
+  return textLoad === "low" ? 0 : textLoad === "medium" ? 3 : 4;
+}
+
+/** Collapse whitespace and cap at ~90 words - the brief asks for 45 to 80. */
+function clampScene(raw: unknown): string {
+  const words = String(raw ?? "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  return words.slice(0, 90).join(" ");
+}
+
+function clampColorUsage(raw: unknown, fallback: AccentTarget): ColorUsage {
+  const r = (raw && typeof raw === "object" ? raw : {}) as { accentOn?: unknown; background?: unknown };
+  const accentOn = ACCENT_TARGETS.includes(r.accentOn as AccentTarget) ? (r.accentOn as AccentTarget) : fallback;
+  return { accentOn, background: r.background === "bgAlt" ? "bgAlt" : "bg" };
+}
+
+function clampAlignment(raw: unknown, fallback: "left" | "center"): "left" | "center" {
+  return raw === "left" || raw === "center" ? raw : fallback;
+}
+
+/** Defaults when the model omits a presentation choice: lists read left, statements centre. */
+function defaultAlignment(category: ImageCategory): "left" | "center" {
+  return category.genApproach === "banner" || category.id === "quote-card" || category.id === "data-chart"
+    ? "center"
+    : "left";
+}
+
+// ─── Parse + clamp ───────────────────────────────────────────────────────────
+
+function emptySpec(category: ImageCategory, renderer: SpecRenderer, themeId: string): ImageSpec {
+  return {
+    renderer,
+    categoryId: category.id,
+    themeId,
+    colorUsage: { accentOn: "headline", background: "bg" },
+    alignment: defaultAlignment(category),
+    headline: "",
+    subheadline: "",
+    bodyText: "",
+    nodes: [],
+    icons: [],
+    notes: [],
+    cards: [],
+    heroIcon: "",
+    requiredText: [],
+  };
+}
+
+/** A code spec from the model's raw JSON, or null when it has no headline. */
+function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, theme: ImageTheme): ImageSpec | null {
+  const headline = clampHeadline(String(raw.headline ?? ""), 34);
+  // As in the design brief: a headline is the only hard requirement - every
+  // layout degrades gracefully when the rest is missing.
+  if (!headline) return null;
+  const { nodes, icons, notes } = clampNodeSet(raw.nodes, raw.icons, raw.notes, 5, 28);
+  const spec: ImageSpec = {
+    // colorUsage / alignment stay at emptySpec's defaults: the code schema no
+    // longer asks for them (the layouts decide both), and a stray value in the
+    // raw JSON must not look like a choice anything honoured.
+    ...emptySpec(category, "code", theme.id),
+    headline,
+    subheadline: clampSubhead(raw.subheadline),
+    bodyText: clampBodyText(raw.bodyText),
+    nodes,
+    icons,
+    notes,
+    cards: clampLabels(raw.cards, 4, 22),
+    heroIcon: clampHeadline(String(raw.heroIcon ?? ""), 24),
+    chart: clampChart(raw.chart),
+    sideLabels: clampSideLabels(raw.sideLabels),
+  };
+  return normalizeSpecForLayout(spec, category);
+}
+
+/** A model spec from the raw JSON, or null when the scene is missing. */
+function clampModelSpec(raw: Record<string, unknown>, category: ImageCategory, theme: ImageTheme, seed: string): ImageSpec | null {
+  const scene = clampScene(raw.scene);
+  // The scene is the one thing the image cannot be built without.
+  if (scene.length <= 20) return null;
+  const style = resolveVisualStyle(category.visualStyle, seed);
+  const headline = clampHeadline(String(raw.headline ?? ""), style.textLoad === "low" ? 30 : 48);
+  // A COMPLETE sentence or nothing: half a sentence lettered on a finished
+  // graphic reads as a bug (see clampSentence).
+  const subheadline = clampSentence(String(raw.subhead ?? raw.subheadline ?? ""), 60);
+  const labels = clampLabels(raw.labels, 4, 18).slice(0, labelCapFor(style.textLoad));
+  const chips = clampLabels(raw.chips, 3, 22);
+  const spec: ImageSpec = {
+    ...emptySpec(category, "model", theme.id),
+    colorUsage: clampColorUsage(raw.colorUsage, "headline"),
+    alignment: clampAlignment(raw.alignment, "left"),
+    layout: resolvePageLayout(String(raw.layout ?? ""), seed).id,
+    headline,
+    subheadline,
+    subhead: subheadline,
+    // `nodes` mirrors the labels: imagen's ArtBriefInput reads scene labels
+    // from `nodes`, and the code fallback can still draw them as a list.
+    nodes: labels,
+    scene,
+    subject: clampHeadline(String(raw.subject ?? ""), 40),
+    statLine: clampHeadline(String(raw.statLine ?? ""), 10),
+    chips,
+    labels,
+    brands: clampLabels(raw.brands, 4, 30),
+  };
+  spec.requiredText = modelRequiredText(spec);
+  return spec;
+}
+
+// ─── Degraded fallbacks ──────────────────────────────────────────────────────
+
+/**
+ * Title-only spec for when the model is unavailable. Marked degraded: the
+ * editor refuses it and bulk skips it, exactly as with fallbackDesignBrief - a
+ * clear error costs the user a retry, a generic image costs their trust.
+ */
+function fallbackSpec(
+  post: { title: string },
+  category: ImageCategory,
+  route: SpecRenderer,
+  theme: ImageTheme,
+  role?: string | null
+): ImageSpec {
+  const headline = headlineFromTitle(post.title);
+  if (route === "model") {
+    const spec: ImageSpec = {
+      ...emptySpec(category, "model", theme.id),
+      degraded: true,
+      headline,
+      scene: `A clear, concrete scene representing "${post.title}" in the world of a ${
+        (role ?? "").trim() || "professional"
+      }, with one unmistakable focal subject and real depth.`,
+      layout: resolvePageLayout("", post.title).id,
+      labels: [],
+      chips: [],
+    };
+    spec.requiredText = modelRequiredText(spec);
+    return spec;
+  }
+  return normalizeSpecForLayout(
+    {
+      ...emptySpec(category, "code", theme.id),
+      degraded: true,
+      headline,
+      bodyText: category.genApproach === "text-card" ? clampBodyText(post.title) : "",
+    },
+    category
+  );
+}
+
+/**
+ * The code-rendered stand-in for a model spec, for when the AI image fails
+ * verification or runs out of time. Same words, same palette, moved onto the
+ * category's mapped code style - no second model call.
+ */
+export function toCodeFallbackSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
+  const codeCategory = codeFallbackFor(category);
+  const { nodes, icons } = clampNodeSet(spec.labels ?? spec.nodes, [], undefined, 5, 28);
+  const headline = clampHeadline(spec.headline, 34) || clampHeadline(spec.statLine ?? "", 34);
+  const codeSpec = normalizeSpecForLayout(
+    {
+      ...spec,
+      renderer: "code",
+      categoryId: codeCategory.id,
+      layout: undefined,
+      headline: headline || "Key insight",
+      subheadline: clampSubhead(spec.subheadline),
+      // A big figure is the hero of a quote / stat card when the post had one.
+      bodyText: spec.statLine && codeCategory.genApproach === "text-card" ? spec.statLine : "",
+      nodes,
+      icons,
+      notes: [],
+      cards: clampLabels(spec.chips ?? [], 4, 22),
+      chart: undefined,
+      sideLabels: undefined,
+    },
+    codeCategory
+  );
+  return { spec: codeSpec, category: codeCategory };
+}
+
+/** Post.imagePrompt summary - the words actually set, as describeDesignBrief does. */
+export function describeImageSpec(spec: ImageSpec): string {
+  const category = getImageCategory(spec.categoryId);
+  const parts: string[] = [`[${category.label}]`, `(${spec.renderer})`];
+  if (spec.statLine) parts.push(spec.statLine);
+  parts.push(spec.headline || "(no headline)");
+  if (spec.subheadline) parts.push(`- ${spec.subheadline}`);
+  if (spec.bodyText) parts.push(`| hero: ${spec.bodyText}`);
+  if (spec.renderer === "code" && spec.nodes.length > 0) parts.push(`| labels: ${spec.nodes.join(" / ")}`);
+  if (spec.labels?.length) parts.push(`| labels: ${spec.labels.join(" / ")}`);
+  const chips = spec.renderer === "model" ? spec.chips ?? [] : spec.cards;
+  if (chips.length > 0) parts.push(`| chips: ${chips.join(", ")}`);
+  if (spec.sideLabels) parts.push(`| sides: ${spec.sideLabels.join(" vs ")}`);
+  if (spec.chart) parts.push(`| ${spec.chart.kind} chart: ${spec.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);
+  if (spec.layout) parts.push(`| layout: ${spec.layout}`);
+  parts.push(`| theme: ${spec.themeId}`);
+  if (spec.scene) parts.push(`| scene: ${spec.scene}`);
+  return parts.join(" ");
+}
+
+// ─── Model call ──────────────────────────────────────────────────────────────
+
+type SpecCallOutcome<T> = { value: T } | { value: null; reason: SpecDegradedReason };
+
+/**
+ * Up to SPEC_MAX_ATTEMPTS structured calls, each bounded by the deadline.
+ * `accept` clamps the raw JSON and returns null for an unusable answer, which
+ * counts as a failed attempt. Returns { value: null, reason } when every
+ * attempt failed or there was no time - the caller then builds its degraded
+ * fallback and passes the reason on.
+ *
+ * The reason follows the LAST attempt: "time" when no attempt could start, or
+ * when the last one was cut off by the deadline-bounded timeout; otherwise
+ * "unavailable". A first attempt that failed on its own, followed by no time
+ * for a retry, stays "unavailable" - the model did fail.
+ */
+async function runSpecCall<T>(
+  label: string,
+  prompt: string,
+  schema: object,
+  opts: { deadline?: number; signal?: AbortSignal },
+  accept: (raw: Record<string, unknown>) => T | null
+): Promise<SpecCallOutcome<T>> {
+  let reason: SpecDegradedReason = "time";
+  for (let attempt = 0; attempt < SPEC_MAX_ATTEMPTS; attempt++) {
+    if (opts.signal?.aborted) return { value: null, reason };
+    const remaining = opts.deadline ? opts.deadline - Date.now() : Infinity;
+    // The first attempt runs if there is any real time at all; a retry only if
+    // a typical call still fits, so a retry never pushes the route past its
+    // maxDuration.
+    if (remaining < (attempt === 0 ? SPEC_MIN_START_MS : SPEC_EXPECTED_MS)) {
+      if (attempt > 0) console.warn(`[${label}] no time for attempt ${attempt + 1} (${Math.round(remaining)}ms left)`);
+      return { value: null, reason };
+    }
+    const timeoutMs = Math.min(SPEC_ATTEMPT_CAP_MS, remaining);
+    const started = Date.now();
+    try {
+      const { data, usage } = await generateStructuredJson<Record<string, unknown>>(prompt, schema, {
+        model: BRIEF_MODEL,
+        temperature: SPEC_TEMPERATURE,
+        signal: opts.signal,
+        timeoutMs,
+      });
+      console.log(
+        `[${label}] attempt ${attempt + 1}: ${Date.now() - started}ms, tokens in ${usage.input} / think ${usage.thinking} / out ${usage.output}`
+      );
+      const accepted = accept(data);
+      if (accepted) return { value: accepted };
+      console.warn(`[${label}] attempt ${attempt + 1} returned an unusable spec`);
+      reason = "unavailable";
+    } catch (err) {
+      const elapsed = Date.now() - started;
+      console.error(`[${label}] attempt ${attempt + 1} failed after ${elapsed}ms:`, (err as Error).message);
+      // Cut short by OUR deadline (the timeout was the time left, not the
+      // per-attempt cap, and it ran out): the run was late, the model was not
+      // necessarily down. A slow call that hit the 35s cap is "unavailable".
+      const deadlineBound = timeoutMs < SPEC_ATTEMPT_CAP_MS;
+      reason = deadlineBound && elapsed >= timeoutMs - 250 ? "time" : "unavailable";
+      // A cancelled pipeline must not retry.
+      if (opts.signal?.aborted) return { value: null, reason };
+    }
+  }
+  return { value: null, reason };
+}
+
+/**
+ * Write the ImageSpec for one image.
+ *
+ * Route comes from the category (routeFor): with the AI route off, a model
+ * style is specified for its mapped code style instead, and spec.categoryId
+ * says so. Never throws for a model failure - returns a degraded, title-only
+ * spec that callers refuse (editor) or skip (bulk).
+ */
+export async function getImageSpec(
+  post: { title: string; body: string; postType: string },
+  category: ImageCategory,
+  userProfile: UserVisualProfile | undefined,
+  opts: SpecCallOptions
+): Promise<ImageSpecResult> {
+  const route = routeFor(category);
+  const effective = route === "code" ? codeFallbackFor(category) : category;
+  // The menu follows the REQUESTED style's families, so a kill-switched photo
+  // post keeps the colours its own style would have had.
+  const menu = themeMenuFor(category, opts.seed, opts.themeOffset);
+  const style = resolveVisualStyle(effective.visualStyle, opts.seed);
+
+  const prompt = buildImageSpecPrompt({
+    title: post.title,
+    body: post.body,
+    postType: post.postType,
+    category: effective,
+    route,
+    fields: specFieldsFor(effective),
+    paletteMenu: paletteMenuBlock(menu),
+    iconMenu: route === "code" ? iconMenuBlock() : undefined,
+    layoutMenu: route === "model" ? pageLayoutMenuBlock() : undefined,
+    visualStyle: route === "model" ? { name: style.name, direction: style.direction, textLoad: style.textLoad } : undefined,
+    userProfile,
+  });
+  const schema = imageSpecSchema(effective, route, menu.map((t) => t.id));
+
+  const result = await runSpecCall(`ImageSpec:${effective.id}`, prompt, schema, opts, (raw) => {
+    const theme = pickTheme(menu, raw.themeId);
+    const spec =
+      route === "model" ? clampModelSpec(raw, effective, theme, opts.seed) : clampCodeSpec(raw, effective, theme);
+    return spec ? { spec, theme } : null;
+  });
+
+  if (result.value) return { spec: result.value.spec, theme: result.value.theme, degraded: false };
+  const theme = menu[0];
+  return {
+    spec: fallbackSpec(post, effective, route, theme, userProfile?.headline),
+    theme,
+    degraded: true,
+    degradedReason: result.reason,
+  };
+}
+
+/**
+ * Plan a carousel as specs: one palette for the deck (offset 0 - the single
+ * image path starts at 1, so the two never open on the same palette), then one
+ * code spec per slide in the infographic slide layout. Never throws; a failed
+ * plan degrades to a thin hook / points / takeaway deck, marked degraded.
+ */
+export async function getCarouselSpecPlan(
+  post: { title: string; body: string; postType: string },
+  count: number,
+  category: ImageCategory,
+  userProfile: UserVisualProfile | undefined,
+  opts: Omit<SpecCallOptions, "themeOffset">
+): Promise<CarouselSpecResult> {
+  const menu = themeMenuFor(category, opts.seed, 0);
+  // Every slide renders in the infographic layout whatever the post's style
+  // (see renderCarouselFromPlan), so the required text follows that layout.
+  const slideCategory = getImageCategory("infographic");
+
+  const prompt = buildCarouselSpecPrompt({
+    title: post.title,
+    body: post.body,
+    postType: post.postType,
+    count,
+    category,
+    paletteMenu: paletteMenuBlock(menu),
+    iconMenu: iconMenuBlock(),
+    userProfile,
+  });
+  const schema = carouselSpecSchema(count, menu.map((t) => t.id));
+
+  const toSlide = (s: Partial<ImageSpec> & { headline: string }, themeId: string): ImageSpec =>
+    normalizeSpecForLayout(
+      {
+        ...emptySpec(slideCategory, "code", themeId),
+        ...s,
+        renderer: "code",
+        categoryId: slideCategory.id,
+        themeId,
+        notes: [],
+        cards: [],
+      } as ImageSpec,
+      slideCategory
+    );
+
+  const result = await runSpecCall(`CarouselSpec:${category.id}`, prompt, schema, opts, (raw) => {
+    const theme = pickTheme(menu, raw.themeId);
+    const rawSlides = Array.isArray(raw.slides) ? raw.slides : [];
+    const clamped = rawSlides
+      .map((r) => {
+        const s = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+        // Kept in step: see clampNodeSet. Slides carry no notes.
+        const { nodes, icons } = clampNodeSet(s.nodes, s.icons, undefined, 4, 28);
+        return {
+          headline: clampHeadline(String(s.headline ?? ""), 34),
+          subheadline: clampSubhead(s.subheadline),
+          nodes,
+          icons,
+          heroIcon: clampHeadline(String(s.heroIcon ?? ""), 24),
+        };
+      })
+      .filter((s) => !!s.headline)
+      .slice(0, count);
+    if (clamped.length < 2) return null;
+    return { theme, slides: clamped.map((s) => toSlide(s, theme.id)) };
+  });
+
+  if (result.value) return { slides: result.value.slides, theme: result.value.theme, degraded: false };
+
+  // Same shape as fallbackCarouselPlan: thin, but legible and free.
+  const theme = menu[0];
+  const heads = [headlineFromTitle(post.title)];
+  while (heads.length < Math.max(2, count - 1)) heads.push(`Point ${heads.length}`);
+  heads.push("The Takeaway");
+  const slides = heads
+    .slice(0, count)
+    .map((headline) => ({ ...toSlide({ headline }, theme.id), degraded: true }));
+  return { slides, theme, degraded: true };
+}
