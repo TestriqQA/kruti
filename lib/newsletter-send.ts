@@ -46,8 +46,60 @@ export function newsletterScheduleTime(raw: unknown): Date | null {
   return at < now ? now : at;
 }
 
+type NewsletterRow = Awaited<ReturnType<typeof prisma.newsletter.update>>;
+
+export const NEWSLETTER_PATCH_CONFLICT =
+  "This newsletter changed while you were editing. Reload and try again.";
+
+export type NewsletterPatchResult =
+  | { ok: true; newsletter: NewsletterRow }
+  | { ok: false; status: 409; error: string; conflict: true };
+
+/**
+ * Write a PATCH (web and mobile) as a compare-and-set against the row the
+ * route read.
+ *
+ * Both routes read the row, work out the new fields from it, then wrote with a
+ * plain update by id. A send finishing in between was undone: a reschedule
+ * read "scheduled", the cron marked it "sent", and the PATCH then wrote
+ * "scheduled" back - so the next run emailed it again. Now the write only
+ * lands if status and updatedAt are still what was read (any send step, edit
+ * or reclaim changes one of them); otherwise the caller gets a 409.
+ *
+ * It is the same single write the route did before. The response is the read
+ * row with the written fields laid over it, not a re-read: updatedAt is set
+ * here explicitly so the returned value is exactly what is stored.
+ *
+ * The caller refuses a send in flight (isSendInFlight) before this. A
+ * "sending" row that gets here is a stale one left by a killed send; keeping
+ * "sending" with a fresh updatedAt would re-arm the 10-minute lock for an
+ * abandoned send, so it is put back the way sendNewsletterNow restores a
+ * failed reclaim: "scheduled" if it still has a time, else "draft".
+ */
+export async function applyNewsletterPatch(
+  read: NewsletterRow,
+  data: Record<string, unknown>
+): Promise<NewsletterPatchResult> {
+  const patch: Record<string, unknown> = { ...data };
+  if (read.status === "sending" && (patch.status === undefined || patch.status === "sending")) {
+    const scheduledAt = "scheduledAt" in patch ? patch.scheduledAt : read.scheduledAt;
+    patch.status = scheduledAt ? "scheduled" : "draft";
+  }
+  const updatedAt = new Date();
+  patch.updatedAt = updatedAt;
+
+  const written = await prisma.newsletter.updateMany({
+    where: { id: read.id, userId: read.userId, status: read.status, updatedAt: read.updatedAt },
+    data: patch,
+  });
+  if (written.count === 0) {
+    return { ok: false, status: 409, error: NEWSLETTER_PATCH_CONFLICT, conflict: true };
+  }
+  return { ok: true, newsletter: { ...read, ...patch } as NewsletterRow };
+}
+
 export type ManualSendResult =
-  | { ok: true; newsletter: Awaited<ReturnType<typeof prisma.newsletter.update>> }
+  | { ok: true; newsletter: NewsletterRow }
   | { ok: false; status: number; error: string };
 
 /**

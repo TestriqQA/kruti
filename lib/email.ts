@@ -323,6 +323,15 @@ export async function sendProfileUpdateEmail({
 
 // ── Newsletter Emails ──
 
+/**
+ * Whether a parsed newsletter body is something sendNewsletterEmail can send.
+ * Exported so the send cron can tell a body that will never send (no retry
+ * can fix it) from a delivery failure worth retrying, before it claims the row.
+ */
+export function isSendableNewsletterContent(content: unknown): content is NewsletterContent {
+  return !!content && typeof content === "object" && !Array.isArray(content);
+}
+
 export async function sendNewsletterEmail({
   to,
   authorName,
@@ -337,7 +346,7 @@ export async function sendNewsletterEmail({
   // object at all there is nothing to send: fail with a readable reason (the
   // callers restore the row) instead of a TypeError, and before the dev-mode
   // "no key" success below so a broken body is not marked sent.
-  if (!content || typeof content !== "object" || Array.isArray(content)) {
+  if (!isSendableNewsletterContent(content)) {
     return { success: false, error: "Invalid newsletter content" };
   }
 
