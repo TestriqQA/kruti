@@ -579,7 +579,11 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
             setLastImageBatch(images.length > 0 ? images : null);
             summary = `Generated images for ${ev.generated} of ${ev.total} post(s)${
               ev.errors ? ` - ${ev.errors}` : ""
-            }${ev.skipped ? ` - ${ev.skipped} skipped for time, run them again` : ""}`;
+            }${ev.skipped ? ` - ${ev.skipped} skipped for time, run them again` : ""}${
+              // Posts whose per-post cap another run used up meanwhile -
+              // unlike the time skips, running them again will not help.
+              ev.skippedLimit ? ` - ${ev.skippedLimit} skipped, image limit reached` : ""
+            }`;
           }
         });
 
