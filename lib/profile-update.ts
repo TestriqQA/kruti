@@ -1,4 +1,6 @@
 import {
+  encodeTonePrefs,
+  readTonePrefs,
   resolveToneKey,
   isTemplateAudience,
   sanitizeStringList,
@@ -23,7 +25,6 @@ import {
 } from "@/lib/profile-completeness";
 import { parsePostingSchedule, DEFAULT_POSTING_SCHEDULE } from "@/lib/posting-schedule";
 import { DAY_NAME_TO_JS_DAY } from "@/lib/timezone";
-import { safeJsonParse } from "@/lib/utils";
 
 /**
  * Partial profile updates (Settings), for every client.
@@ -136,7 +137,15 @@ export function buildProfileUpdate(body: any, opts: { enforceMinimums?: boolean 
     if (body.tonePrefs && !key) {
       fieldErrors.tonePrefs = "Pick one of the listed tones.";
     }
-    updateData.tonePrefs = key ? JSON.stringify(key) : null;
+    // Voice notes are written in the app; the website has no field for them.
+    // Settings sends back the notes it loaded, because writing a bare key here
+    // silently deleted them on every website save. Carried by the client so the
+    // save stays a single write - no read of the row before the update.
+    const voice =
+      "voiceDescription" in body
+        ? sanitizeProfileText(body.voiceDescription, MAX_VOICE_DESCRIPTION_CHARS)
+        : "";
+    updateData.tonePrefs = encodeTonePrefs(key, voice);
   }
 
   if ("humanMode" in body) updateData.humanMode = Boolean(body.humanMode);
@@ -164,40 +173,16 @@ export function buildProfileUpdate(body: any, opts: { enforceMinimums?: boolean 
 /**
  * Read a stored tonePrefs value into the app's two fields.
  *
- * Three shapes exist in the table: the canonical bare key (`"professional"`,
- * written by the website and onboarding), `{ tone, voice }` (written here when
- * the app sends voice notes), and a legacy `["Professional", "notes"]` array the
- * old mobile route wrote. The array shape never resolved to a tone in
- * resolveToneKey(), so it is read here and rewritten canonically on next save.
+ * Kept as a name for the app routes; the parsing itself lives in
+ * readTonePrefs() (lib/profile-completeness.ts), the single reader the
+ * completeness gate and the prompt also use, so a legacy row can never be
+ * "set" on one surface and "missing" on another.
  */
 export function readStoredTone(tonePrefs: string | null | undefined): {
   key: string | null;
   voice: string;
 } {
-  const parsed = safeJsonParse<unknown>(tonePrefs, null);
-  if (Array.isArray(parsed)) {
-    const [first, ...rest] = parsed;
-    return {
-      key: resolveToneKey(typeof first === "string" ? first : null),
-      voice: rest.filter((v): v is string => typeof v === "string").join(", "),
-    };
-  }
-  const voice =
-    parsed && typeof parsed === "object" && typeof (parsed as { voice?: unknown }).voice === "string"
-      ? ((parsed as { voice: string }).voice)
-      : "";
-  return { key: resolveToneKey(tonePrefs), voice };
-}
-
-/**
- * The canonical stored shape. A bare key when there are no voice notes - byte
- * for byte what the website writes, so every existing reader keeps working -
- * and `{ tone, voice }` only when there are; resolveToneKey() and resolveTone()
- * both read that object shape.
- */
-function encodeTonePrefs(key: string | null, voice: string): string | null {
-  if (voice) return JSON.stringify(key ? { tone: key, voice } : { voice });
-  return key ? JSON.stringify(key) : null;
+  return readTonePrefs(tonePrefs);
 }
 
 /** "professional" -> "Professional", the label the app's tone picker shows. */

@@ -440,24 +440,92 @@ export const ONBOARDING_TONE_VALUES = [
   "educational",
 ] as const;
 
-/**
- * Normalise a stored tonePrefs value to a known key, or null when it is missing
- * or unrecognised. Handles the bare-string, object and double-encoded shapes
- * that exist in the table.
- */
-export function resolveToneKey(tonePrefs: string | null | undefined): string | null {
-  const parsed = safeJsonParse<unknown>(tonePrefs, tonePrefs ?? null);
+/** A tone key when `raw` names one (any case, stray quotes ok), else null. */
+function toToneKey(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const key = raw.replace(/^"+|"+$/g, "").trim().toLowerCase();
+  return (TONE_KEYS as readonly string[]).includes(key) ? key : null;
+}
 
-  let key = "";
-  if (typeof parsed === "string") {
-    key = parsed;
-  } else if (parsed && typeof parsed === "object") {
-    const obj = parsed as Record<string, unknown>;
-    key = String(obj.tone ?? obj.voice ?? obj.style ?? obj.value ?? "");
+/**
+ * The ONE reader for a stored tonePrefs value: the tone key plus any free-text
+ * voice notes the user wrote next to it.
+ *
+ * Every shape any writer has ever put in the column is read here, so the
+ * completeness gate, the prompt, the website's Settings and the app's profile
+ * all agree on what a user's tone is:
+ *
+ *   - `"professional"`            canonical bare key (website, onboarding)
+ *   - `"Professional"`            the label, from the first Settings form
+ *   - `{ tone, voice }`           the app's voice notes (lib/profile-update.ts)
+ *   - `["Professional", "notes"]` the old mobile profile route (removed); it
+ *                                 pushed the tone, then the notes, and skipped
+ *                                 an empty tone, so `["notes"]` exists too
+ *   - any of the above JSON-encoded twice
+ *
+ * The array shape used to resolve to no tone at all, which made assessProfile()
+ * report the profile incomplete and hard-block every AI route for a user who had
+ * picked a tone. Reading it here, rather than migrating rows, means nothing has
+ * to be rewritten; the next save stores the canonical shape anyway.
+ *
+ * Pure and in-memory: it runs inside the generation gates, so it must stay free
+ * of I/O. Client-safe like the rest of this module.
+ */
+export function readTonePrefs(tonePrefs: string | null | undefined): {
+  key: string | null;
+  voice: string;
+} {
+  let parsed = safeJsonParse<unknown>(tonePrefs, tonePrefs ?? null);
+  // Double-encoded array or object: the first parse yields its JSON text.
+  if (typeof parsed === "string" && /^\s*[[{]/.test(parsed)) {
+    parsed = safeJsonParse<unknown>(parsed, parsed);
   }
 
-  key = key.replace(/^"+|"+$/g, "").trim().toLowerCase();
-  return (TONE_KEYS as readonly string[]).includes(key) ? key : null;
+  if (typeof parsed === "string") return { key: toToneKey(parsed), voice: "" };
+
+  if (Array.isArray(parsed)) {
+    const strings = parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+    // The tone was pushed first, but it was skipped when empty - so the key is
+    // the first entry that names a tone, and everything else is the user's notes.
+    const at = strings.findIndex((v) => toToneKey(v) !== null);
+    return {
+      key: at === -1 ? null : toToneKey(strings[at]),
+      voice: strings.filter((_, i) => i !== at).map((v) => v.trim()).join(", "),
+    };
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const obj = parsed as Record<string, unknown>;
+    const key = toToneKey(obj.tone ?? obj.voice ?? obj.style ?? obj.value);
+    // A field that only carried the key (an old `{ voice: "casual" }`) is not
+    // also a note.
+    const voice = [obj.voice, obj.style, obj.notes, obj.description]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .filter((v) => key === null || toToneKey(v) !== key)
+      .join("; ");
+    return { key, voice };
+  }
+
+  return { key: null, voice: "" };
+}
+
+/**
+ * The canonical stored shape, the inverse of readTonePrefs(). A bare key when
+ * there are no voice notes - byte for byte what the website always wrote - and
+ * `{ tone, voice }` only when there are, so every writer that keeps the app's
+ * notes stores them the same way.
+ */
+export function encodeTonePrefs(key: string | null, voice: string): string | null {
+  if (voice) return JSON.stringify(key ? { tone: key, voice } : { voice });
+  return key ? JSON.stringify(key) : null;
+}
+
+/**
+ * Normalise a stored tonePrefs value to a known key, or null when it is missing
+ * or unrecognised. Every stored shape is understood - see readTonePrefs().
+ */
+export function resolveToneKey(tonePrefs: string | null | undefined): string | null {
+  return readTonePrefs(tonePrefs).key;
 }
 
 /**
