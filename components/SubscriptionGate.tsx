@@ -126,8 +126,12 @@ export default function SubscriptionGate({ daysLeft, trialExpired }: Subscriptio
       // so the user sees why nothing opened instead of a silent dead button.
       if (!res.ok || data.error) {
         console.error("Checkout failed:", data.error ?? res.status, data.details ?? "");
+        // APP_PLAN_ACTIVE is a refusal with its own complete sentence (the
+        // date web checkout opens), not a failure - show it as written.
         toast(
-          data.error
+          data.code === "APP_PLAN_ACTIVE" && data.error
+            ? data.error
+            : data.error
             ? `Couldn't start payment: ${data.error}`
             : "Couldn't start payment right now. Please try again in a moment.",
           "error"

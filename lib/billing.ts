@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { razorpay, verifyOrderSignature } from "@/lib/razorpay";
 import { paymentRedeemedBy, redeemPayment } from "@/lib/payment-ledger";
 import { startOfCycle } from "@/lib/post-quota";
-import { isEntitledNow, isPaidPeriodRunning } from "@/lib/entitlement";
+import { PERIOD_GRACE_MS, isEntitledNow, isPaidPeriodRunning } from "@/lib/entitlement";
 
 /**
  * Payment-proof checks and the mobile one-time-order lifecycle.
@@ -164,6 +164,62 @@ export async function checkCanBuyOrder(sub: {
   return { ok: true };
 }
 
+/**
+ * May this user start a web RECURRING checkout right now? The mirror of
+ * checkCanBuyOrder, and pure: it reads only the row create-checkout already
+ * loaded, so the gate costs no query and no Razorpay call.
+ *
+ * Refused (409) while a one-time app plan (order_ id) is still entitled.
+ * create-checkout stores the new sub_ id BEFORE any payment, so letting it
+ * through overwrote the live order id with an unpaid subscription: the app's
+ * renew then answered WEB_SUBSCRIPTION_ACTIVE (checkCanBuyOrder saw a sub_ id
+ * on an entitled paid row) and cancel asked Razorpay to cancel a subscription
+ * nobody had paid for.
+ *
+ * The test is isEntitledNow() - grace included - not just the period end, so
+ * the two gates agree: a checkout allowed inside the grace would recreate the
+ * WEB_SUBSCRIPTION_ACTIVE lock on the app for those days. The date shown is
+ * therefore the day checkout opens up again (period end + grace), worded as
+ * "from" - not "until", which would contradict the period end the status
+ * screens show.
+ * Once the plan has lapsed the dead order id is simply replaced.
+ */
+export function checkCanStartWebCheckout(
+  sub: {
+    status: string;
+    razorpaySubscriptionId: string | null;
+    trialEnd: Date | null;
+    currentPeriodEnd: Date | null;
+  } | null,
+  timeZone?: string | null,
+  now: Date = new Date()
+): GateResult {
+  if (!sub?.razorpaySubscriptionId?.startsWith("order_")) return { ok: true };
+  const paid = sub.status === "active" || sub.status === "cancel_pending";
+  if (!paid || !isEntitledNow(sub, now)) return { ok: true };
+
+  let from = "";
+  if (sub.currentPeriodEnd) {
+    const end = new Date(sub.currentPeriodEnd.getTime() + PERIOD_GRACE_MS);
+    const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" };
+    try {
+      from = ` from ${end.toLocaleDateString("en-IN", { ...opts, timeZone: timeZone || "Asia/Kolkata" })}`;
+    } catch {
+      // A bad stored zone must not turn a refusal into a 500.
+      from = ` from ${end.toLocaleDateString("en-IN", opts)}`;
+    }
+  }
+
+  return {
+    ok: false,
+    status: 409,
+    body: {
+      error: `You already have an active plan from the app. You can switch to monthly billing${from || " after it ends"}.`,
+      code: "APP_PLAN_ACTIVE",
+    },
+  };
+}
+
 // ── Web: subscription-id binding ────────────────────────────────────────────
 
 /**
@@ -236,6 +292,8 @@ function plusOneMonth(from: Date): Date {
  *     this order, for the plan's amount and currency. Fail closed (502) when
  *     Razorpay cannot be reached: nothing is activated on an unconfirmed
  *     payment, and the app can retry.
+ *   - capture: an authorized payment is captured here first, and activation
+ *     waits for "captured" - an uncaptured one is auto-refunded by Razorpay.
  * Then one transaction claims the pay_ id and activates.
  */
 export async function verifyAndActivateOrder(input: {
@@ -299,9 +357,11 @@ export async function verifyAndActivateOrder(input: {
   }
 
   // Razorpay's word on the payment itself.
+  let paymentStatus: string | undefined;
   try {
     const payment = await razorpay.payments.fetch(paymentId);
-    const okStatus = payment?.status === "captured" || payment?.status === "authorized";
+    paymentStatus = payment?.status;
+    const okStatus = paymentStatus === "captured" || paymentStatus === "authorized";
     const sameOrder = payment?.order_id === orderId;
     const sameAmount = Number(payment?.amount) === expected.amount;
     const sameCurrency = payment?.currency === expected.currency;
@@ -316,6 +376,47 @@ export async function verifyAndActivateOrder(input: {
   } catch (err) {
     console.error(`[billing] could not fetch payment ${paymentId}:`, err);
     return fail(502, "Could not confirm the payment with Razorpay. Please try again.");
+  }
+
+  // Only a CAPTURED payment buys a month. An "authorized" one is money held,
+  // not taken: if nobody captures it, Razorpay refunds it automatically -
+  // and activating on authorized left the user with the month AND the refund.
+  // So this server captures it, for exactly the amount and currency checked
+  // above, and activates only when Razorpay answers "captured".
+  //
+  // This branch is the only place the extra Razorpay call happens; a payment
+  // already captured (auto-capture on) goes straight through as before. If the
+  // capture fails nothing is activated and the ledger is untouched, so the
+  // app's retry with the same payload starts clean: by then the payment is
+  // either captured (a concurrent retry, or Razorpay's own auto-capture won
+  // the race) and passes the fetch above, or this capture is tried again.
+  if (paymentStatus === "authorized") {
+    let capturedStatus: string | undefined;
+    try {
+      const captured = await razorpay.payments.capture(paymentId, expected.amount, expected.currency);
+      capturedStatus = captured?.status;
+    } catch (err) {
+      console.error(`[billing] could not capture payment ${paymentId} for user ${userId}:`, err);
+    }
+    // A failed capture is most often a lost race: account-level auto-capture
+    // (or a concurrent retry) took the payment between our fetch and our
+    // capture, and Razorpay answers "already captured" with an error. The
+    // money is taken then, and answering 502 would leave a paid user without
+    // the month unless the app happens to retry - so ask Razorpay once more,
+    // in this rare branch only. Order, amount and currency were checked above
+    // and do not change on capture; only the status is read here.
+    if (capturedStatus !== "captured") {
+      try {
+        const again = await razorpay.payments.fetch(paymentId);
+        capturedStatus = again?.status;
+      } catch (err) {
+        console.error(`[billing] could not re-read payment ${paymentId} after capture:`, err);
+      }
+    }
+    if (capturedStatus !== "captured") {
+      console.error(`[billing] payment ${paymentId} for user ${userId} not captured: status=${capturedStatus}`);
+      return fail(502, "Your payment is still being confirmed. Please try again in a moment.", "PAYMENT_NOT_CAPTURED");
+    }
   }
 
   const currency = expected.currency;
