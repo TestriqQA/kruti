@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { generateText, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { strategyResponseSchema } from "@/lib/text-schemas";
 import { buildStrategyPrompt, PreviousWeekSummary, deriveAllowedPostTypes } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
@@ -234,8 +235,10 @@ export async function runStrategyGeneration(
       ...promptField(prompt),
     });
     if (stopIfCancelled(signal, send)) return;
-    const raw = await generateText(prompt);
-    strategy = parseJSON<Record<string, unknown>>(raw);
+    ({ data: strategy } = await generateStructuredJson<Record<string, unknown>>(
+      prompt,
+      strategyResponseSchema(allowedTypes)
+    ));
     strategy.generatedAt = new Date().toISOString(); // stamp when this strategy was created
     send({
       type: "strategy",

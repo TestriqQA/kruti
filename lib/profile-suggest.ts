@@ -1,4 +1,5 @@
-import { generateTextWithConfig, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { profileSuggestSchema } from "@/lib/text-schemas";
 import {
   INDUSTRIES,
   POSITIONING_VALUES,
@@ -187,23 +188,25 @@ export async function suggestProfile(opts: {
 
   const domain = employerDomain(opts.email);
 
-  let raw: string;
+  let parsed: Record<string, unknown>;
   try {
     // Low temperature: this is extraction, not writing. The creative latitude
     // that helps a post hurts here, because invention is the failure mode.
-    raw = await generateTextWithConfig(buildPrompt(paste, opts.name ?? null, domain), {
-      temperature: 0.3,
-    });
+    // A model or parse failure both land here (generateStructuredJson throws on
+    // unparseable output), and both mean the same thing to the user.
+    ({ data: parsed } = await generateStructuredJson<Record<string, unknown>>(
+      buildPrompt(paste, opts.name ?? null, domain),
+      profileSuggestSchema({
+        industries: INDUSTRIES,
+        positioning: POSITIONING_VALUES,
+        tones: ONBOARDING_TONE_VALUES,
+        contentGoals: CONTENT_GOALS,
+        contentStyles: CONTENT_STYLES,
+      }),
+      { temperature: 0.3 }
+    ));
   } catch (err) {
     console.error("[profile-suggest] model call failed:", err);
-    return EMPTY_SUGGESTION;
-  }
-
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = parseJSON(raw);
-  } catch {
-    console.error("[profile-suggest] unparseable response:", raw.slice(0, 300));
     return EMPTY_SUGGESTION;
   }
 

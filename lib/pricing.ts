@@ -9,25 +9,34 @@
 //
 // Models in use:
 //   - Images: Nano Banana 2 = gemini-3.1-flash-image (see lib/imagen.ts).
-//   - Text:   gemini-2.5-flash (posts, strategy) + Google Search grounding.
+//   - Text:   gemini-3.5-flash-lite = TEXT_MODEL in lib/gemini.ts (strategy, posts,
+//             research, variants, repurpose, newsletter) + Google Search grounding.
 //   - Image specs: gemini-2.5-flash-lite in JSON-schema mode with a thinking
 //     budget (lib/image-spec.ts) - the brief behind every image and carousel.
 
 /** USD -> INR. Override via env (e.g. for live FX) without code changes. */
 export const USD_TO_INR = Number(process.env.USD_TO_INR ?? 85);
 
-// ── Gemini 2.5 Flash (all text) — USD per 1M tokens ──
-export const FLASH_INPUT_USD_PER_M = 0.3;
-export const FLASH_OUTPUT_USD_PER_M = 2.5;
+// ── Gemini 3.5 Flash-Lite (all text, TEXT_MODEL) — USD per 1M tokens ──
+// Same numbers the old gemini-2.5-flash constants carried; that model was shut down
+// on 1 Dec 2026 and the API had already been routing it to 3.5 Flash-Lite. Thinking
+// runs at the model's default (minimal), so no thinking tokens are estimated.
+export const TEXT_INPUT_USD_PER_M = 0.3;
+export const TEXT_OUTPUT_USD_PER_M = 2.5;
 
-// ── Gemini 2.5 Flash-Lite (image specs) — USD per 1M tokens ──
+// ── Gemini 2.5 Flash-Lite (image specs, BRIEF_MODEL) — USD per 1M tokens ──
 // Thinking tokens are billed as OUTPUT, and with a large thinking budget they are
 // most of the bill - see EST.imageSpec below.
 export const FLASH_LITE_INPUT_USD_PER_M = 0.1;
 export const FLASH_LITE_OUTPUT_USD_PER_M = 0.4;
 
-// ── Google Search grounding tool (gemini-2.5-flash tier) — USD per grounded prompt ──
-export const GROUNDING_USD_PER_CALL = 35 / 1000; // $35 / 1,000 prompts = 0.035
+// ── Google Search grounding tool (Gemini 3.x tier) — USD per SEARCH QUERY ──
+// Billed per query the model runs, not per grounded prompt: one research call that
+// runs 5 searches is 5 billable queries. The first GROUNDING_FREE_QUERIES_PER_MONTH
+// each month are free; estimates below price every query at the paid rate, because
+// whether a batch falls inside the free allowance depends on the month's volume.
+export const GROUNDING_USD_PER_QUERY = 14 / 1000; // $14 / 1,000 queries = 0.014
+export const GROUNDING_FREE_QUERIES_PER_MONTH = 5000;
 
 // ── Images: Nano Banana 2 = gemini-3.1-flash-image — USD per generated image ──
 //
@@ -79,8 +88,9 @@ export const PRO_IMAGE_USD_4K = 0.24;
 
 export const toInr = (usd: number): number => usd * USD_TO_INR;
 
-export function flashTextCostUsd(inputTokens: number, outputTokens: number): number {
-  return (inputTokens / 1e6) * FLASH_INPUT_USD_PER_M + (outputTokens / 1e6) * FLASH_OUTPUT_USD_PER_M;
+/** One TEXT_MODEL (3.5 Flash-Lite) call, USD. */
+export function textCostUsd(inputTokens: number, outputTokens: number): number {
+  return (inputTokens / 1e6) * TEXT_INPUT_USD_PER_M + (outputTokens / 1e6) * TEXT_OUTPUT_USD_PER_M;
 }
 
 /** Flash-Lite call cost; `thinkingTokens` are charged at the output rate. */
@@ -149,14 +159,18 @@ export function imageCostUsd(
   return IMAGE_USD_2K;
 }
 
-/** One grounded research call: flash text + N grounding queries. */
+/** One grounded call: TEXT_MODEL tokens + N search queries at the paid rate. */
 export function groundedCallCostUsd(inputTokens: number, outputTokens: number, groundingQueries = 1): number {
-  return flashTextCostUsd(inputTokens, outputTokens) + groundingQueries * GROUNDING_USD_PER_CALL;
+  return textCostUsd(inputTokens, outputTokens) + groundingQueries * GROUNDING_USD_PER_QUERY;
 }
 
 // ── Workload token estimates (tuned to lib/prompts.ts) ──
 const EST = {
-  research: { input: 3000, output: 500 }, // buildResearchPrompt (grounded)
+  // lib/generation/research.ts: a grounded search call (buildResearchSearchPrompt,
+  // short prompt, ~6k chars of findings back) that measured 4-5 queries a run, then a
+  // tool-free brief call (buildResearchBriefPrompt) over those findings.
+  researchSearch: { input: 150, output: 1500, queries: 5 },
+  researchBrief: { input: 2700, output: 550 },
   postsWrite: { input: 3500, perPostOutput: 460 }, // buildPostsPrompt
   strategy: { input: 3000, output: 1200 }, // buildStrategyPrompt
   // buildImageSpecPrompt on Flash-Lite (lib/image-spec.ts) - the ONE brief behind
@@ -170,15 +184,17 @@ export function imageSpecCostUsd(): number {
   return flashLiteTextCostUsd(EST.imageSpec.input, EST.imageSpec.output, EST.imageSpec.thinking);
 }
 
-/** Full /api/generate/posts batch: grounded research + writing N posts (USD). */
+/** Full /api/generate/posts batch: two-call research + writing N posts (USD). */
 export function postsBatchCostUsd(postCount = 5): number {
-  const research = groundedCallCostUsd(EST.research.input, EST.research.output, 1);
-  const write = flashTextCostUsd(EST.postsWrite.input, EST.postsWrite.perPostOutput * postCount);
+  const research =
+    groundedCallCostUsd(EST.researchSearch.input, EST.researchSearch.output, EST.researchSearch.queries) +
+    textCostUsd(EST.researchBrief.input, EST.researchBrief.output);
+  const write = textCostUsd(EST.postsWrite.input, EST.postsWrite.perPostOutput * postCount);
   return research + write;
 }
 
 export function strategyCostUsd(): number {
-  return flashTextCostUsd(EST.strategy.input, EST.strategy.output);
+  return textCostUsd(EST.strategy.input, EST.strategy.output);
 }
 
 // ── Per-unit INR rates the analytics dashboard multiplies by activity counts ──
@@ -201,11 +217,12 @@ export const IMAGE_COST_INR = toInr(imageCostUsd(resolveImageSize()) + imageSpec
 // 1K ~INR 5.84 · 2K ~INR 8.73 · 4K ~INR 12.89
 
 /**
- * Per post created. A posts batch (~5 posts) costs one grounded research call plus
- * one writing call; the grounding fee dominates and is fixed per batch, so we
- * amortise the typical 5-post batch across its posts.
+ * Per post created. A posts batch (~5 posts) costs the research (one grounded
+ * search call + one brief call) plus one writing call; the ~5 search queries
+ * dominate and are fixed per batch, so we amortise the typical 5-post batch across
+ * its posts. Paid-rate figure: inside the monthly free queries it is ~INR 0.3.
  */
-export const CONTENT_COST_PER_POST_INR = toInr(postsBatchCostUsd(5) / 5); // ~INR 0.75
+export const CONTENT_COST_PER_POST_INR = toInr(postsBatchCostUsd(5) / 5); // ~INR 1.41
 
 /**
  * Per CODE-RENDERED image (lib/render-card.tsx) - no image-model call at all,
