@@ -28,15 +28,38 @@ export interface NewsletterContent {
   signoff: string;
 }
 
+/**
+ * Newsletter text as one subject line. The body is AI-written and then freely
+ * edited by the user (PATCH stores any JSON), so a CR/LF here would reach the
+ * mail headers as-is; collapse every control character to a space. An empty
+ * subject falls back to the title so the email never goes out blank.
+ */
+function newsletterSubject(content: NewsletterContent): string {
+  const clean = (v: unknown) =>
+    typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim() : "";
+  return clean(content.subject) || clean(content.title) || "Newsletter";
+}
+
 function buildHtml(content: NewsletterContent, authorName: string): string {
-  const sectionHtml = content.sections
+  // Every newsletter field is AI-written and user-editable text, not markup
+  // (the prompt asks for "No markdown"), so all of it is escaped here: a stray
+  // "<" or "&" no longer breaks the layout, and pasted tags or links render as
+  // literal text instead of live HTML. Line breaks survive via pre-wrap.
+  // Non-strings (a hand-edited body can hold anything) render as empty.
+  const t = (v: unknown) => (typeof v === "string" ? escapeHtml(v) : "");
+  const sections = Array.isArray(content.sections) ? content.sections : [];
+  const intro = content.intro ?? ({} as NewsletterContent["intro"]);
+  const insight = content.featuredInsight ?? ({} as NewsletterContent["featuredInsight"]);
+  const cta = content.cta ?? ({} as NewsletterContent["cta"]);
+
+  const sectionHtml = sections
     .map(
       (s) => `
       <div style="margin-bottom:28px;padding-left:16px;border-left:4px solid #0A66C2;">
-        <h2 style="font-size:18px;font-weight:700;color:#111827;margin:0 0 10px 0;">${s.heading}</h2>
-        <p style="font-size:15px;color:#374151;line-height:1.7;margin:0 0 10px 0;white-space:pre-wrap;">${s.content}</p>
+        <h2 style="font-size:18px;font-weight:700;color:#111827;margin:0 0 10px 0;">${t(s?.heading)}</h2>
+        <p style="font-size:15px;color:#374151;line-height:1.7;margin:0 0 10px 0;white-space:pre-wrap;">${t(s?.content)}</p>
         <div style="background:#EFF6FF;border-radius:8px;padding:10px 14px;">
-          <p style="font-size:13px;color:#0A66C2;font-weight:600;margin:0;">💡 Key Takeaway: ${s.keyTakeaway}</p>
+          <p style="font-size:13px;color:#0A66C2;font-weight:600;margin:0;">💡 Key Takeaway: ${t(s?.keyTakeaway)}</p>
         </div>
       </div>`
     )
@@ -44,41 +67,41 @@ function buildHtml(content: NewsletterContent, authorName: string): string {
 
   return `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${content.subject}</title></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${escapeHtml(newsletterSubject(content))}</title></head>
 <body style="margin:0;padding:0;background:#F3F4F6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
   <div style="max-width:600px;margin:32px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
 
     <!-- Header -->
     <div style="background:#0A66C2;padding:32px 36px;text-align:center;">
       <p style="font-size:12px;color:rgba(255,255,255,0.7);text-transform:uppercase;letter-spacing:2px;margin:0 0 8px 0;">Newsletter</p>
-      <h1 style="font-size:24px;font-weight:800;color:#fff;margin:0;line-height:1.3;">${content.title}</h1>
+      <h1 style="font-size:24px;font-weight:800;color:#fff;margin:0;line-height:1.3;">${t(content.title)}</h1>
     </div>
 
     <!-- Body -->
     <div style="padding:36px;">
 
       <!-- Intro -->
-      <p style="font-size:16px;font-weight:700;color:#111827;line-height:1.6;margin:0 0 10px 0;">${content.intro.hook}</p>
-      <p style="font-size:15px;color:#6B7280;line-height:1.7;margin:0 0 32px 0;">${content.intro.preview}</p>
+      <p style="font-size:16px;font-weight:700;color:#111827;line-height:1.6;margin:0 0 10px 0;">${t(intro.hook)}</p>
+      <p style="font-size:15px;color:#6B7280;line-height:1.7;margin:0 0 32px 0;">${t(intro.preview)}</p>
 
       <!-- Sections -->
       ${sectionHtml}
 
       <!-- Featured Insight -->
       <div style="background:linear-gradient(135deg,#EFF6FF,#EEF2FF);border-radius:12px;padding:24px;margin:28px 0;">
-        <p style="font-size:17px;font-weight:600;color:#1E293B;font-style:italic;margin:0 0 10px 0;">"${content.featuredInsight.quote}"</p>
-        <p style="font-size:14px;color:#64748B;margin:0;">${content.featuredInsight.context}</p>
+        <p style="font-size:17px;font-weight:600;color:#1E293B;font-style:italic;margin:0 0 10px 0;">"${t(insight.quote)}"</p>
+        <p style="font-size:14px;color:#64748B;margin:0;">${t(insight.context)}</p>
       </div>
 
       <!-- CTA -->
       <div style="background:#EFF6FF;border-radius:12px;padding:24px;margin:28px 0;">
-        <h3 style="font-size:17px;font-weight:700;color:#0A66C2;margin:0 0 10px 0;">${content.cta.heading}</h3>
-        <p style="font-size:15px;color:#374151;margin:0 0 10px 0;">${content.cta.text}</p>
-        <p style="font-size:15px;font-weight:600;color:#0A66C2;margin:0;">${content.cta.action}</p>
+        <h3 style="font-size:17px;font-weight:700;color:#0A66C2;margin:0 0 10px 0;">${t(cta.heading)}</h3>
+        <p style="font-size:15px;color:#374151;margin:0 0 10px 0;">${t(cta.text)}</p>
+        <p style="font-size:15px;font-weight:600;color:#0A66C2;margin:0;">${t(cta.action)}</p>
       </div>
 
       <!-- Sign-off -->
-      <p style="font-size:15px;color:#6B7280;font-style:italic;margin:24px 0 0 0;">${content.signoff}</p>
+      <p style="font-size:15px;color:#6B7280;font-style:italic;margin:24px 0 0 0;">${t(content.signoff)}</p>
       <p style="font-size:15px;font-weight:600;color:#111827;margin:8px 0 0 0;">${escapeHtml(authorName)}</p>
     </div>
 
@@ -309,6 +332,15 @@ export async function sendNewsletterEmail({
   authorName: string;
   content: NewsletterContent;
 }): Promise<{ success: boolean; error?: string }> {
+  // PATCH only checks the body is valid JSON, so "null", a string or an array
+  // parse fine and reach here. buildHtml tolerates missing fields, but with no
+  // object at all there is nothing to send: fail with a readable reason (the
+  // callers restore the row) instead of a TypeError, and before the dev-mode
+  // "no key" success below so a broken body is not marked sent.
+  if (!content || typeof content !== "object" || Array.isArray(content)) {
+    return { success: false, error: "Invalid newsletter content" };
+  }
+
   if (!process.env.RESEND_API_KEY || process.env.RESEND_API_KEY === "re_REPLACE_ME") {
     console.log("[Email] RESEND_API_KEY not configured - skipping email send");
     return { success: true }; // Silently succeed so status still updates
@@ -320,7 +352,7 @@ export async function sendNewsletterEmail({
     const { error } = await getResend().emails.send({
       from,
       to,
-      subject: content.subject,
+      subject: newsletterSubject(content),
       html: buildHtml(content, authorName),
     });
 
