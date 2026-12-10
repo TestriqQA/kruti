@@ -22,6 +22,44 @@ export function cleanInline(input: string | null | undefined): string {
     .trim();
 }
 
+/**
+ * Longest generated title we keep. Every post prompt asks for "max 150 chars"
+ * (buildPostsPrompt, buildSinglePostPrompt, buildVariantPostPrompt), but the
+ * JSON schema cannot enforce a length (the API ignores maxLength), so an
+ * over-long hook used to reach the DB and LinkedIn as-is. Change the prompts
+ * with this.
+ */
+export const MAX_POST_TITLE_CHARS = 150;
+
+/**
+ * cleanInline + clamp for a MODEL-written title. Cuts at the last word
+ * boundary before the limit and drops whatever dangling separator the cut
+ * leaves ("...growth, and" -> "...growth"), so the hook still reads as a
+ * sentence. No ellipsis: the title is the post's published opening line.
+ *
+ * Generated titles only. A title the user types in the editor is theirs and
+ * is saved as typed - the web editor has no title limit either.
+ */
+export function cleanGeneratedTitle(input: string | null | undefined): string {
+  const title = cleanInline(input);
+  if (title.length <= MAX_POST_TITLE_CHARS) return title;
+
+  // slice() counts UTF-16 units, so a hard cut can split an emoji's surrogate
+  // pair and leave half a character at the end; drop that half.
+  const cut = title.slice(0, MAX_POST_TITLE_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+  const lastSpace = cut.lastIndexOf(" ");
+  // A single huge "word" (a URL, a run of characters) has no usable boundary;
+  // a hard cut beats keeping only its first few characters.
+  const atWord = lastSpace >= MAX_POST_TITLE_CHARS * 0.6 ? cut.slice(0, lastSpace) : cut;
+  // Trailing separators, open brackets/quotes and joining words a cut leaves,
+  // in either order ("growth, and" / "growth and,").
+  const separators = /[\s,;:\-–—/&([{"'‘“]+$/;
+  const joiners = /(?:\s+(?:and|or|but|the|a|an|of|to|for|with|in|on|at|by))+$/i;
+  const trimmed = atWord.replace(separators, "").replace(joiners, "").replace(separators, "");
+  // Never return nothing for a title that had content.
+  return trimmed || cut.trim();
+}
+
 // Matches a bullet ("- ", "• ", "* ") or numbered ("1. ", "2) ") list item.
 const LIST_RE = /^(\s*)(\d+[.)]|[-•*])\s+(.*)$/;
 

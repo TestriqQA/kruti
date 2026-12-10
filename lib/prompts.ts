@@ -573,9 +573,9 @@ export function appendResearchSources(brief: string, sourceNames: string[]): str
 // Returns JSON: { style, structure, headline, subheadline, visual, nodes, cards, palette }.
 
 /**
- * Field guidance for the on-image TEXT of a code-rendered graphic, shared by
- * buildDesignBriefPrompt and buildImageSpecPrompt so the two can never drift:
- * the caps written here are the caps lib/image-brief.ts clamps to.
+ * Field guidance for the on-image TEXT of a graphic, read by
+ * buildImageSpecPrompt: the caps written here are the caps lib/image-brief.ts
+ * clamps to, so the model is told the limits code enforces.
  */
 const DESIGN_FIELD_GUIDE = {
   headline: `- "headline": the graphic's title, stating the post's core point in your own words. 2 to 6 words, at most 34 characters, Title Case. Specific and concrete ("Ads vs SEO", "Where To Start With Python"), never a vague label, and never the post title copied verbatim. No quotation marks, no hashtags.`,
@@ -595,107 +595,8 @@ const DESIGN_FIELD_GUIDE = {
 } as const;
 
 /**
- * Brief for a CODE-RENDERED designed image (lib/render-card.tsx).
- *
- * Deliberately a fraction of the size of buildImageBriefPrompt's designed
- * branch, which this replaces for every non-photographic format.
- *
- * That old prompt spent roughly ninety lines briefing an art director: the
- * aesthetic register, a named information-design structure, an art-director
- * paragraph describing icons and connectors, and a prose palette ("a dark ink
- * ground with one bright accent and light text"). All of it existed because a
- * diffusion model has to be *talked* into a layout.
- *
- * Nothing renders from prose any more. The layout comes from the format, the
- * colours come from tokens the model picks by id, and the type scale is CSS. So
- * the only thing left worth asking a language model for is the thing it is
- * actually good at: the WORDS. Everything here is text that will appear on the
- * image verbatim, which also means the model no longer has any way to misspell
- * a label - it is not drawing it.
- *
- * Side effect worth having: the prompt is a few hundred tokens instead of a few
- * thousand, on every single image generation.
- */
-export function buildDesignBriefPrompt(
-  title: string,
-  body: string,
-  postType: string,
-  category: ImageCategory,
-  iconMenu: string,
-  userProfile?: UserVisualProfile
-): string {
-  const role = userProfile?.headline || "professional";
-  // Only the formats that draw them are asked for notes or a chart, so the
-  // other seven do not pay for tokens their layout throws away.
-  const wantsNotes = category.id === "infographic" || category.id === "flowchart-framework";
-  const wantsChart = category.id === "data-chart";
-  const wantsSides = category.id === "before-after";
-  const extraKeys = `${wantsNotes ? `,\n  "notes": ["string"]` : ""}${
-    wantsChart ? `,\n  "chart": { "kind": "bar", "points": [{ "label": "string", "value": 0, "display": "string" }], "note": "string" }` : ""
-  }${wantsSides ? `,\n  "sideLabels": ["string", "string"]` : ""}`;
-  const extraFields = [
-    wantsNotes
-      ? DESIGN_FIELD_GUIDE.notes
-      : "",
-    wantsChart
-      ? DESIGN_FIELD_GUIDE.chart
-      : "",
-    wantsSides
-      ? DESIGN_FIELD_GUIDE.sideLabels
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  return `You are a senior editorial designer writing the TEXT for one square (1:1) LinkedIn graphic. Every string you return is rendered on the image exactly as written - you are not describing a picture, you are writing the words that will appear.
-
-FORMAT: ${category.label} - ${category.briefGuidance}
-
-POST TITLE (hook): ${title}
-POST BODY: ${body}
-POST TYPE: ${postType}
-AUTHOR'S ROLE: ${role}
-
-Read the post, find its single most important point, and write the graphic.
-
-ICONS - every graphic carries real vector icons, so pick the CONCEPT each one should show from exactly this list (one word, copied exactly):
-${iconMenu}
-
-Return ONLY this JSON object:
-{
-  "headline": "string",
-  "subheadline": "string",
-  "bodyText": "string",
-  "nodes": ["string"],
-  "icons": ["string"],
-  "cards": ["string"],
-  "heroIcon": "string"${extraKeys}
-}
-
-FIELDS:
-${DESIGN_FIELD_GUIDE.headline}
-${DESIGN_FIELD_GUIDE.subheadline}
-${DESIGN_FIELD_GUIDE.bodyText}
-${DESIGN_FIELD_GUIDE.nodes}
-${DESIGN_FIELD_GUIDE.icons}
-${DESIGN_FIELD_GUIDE.heroIcon}
-${DESIGN_FIELD_GUIDE.cards}
-${extraFields}
-
-RULES:
-- Everything must come from the post. Invent no facts, figures, statistics, claims or brand names.
-- Spell every word correctly. These strings are rendered as-is, so a typo ships.
-- Prefer fewer, larger words over many small ones: if a label needs more than 4 words, cut it down.
-- Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.
-- Single-line plain text in every string, with no double-quote characters inside any value. No trailing commas. The output must parse with JSON.parse.
-
-Return ONLY the JSON. No fences, no explanation.`;
-}
-
-/**
- * The carousel's narrative arc, per-slide field guidance and rules, shared by
- * buildCarouselDesignPrompt and buildCarouselSpecPrompt so the two plans ask
- * for the same deck.
+ * The carousel's narrative arc, per-slide field guidance and rules, read by
+ * buildCarouselSpecPrompt.
  */
 function carouselArcBlock(count: number): string {
   return `SLIDE ARC (follow this order):
@@ -720,72 +621,12 @@ const CAROUSEL_RULES = `RULES:
 - Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.`;
 
 /**
- * Plan for a CODE-RENDERED carousel (lib/render-card.tsx).
- *
- * The companion to buildDesignBriefPrompt, and it replaces buildCarouselPlanPrompt
- * for the same reason: every slide of a carousel was already specified as a
- * "designed infographic", so none of them were ever a job for a diffusion model.
- *
- * The old plan prompt was the single most expensive text call in the app - around
- * a hundred lines asking for a shared aesthetic style, a shared prose palette, an
- * information-display pattern, and a per-slide art-director paragraph, all to
- * talk an image model into a layout four separate times.
- *
- * Here the layout is code and the palette is one token id shared by the whole
- * set, which is what actually makes a carousel look like a set. What is left is
- * the part that matters: a real narrative arc, in words, with the hook and the
- * takeaway carrying no labels so they render as statement slides.
- */
-export function buildCarouselDesignPrompt(
-  title: string,
-  body: string,
-  postType: string,
-  count: number,
-  formatGuidance: string,
-  iconMenu: string,
-  userProfile?: UserVisualProfile
-): string {
-  const role = userProfile?.headline || "professional";
-
-  return `You are a senior editorial designer writing the TEXT for a ${count}-slide square (1:1) LinkedIn carousel. Every string you return is rendered on a slide exactly as written - you are not describing pictures, you are writing the words that appear.
-
-THE POST:
-Title (hook): ${title}
-Body: ${body}
-Post type: ${postType}
-Author's role: ${role}
-
-Read the post, then plan the ${count} slides as ONE continuous argument.
-
-FORMAT - the whole deck is drawn in the image style chosen for this post, so write every slide to suit it: ${formatGuidance}
-
-${carouselArcBlock(count)}
-
-ICONS - every slide carries real vector icons, so pick the CONCEPT each one should show from exactly this list (one word, copied exactly):
-${iconMenu}
-
-Return ONLY this JSON object, with EXACTLY ${count} entries in "slides", in carousel order:
-{
-  "slides": [
-    { "headline": "string", "subheadline": "string", "nodes": ["string"], "icons": ["string"], "heroIcon": "string" }
-  ]
-}
-
-${CAROUSEL_SLIDE_FIELDS}
-
-${CAROUSEL_RULES}
-- Single-line plain text in every string, with no double-quote characters inside any value. No trailing commas. The output must parse with JSON.parse.
-
-Return ONLY the JSON. No fences, no explanation.`;
-}
-
-/**
  * Brief for a PHOTOGRAPHIC image - the one meme format and the four realistic
  * scenes, which are the only categories still sent to an image model.
  *
  * It used to carry a second, much larger branch briefing a designed infographic.
- * Those formats are laid out in code now (lib/render-card.tsx) and take
- * buildDesignBriefPrompt instead, so the branch - and the `industry` parameter
+ * Those formats are laid out in code now (lib/render-card.tsx) from an
+ * ImageSpec (buildImageSpecPrompt), so the branch - and the `industry` parameter
  * only it used - are gone.
  */
 export function buildImageBriefPrompt(

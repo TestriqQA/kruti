@@ -194,6 +194,15 @@ export async function runCarouselGeneration(
       type: "plan",
       status: "done",
       themeId: plan.theme.id,
+      // The web progress modal (GenerationProvider -> CarouselProgressModal)
+      // reads `palette` and `style` as display strings; since the spec-plan
+      // rewrite only `themeId` went out, so its Style/Palette chips stayed
+      // empty. Added beside themeId, not instead of it: an app build may
+      // already read the id. `style` is the layout the slides are actually
+      // drawn in, not the post's own style: a photo or comic post still gets
+      // an infographic deck, and naming its style here would misdescribe it.
+      palette: plan.theme.name,
+      style: getImageCategory("infographic").label,
       // Additive: the planner was unavailable and this is the thin title deck.
       ...(plan.degraded ? { degraded: true } : {}),
       slides: plan.slides.map((s, i) => ({

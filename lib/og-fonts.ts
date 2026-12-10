@@ -70,9 +70,9 @@ let cached: RenderFont[] | null = null;
  * Deliberately throws if an Inter file is missing rather than degrading: a
  * render with no font produces a blank image, and a loud failure at the first
  * image is far easier to diagnose than silently empty graphics. The caller
- * (renderAndStoreDesignedImage) already turns a throw into a clean user-facing
- * error. A missing FALLBACK file only costs one script its glyphs, so that is
- * logged and skipped instead.
+ * (renderVerifiedCode in lib/generation/image-pipeline.ts) already turns a
+ * throw into a clean user-facing error. A missing FALLBACK file only costs
+ * one script its glyphs, so that is logged and skipped instead.
  *
  * Always returns the same array instance: Satori caches its font manager on it.
  */

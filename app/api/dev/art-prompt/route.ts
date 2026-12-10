@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
       category
     );
 
-    // Built by the same function generateAndStoreArtImage uses, with the
+    // Built by the shared art-prompt builder in lib/imagen.ts, with the
     // offset the editor's first image gets (1; 0 belongs to the carousel). This
     // route used to re-assemble the prompt by hand and had drifted from it.
     const { prompt } = buildArtPromptFor(brief, post.id, category, { themeOffset: 1 });

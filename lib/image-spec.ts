@@ -549,7 +549,7 @@ function clampModelSpec(raw: Record<string, unknown>, category: ImageCategory, t
 
 /**
  * Title-only spec for when the model is unavailable. Marked degraded: the
- * editor refuses it and bulk skips it, exactly as with fallbackDesignBrief - a
+ * editor refuses it and bulk skips it, exactly as the old design brief's fallback was - a
  * clear error costs the user a retry, a generic image costs their trust.
  */
 function fallbackSpec(
@@ -771,7 +771,7 @@ export async function getCarouselSpecPlan(
 ): Promise<CarouselSpecResult> {
   const menu = themeMenuFor(category, opts.seed, 0);
   // Every slide renders in the infographic layout whatever the post's style
-  // (see renderCarouselFromPlan), so the required text follows that layout.
+  // (lib/generation/carousel.ts), so the required text follows that layout.
   const slideCategory = getImageCategory("infographic");
 
   const prompt = buildCarouselSpecPrompt({
@@ -824,7 +824,7 @@ export async function getCarouselSpecPlan(
 
   if (result.value) return { slides: result.value.slides, theme: result.value.theme, degraded: false };
 
-  // Same shape as fallbackCarouselPlan: thin, but legible and free.
+  // Hook from the title, numbered points, a close: thin, but legible and free.
   const theme = menu[0];
   const heads = [headlineFromTitle(post.title)];
   while (heads.length < Math.max(2, count - 1)) heads.push(`Point ${heads.length}`);

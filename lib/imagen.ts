@@ -1,6 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { put } from "@vercel/blob";
-import { getImageCategory, type ImageCategory } from "@/lib/image-categories";
+import type { ImageCategory } from "@/lib/image-categories";
 import { renderDesignedImage, type DesignBrief, type RenderOptions } from "@/lib/render-card";
 import type { ImageSpec, ColorUsage } from "@/lib/image-spec";
 import { resolveVisualStyle, resolvePageLayout } from "@/lib/image-styles";
@@ -166,17 +166,6 @@ export function buildCategoryImagePrompt(
 // ─── Code-rendered images (the designed formats) ─────────────────────────────
 
 /**
- * Lay a designed format out in code and store it, returning the Blob URL.
- *
- * Replaces a 10-20s diffusion call that cost $0.101 and could not be trusted to
- * spell a label, with a ~200ms deterministic render that costs nothing. See the
- * header of lib/render-card.tsx for why, and usesCodeRender() in
- * lib/image-categories.ts for which formats come here.
- *
- * Returns null on failure and sets `lastImageGenError`, matching
- * generatePostImage() so callers need no new error path.
- */
-/**
  * The prompt for the TEXT-FREE picture that sits behind a designed graphic.
  *
  * Every instruction here exists because the text layer is composited on top in
@@ -197,99 +186,6 @@ This picture is a BACKGROUND. Headlines and labels will be laid over it afterwar
 QUALITY: a real photograph taken by a professional - correct proportions, genuine materials and surface texture, natural directional light, true-to-life colour, real depth of field. NO neon glow, NO plastic AI sheen, NO circuit-board or digital-grid cliche, NO warped hands or extra limbs, NO fabricated portrait of a specific real person (a representative person shot over-the-shoulder, hands-only or from behind is fine).
 
 Square 1:1, full-bleed edge to edge, high resolution.`;
-}
-
-export async function renderAndStoreDesignedImage(
-  category: ImageCategory,
-  brief: DesignBrief,
-  postId: string,
-  opts?: {
-    author?: { name?: string | null; headline?: string | null };
-    slide?: { index: number; total: number };
-    /**
-     * The palette. Callers pass one so a regenerate steps to the next colour
-     * and a carousel shares one; without it the post id alone decides, and
-     * every regeneration of a post would come back in the same colours.
-     */
-    theme?: ImageTheme;
-  }
-): Promise<string | null> {
-  lastImageGenError = null;
-  try {
-    const { buffer } = await renderCodeImageBuffer(category, brief, postId, {
-      theme: opts?.theme,
-      author: opts?.author,
-      slide: opts?.slide,
-    });
-    const url = await storeImageBuffer("code", postId, { buffer, ext: "png", contentType: "image/png" }, opts?.slide);
-    console.log(`[RenderCard] ${category.id} rendered:`, url);
-    return url;
-  } catch (err) {
-    const raw = (err as Error).message;
-    console.error(`[RenderCard] ${category.id} failed:`, raw);
-    lastImageGenError =
-      "Couldn't build the image for this post. Please try again in a moment.";
-    return null;
-  }
-}
-
-export type CarouselRenderEvent = {
-  index: number;
-  status: "start" | "done" | "error";
-  url?: string;
-  message?: string;
-  /** Kept for the event shape; code-rendered slides have no model prompt. */
-  prompt?: string;
-};
-
-/**
- * Render a cohesive carousel from a plan: one code-rendered slide per entry,
- * every one on a single shared palette, each carrying a position indicator so
- * the set visibly belongs together. $0 and ~200ms a slide - no image model.
- *
- * Slides use the infographic layout whatever the post's style: a deck is a
- * sequence of points (hook, points with labels, takeaway), and the layouts
- * built around one piece of text - quote, stat, screenshot - have nothing to
- * show on a slide made of a headline and labels. The palette still follows the
- * post's style, so the deck and the post's single image belong together.
- *
- * Sequential: each render is fast, and it keeps slide uploads in order.
- */
-export async function renderCarouselFromPlan(
-  plan: { themeId?: string; slides: DesignBrief[] },
-  postId: string,
-  category: ImageCategory,
-  onSlideEvent?: (e: CarouselRenderEvent) => void
-): Promise<string[]> {
-  const total = plan.slides.length;
-
-  // Resolved once, never per slide: a per-slide palette breaks the set.
-  // Offset 0 here, and the single-image path starts at 1, so a post's deck
-  // and its standalone image never open on the same palette.
-  const theme = assignThemeFrom(category.paletteFamilies, postId, 0);
-  const slideCategory = getImageCategory("infographic");
-
-  plan.slides.forEach((_, i) => onSlideEvent?.({ index: i, status: "start" }));
-
-  const urls: string[] = [];
-  for (let i = 0; i < total; i++) {
-    const url = await renderAndStoreDesignedImage(slideCategory, plan.slides[i], postId, {
-      slide: { index: i, total },
-      theme,
-    });
-    if (url) {
-      urls.push(url);
-      onSlideEvent?.({ index: i, status: "done", url });
-    } else {
-      onSlideEvent?.({
-        index: i,
-        status: "error",
-        message: lastImageGenError || "Slide could not be built",
-      });
-    }
-  }
-
-  return urls;
 }
 
 // ─── Image Generation ────────────────────────────────────────────────────────
@@ -686,10 +582,10 @@ export interface ArtBriefInput {
 }
 
 /**
- * The exact prompt generateAndStoreArtImage() sends, without calling a model.
+ * The art-directed image prompt, built without calling a model.
  *
  * Exported so the dev tools (/api/dev/art-prompt, the bake-off) build the
- * prompt through the same code as production. They used to re-assemble it by
+ * prompt through one shared function. They used to re-assemble it by
  * hand and had drifted - a different palette function, no label cap - so a
  * provider comparison would have judged a prompt users never get.
  */
@@ -738,55 +634,6 @@ export function buildArtPromptFor(
 
   return { prompt, styleId: style.id, themeId: theme.id };
 }
-
-/**
- * Generate the full image from the model and store it.
- *
- * Returns null on failure, with `lastImageGenError` set, so the caller can fall
- * back to the code renderer rather than leaving the user with nothing.
- */
-export async function generateAndStoreArtImage(
-  brief: ArtBriefInput,
-  postId: string,
-  category: ImageCategory,
-  opts?: {
-    themeSeed?: string;
-    themeOffset?: number;
-    /**
-     * Called with the exact prompt the moment it is assembled, before the
-     * model call. A pipeline can then show the prompt while the image is
-     * still rendering instead of only once it lands.
-     */
-    onPrompt?: (prompt: string) => void;
-  }
-): Promise<string | null> {
-  lastImageGenError = null;
-
-  const { prompt, styleId, themeId } = buildArtPromptFor(brief, postId, category, opts);
-
-  opts?.onPrompt?.(prompt);
-
-  console.log(`[ArtImage] ${category.id} / ${styleId} / ${themeId}`);
-  // A designed graphic with type on it, so Recraft is told to illustrate
-  // rather than photograph. Ignored by the Gemini path.
-  //
-  // Resolution comes from IMAGE_SIZE - resolveImageSize() in lib/pricing.ts
-  // says why the parse lives there. Recraft tops out at 1024 on a square, so a
-  // Recraft-against-Gemini comparison wants 1K or it judges resolution rather
-  // than the model. Rates per image: 1K $0.067 · 2K $0.101 · 4K $0.15.
-  const size = resolveImageSize();
-  const result = await generateImageBuffer(prompt, size, { style: "digital_illustration" });
-  if (!result) return null;
-
-  const filename = `post-${postId}-${Date.now()}.${result.ext}`;
-  const blob = await put(`generated/${filename}`, result.buffer, {
-    access: "public",
-    contentType: result.contentType,
-  });
-  console.log(`[ArtImage] stored:`, blob.url);
-  return blob.url;
-}
-
 
 // ─── Spec-driven images (lib/image-spec.ts ImageSpec -> buffer -> verify -> store) ───
 //

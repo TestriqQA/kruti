@@ -9,7 +9,7 @@ import { parsePostingSchedule, POSTS_PER_BATCH } from "@/lib/posting-schedule";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { assessProfile, profileGapMessage } from "@/lib/profile-completeness";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
-import { formatPostBody, cleanInline } from "@/lib/format";
+import { formatPostBody, cleanGeneratedTitle } from "@/lib/format";
 import { offeredImageStyleIds, imageStyleTaxonomyBlock, clampImageStyle } from "@/lib/image-categories";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
@@ -343,7 +343,7 @@ export async function runPostsGeneration(
     type: "write",
     status: "done",
     count: posts.length,
-    titles: posts.map((p) => cleanInline(p.title)),
+    titles: posts.map((p) => cleanGeneratedTitle(p.title)),
   });
 
   // Schedule on the chosen posting days (in the user timezone), starting from now,
@@ -425,7 +425,7 @@ export async function runPostsGeneration(
     const created = await prisma.post.create({
       data: {
         planId: plan.id,
-        title: cleanInline(post.title),
+        title: cleanGeneratedTitle(post.title),
         body: formatPostBody(post.body),
         hashtags: JSON.stringify(post.hashtags),
         // Enforce the onboarding selection: never save a post type the model

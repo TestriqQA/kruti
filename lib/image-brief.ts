@@ -1,9 +1,7 @@
 import { generateProText, generateTextWithConfig, parseJSON } from "@/lib/gemini";
 import {
   buildImageBriefPrompt,
-  buildDesignBriefPrompt,
   buildArtBriefPrompt,
-  buildCarouselDesignPrompt,
   UserVisualProfile,
 } from "@/lib/prompts";
 import { usesCodeRender, type ImageCategory } from "@/lib/image-categories";
@@ -15,7 +13,6 @@ import {
   PAGE_LAYOUT_IDS,
   pageLayoutMenuBlock,
 } from "@/lib/image-styles";
-import { iconMenuBlock } from "@/lib/image-icons";
 import type { ChartPoint, ChartSpec } from "@/lib/render-card";
 
 /**
@@ -95,34 +92,6 @@ export interface ImageBrief {
   theme?: string;
   /** Photographic only: one short caption line for a meme. */
   caption?: string;
-}
-
-export interface CarouselSlide {
-  headline: string;
-  subheadline?: string;
-  icons?: string[];
-  heroIcon?: string;
-  /** Hybrid only: art direction for the TEXT-FREE picture behind this slide. */
-  backgroundScene?: string;
-  /** Short labels carrying the slide's detail; [] on the hook and takeaway slides. */
-  nodes?: string[];
-
-  /** Photographic-era fields, unused by the code renderer. */
-  structure?: string;
-  visual?: string;
-  connectsFrom?: string;
-  connectsTo?: string;
-}
-
-export interface CarouselPlan {
-  /** The ONE palette id shared by every slide - what makes the set read as a set. */
-  themeId?: string;
-  slides: CarouselSlide[]; // exactly `count` entries, in carousel order (hook ... takeaway)
-
-  /** Photographic-era fields, unused by the code renderer. */
-  theme?: string;
-  style?: string;
-  palette?: string;
 }
 
 const DEFAULT_PALETTE =
@@ -435,28 +404,6 @@ export function headlineFromTitle(title: string): string {
   return clampHeadline(words, 34) || "Key insight";
 }
 
-/** Content-only fallback for a code-rendered format, when the model is down. */
-function fallbackDesignBrief(
-  post: { title: string; postType: string },
-  category: ImageCategory
-): ImageBrief {
-  return {
-    headline: headlineFromTitle(post.title),
-    subheadline: "",
-    nodes: [],
-    cards: [],
-    bodyText: category.genApproach === "text-card" ? clampBodyText(post.title) : "",
-    // Left undefined on purpose: resolveTheme() then picks deterministically
-    // from the post id, so a fallback image still gets a real palette and two
-    // different posts do not both come out in the default one.
-    themeId: undefined,
-    // The text model was unavailable: this brief knows only the title. The
-    // pipelines refuse it rather than spend one of the post's generations on
-    // a card that says nothing the post title does not.
-    degraded: true,
-  };
-}
-
 /** Scene brief for the photographic formats, when the model is down. */
 function fallbackSceneBrief(
   post: { title: string; postType: string },
@@ -476,61 +423,6 @@ function fallbackSceneBrief(
     palette: "natural daylight, real materials, soft true-to-life colour.",
     caption: isMeme ? headlineFromTitle(post.title) : "",
   };
-}
-
-/**
- * Brief for a CODE-RENDERED format: the words on the graphic, plus a theme id.
- *
- * Uses the flash model, not the pro planner. The pro tier was there to write a
- * rich art-direction paragraph for a diffusion model; this asks for a headline,
- * a supporting line and a handful of labels drawn from the post, which flash
- * does just as well for a fraction of the cost. The temperature is kept up so
- * two similar posts still choose different themes.
- */
-async function getDesignBrief(
-  post: { title: string; body: string; postType: string },
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): Promise<ImageBrief> {
-  const prompt = buildDesignBriefPrompt(
-    post.title,
-    post.body,
-    post.postType,
-    category,
-    iconMenuBlock(),
-    userProfile
-  );
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const raw = await generateTextWithConfig(prompt, { temperature: 1.1 });
-      const parsed = parseJSON<Partial<ImageBrief>>(raw);
-      const headline = clampHeadline(parsed.headline || "", 34);
-      // A headline is the only hard requirement - every layout is built to
-      // degrade gracefully when nodes, cards or bodyText are missing.
-      if (headline) {
-        const { nodes, icons, notes } = clampNodeSet(parsed.nodes, parsed.icons, parsed.notes, 5, 28);
-        return {
-          headline,
-          subheadline: clampSubhead(parsed.subheadline),
-          nodes,
-          notes,
-          sideLabels: category.id === "before-after" ? clampSideLabels(parsed.sideLabels) : undefined,
-          chart: category.id === "data-chart" ? clampChart(parsed.chart) : undefined,
-          cards: clampLabels(parsed.cards, 4, 22),
-          bodyText: clampBodyText(parsed.bodyText),
-          themeId: clampThemeId(parsed.themeId),
-          icons,
-          heroIcon: clampHeadline(String(parsed.heroIcon ?? ""), 24),
-          // No backgroundScene: a background picture would need the image
-          // model, and images are code-only now.
-        };
-      }
-    } catch (err) {
-      console.error(`[DesignBrief] attempt ${attempt + 1} failed:`, (err as Error).message);
-    }
-  }
-  return fallbackDesignBrief(post, category);
 }
 
 /** Brief for a PHOTOGRAPHIC format: an art direction the image model consumes. */
@@ -570,23 +462,6 @@ async function getSceneBrief(
   return fallbackSceneBrief(post, category, userProfile?.headline ?? undefined);
 }
 
-/**
- * Build a content-aware brief for one image, routed by how that format is
- * produced. Never returns null - both paths fall back to a title-derived brief
- * so the image stays related to the post even when the model call fails.
- */
-export async function getImageBrief(
-  post: { title: string; body: string; postType: string },
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): Promise<ImageBrief> {
-  // Every image is laid out in code now (lib/render-card.tsx), so every brief
-  // is a design brief: headline, supporting line, labels, icons. The
-  // art-directed brief stays reachable as getArtImageBrief() for the dev tools
-  // that still compare image models.
-  return getDesignBrief(post, category, userProfile);
-}
-
 /** The art-directed brief, for dev tooling only (/api/dev/art-prompt, bake-off). */
 export async function getArtImageBrief(
   post: { title: string; body: string; postType: string },
@@ -594,91 +469,6 @@ export async function getArtImageBrief(
   userProfile?: UserVisualProfile
 ): Promise<ImageBrief> {
   return getArtBrief(post, category, userProfile);
-}
-
-/**
- * Last-resort carousel: a hook slide from the title and a close.
- *
- * Thin, but legible and free - which is the right trade when the planner is
- * down. The previous fallback fired four abstract diffusion images carrying no
- * text at all, which cost real money to say nothing.
- */
-function fallbackCarouselPlan(post: { title: string }, count: number): CarouselPlan {
-  const slides: CarouselSlide[] = [
-    { headline: headlineFromTitle(post.title), subheadline: "", nodes: [] },
-  ];
-  while (slides.length < Math.max(2, count - 1)) {
-    slides.push({ headline: `Point ${slides.length}`, subheadline: "", nodes: [] });
-  }
-  slides.push({ headline: "The Takeaway", subheadline: "", nodes: [] });
-  return { themeId: undefined, slides: slides.slice(0, count) };
-}
-
-/**
- * Plan a cohesive multi-slide carousel from a post.
- *
- * Always returns a plan. It used to return null so the route could fall back to
- * the legacy diffusion carousel; there is no diffusion carousel any more - every
- * slide was always specified as a designed infographic - so a failed plan now
- * degrades to a thin code-rendered one instead of an expensive wordless one.
- *
- * Flash rather than the pro planner: the job is a narrative arc in short
- * strings, not a four-part art direction.
- */
-export async function getCarouselPlan(
-  post: { title: string; body: string; postType: string },
-  count: number,
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): Promise<CarouselPlan> {
-  const prompt = buildCarouselDesignPrompt(
-    post.title,
-    post.body,
-    post.postType,
-    count,
-    category.briefGuidance,
-    iconMenuBlock(),
-    userProfile
-  );
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      // A deliberate temperature so two similar-tone posts diverge; two retries
-      // plus clamping absorb the occasional off sample.
-      const raw = await generateTextWithConfig(prompt, { temperature: 1.1 });
-      const parsed = parseJSON<Partial<CarouselPlan>>(raw);
-      const slides = Array.isArray(parsed.slides)
-        ? parsed.slides
-            .filter((s): s is CarouselSlide => !!s && !!s.headline)
-            .map((s) => {
-              // Kept in step: see clampNodeSet. Slides carry no notes.
-              const { nodes, icons } = clampNodeSet(
-                (s as { nodes?: unknown }).nodes,
-                (s as { icons?: unknown }).icons,
-                undefined,
-                4,
-                28
-              );
-              return {
-                headline: clampHeadline(s.headline, 34),
-                subheadline: clampSubhead((s as { subheadline?: unknown }).subheadline),
-                nodes,
-                icons,
-                heroIcon: clampHeadline(String((s as { heroIcon?: unknown }).heroIcon ?? ""), 24),
-                // No backgroundScene: slides are code-only, no image model.
-              };
-            })
-            .filter((s) => !!s.headline)
-            .slice(0, count)
-        : [];
-      if (slides.length >= 2) {
-        return { themeId: clampThemeId(parsed.themeId), slides };
-      }
-    } catch (err) {
-      console.error(`[CarouselPlan] attempt ${attempt + 1} failed:`, (err as Error).message);
-    }
-  }
-  return fallbackCarouselPlan(post, count);
 }
 
 /**
