@@ -19,7 +19,7 @@ export default function PrivacyPolicyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: March 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 10, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -161,8 +161,8 @@ export default function PrivacyPolicyPage() {
 
       <LegalSection id="ai-data-processing" title="4. AI Data Processing">
         <p>
-          Kruti.io uses Google&rsquo;s Gemini API. Post, strategy and newsletter text is generated
-          with <strong>Gemini 2.5 Flash</strong>; <strong>Gemini 2.5 Pro</strong> is used for carousel planning and image briefs. Images are generated with <strong>Gemini 3.1 Flash Image</strong>.
+          Kruti.io uses Google&rsquo;s Gemini API. Strategy, research, post and newsletter text is generated
+          with <strong>Gemini 3.5 Flash-Lite</strong>; <strong>Gemini 2.5 Flash-Lite</strong> is used for carousel planning and image briefs. Some image styles (such as photos, comics and illustrations) are generated with <strong>Gemini 3.1 Flash Image</strong>; the other image styles and all carousel slides are drawn by our own software on our servers, not by an AI image model.
           When generating content, we send the following to Google&rsquo;s AI APIs:
         </p>
         <ul className="list-disc pl-5 space-y-1">
@@ -184,9 +184,10 @@ export default function PrivacyPolicyPage() {
           text only.
         </p>
         <p className="mt-2 text-sm">
-          When building a content plan we additionally enable Google Search grounding, which means
-          Gemini issues live Google searches derived from your industry, target audience and
-          content themes so posts can reflect current context. If that step fails, your posts are
+          When writing a batch of posts we additionally enable Google Search grounding, which means
+          Gemini runs live Google searches built from your industry and that week&rsquo;s theme,
+          focus and content pillars so posts can reflect current context. We do not add your name
+          or contact details to these search queries. If that step fails, your posts are
           generated without it.
         </p>
         <p>
@@ -221,7 +222,7 @@ export default function PrivacyPolicyPage() {
           </li>
           <li>
             <strong>Google LLC (Gemini API):</strong> AI content and image generation, and Google
-            Search grounding when building a content plan. Subject to{" "}
+            Search grounding when writing posts. Subject to{" "}
             <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
               Google&rsquo;s Privacy Policy
             </a>.
