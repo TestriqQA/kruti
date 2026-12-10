@@ -175,7 +175,17 @@ export default function PrivacyPolicyPage() {
             Content context for continuity &mdash; previous post titles, and prior weeks&rsquo;
             themes and focuses when building a content plan
           </li>
-          <li>Image generation prompts, which include your headline, industry and post text</li>
+          {/* Mirrors lib/prompts.ts (imageProfileBlock, buildCarouselSpecPrompt) and
+              lib/imagen.ts buildModelImagePrompt - re-check both if either changes. */}
+          <li>
+            Image requests &mdash; to plan an image, the post&rsquo;s title, body text and post type
+            are sent to Gemini 2.5 Flash-Lite together with your professional headline and, for
+            single images, your industry, About / summary text, positioning and target audience.
+            Where an image is drawn by Gemini 3.1 Flash Image, that model receives only the plan
+            &mdash; the scene description, on-image wording, any brand names the post itself
+            mentions, layout, visual style and colours; your profile fields and the full post
+            text are not sent to it directly, although the plan is written to reflect them
+          </li>
         </ul>
         <p className="mt-2 text-sm">
           We do <strong>not</strong> send Google your email address, your LinkedIn identifier, your

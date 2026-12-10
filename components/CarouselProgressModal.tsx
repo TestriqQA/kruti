@@ -196,7 +196,7 @@ export default function CarouselProgressModal({
           {slides.length > 0 && (
             <section>
               <h3 className="text-xs font-semibold uppercase tracking-wide text-text-3 mb-2">
-                Stage 2 - Render (Nano Banana Pro){render.total ? ` - ${slides.filter((s) => s.status === "done").length}/${render.total}` : ""}
+                Stage 2 - Render slides{render.total ? ` - ${slides.filter((s) => s.status === "done").length}/${render.total}` : ""}
               </h3>
               <div className="space-y-3">
                 {slides.map((s) => (
