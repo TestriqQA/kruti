@@ -253,7 +253,16 @@ function upsertItem(
 
 const asStatus = (raw: unknown): StepStatus => {
   if (raw === "done" || raw === "error" || raw === "skipped" || raw === "running") return raw;
-  if (raw === "start" || raw === "brief" || raw === "rendering") return "running";
+  // "verifying" and "retry" come from the verified image pipeline: the image
+  // is still being worked on, so they read as running, never as an error.
+  if (
+    raw === "start" ||
+    raw === "brief" ||
+    raw === "rendering" ||
+    raw === "verifying" ||
+    raw === "retry"
+  )
+    return "running";
   return "pending";
 };
 
@@ -379,15 +388,20 @@ function applyImageEvent(s: PipelineState, ev: StreamEvent): PipelineState {
       return next;
     }
     case "post": {
+      const by = ev.renderer === "model" ? "AI image" : ev.renderer === "code" ? "layout" : "";
       const detail =
         ev.status === "brief"
-          ? `Briefing (${ev.category ?? ""})`
+          ? `Planning the image (${ev.category ?? ""})`
           : ev.status === "rendering"
-          ? ev.headline
-            ? `Rendering - ${ev.headline}`
-            : "Rendering"
-          : ev.status === "error"
+          ? `${by === "AI image" ? "Drawing the AI image" : "Rendering"}${ev.headline ? ` - ${ev.headline}` : ""}`
+          : ev.status === "verifying"
+          ? `Checking the ${by || "image"}`
+          : ev.status === "retry"
+          ? `Fixing and retrying${ev.reason ? ` - ${ev.reason}` : ""}`
+          : ev.status === "error" || ev.status === "skipped"
           ? ev.message
+          : ev.verify === "skipped"
+          ? "Image ready (text check skipped)"
           : "Image ready";
       return upsertItem(s, ev.index, {
         title: ev.title,
@@ -565,7 +579,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
             setLastImageBatch(images.length > 0 ? images : null);
             summary = `Generated images for ${ev.generated} of ${ev.total} post(s)${
               ev.errors ? ` - ${ev.errors}` : ""
-            }`;
+            }${ev.skipped ? ` - ${ev.skipped} skipped for time, run them again` : ""}`;
           }
         });
 
@@ -826,7 +840,9 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
                   ? {
                       ...s,
                       status:
-                        ev.status === "start"
+                        // "retry" = the slide failed its layout check and is
+                        // being re-rendered tighter: still in progress.
+                        ev.status === "start" || ev.status === "retry"
                           ? "rendering"
                           : ev.status === "done"
                           ? "done"

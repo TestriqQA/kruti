@@ -1,4 +1,4 @@
-import satori from "satori";
+import satori, { type SatoriNode } from "satori";
 import sharp from "sharp";
 import type { ImageCategory } from "@/lib/image-categories";
 import { assignTheme, withAlpha, type ImageTheme } from "@/lib/image-themes";
@@ -129,6 +129,32 @@ export interface RenderOptions {
    * solid themed field instead.
    */
   background?: Buffer;
+  /**
+   * Called once per laid-out element, with its final box in frame pixels.
+   *
+   * This is how lib/image-verify.ts checks a render against its spec without
+   * OCR: Satori already knows where every word landed and what it says, so the
+   * verifier reads the layout instead of re-reading the pixels. Omit it and the
+   * render is exactly what it was before - Satori skips the callback entirely.
+   */
+  onNode?: (node: RenderedNode) => void;
+}
+
+/**
+ * One element as Satori laid it out: absolute box (left/top/width/height, in
+ * frame pixels), its tag, its own props (style included, children excluded),
+ * and `textContent` when its only child is a string. For a text element the box
+ * is the tight bounds of the wrapped lines, not the layout box.
+ */
+export type RenderedNode = SatoriNode;
+
+/**
+ * The palette a render will use. Exposed so the verifier resolves exactly the
+ * same theme the pixels were painted with (the page background it falls back
+ * to when no ancestor paints one).
+ */
+export function renderThemeFor(opts: Pick<RenderOptions, "theme" | "seed">): ImageTheme {
+  return opts.theme ?? assignTheme(opts.seed);
 }
 
 // ─── Type scale ──────────────────────────────────────────────────────────────
@@ -665,7 +691,12 @@ function FlowBox({
       </div>
       <div style={{ display: "flex", fontSize: dense ? 28 : 31, fontWeight: 800, color: fg, lineHeight: 1.15 }}>{label}</div>
       {note && (
-        <div style={{ display: "flex", fontSize: dense ? 20 : 22, color: muted, lineHeight: 1.3 }}>{note}</div>
+        // Full onAccent on the filled RESULT box, not `muted`: 82% onAccent on
+        // the accent fell under 4.5:1 on 11 of the 20 palettes, so the code
+        // verifier rejected every flowchart whose last step carried a note.
+        // The faded tone stays on the decorative tag above, which is not text
+        // the reader needs.
+        <div style={{ display: "flex", fontSize: dense ? 20 : 22, color: end ? t.onAccent : t.textMuted, lineHeight: 1.3 }}>{note}</div>
       )}
     </div>
   );
@@ -1750,7 +1781,12 @@ function Banner({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
               }}
             >
               <IconComposed concept={icons[i]} seed={d} t={t} />
-              {d}
+              {/* Own element, not a bare string beside the icon: Satori only
+                  reports text for an element whose sole child is the string,
+                  and the verifier (onNode) reads text from those reports.
+                  Lays out identically - a bare string is already its own
+                  flex item. */}
+              <div style={{ display: "flex" }}>{d}</div>
             </div>
           ))}
         </div>
@@ -1871,7 +1907,7 @@ function imageBandHeight(nodeCount: number): number {
  * carousel look like one set.
  */
 export async function renderDesignedImage(opts: RenderOptions): Promise<Buffer> {
-  const t = opts.theme ?? assignTheme(opts.seed);
+  const t = renderThemeFor(opts);
   const composition = compositionFor(opts);
 
   // Reserve a strip at the bottom when the carousel indicator is present, so it
@@ -2015,6 +2051,8 @@ export async function renderDesignedImage(opts: RenderOptions): Promise<Buffer> 
       // Glyphs become <path> data, so the SVG below needs no font support from
       // the rasteriser and renders identically on every platform.
       embedFont: true,
+      // Undefined unless a verifier asked for the layout; Satori then skips it.
+      onNodeDetected: opts.onNode,
     }
   );
 

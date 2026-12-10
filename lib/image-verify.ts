@@ -1,0 +1,694 @@
+import sharp from "sharp";
+import { IMAGE_SIZE, type RenderedNode } from "@/lib/render-card";
+import type { ImageTheme } from "@/lib/image-themes";
+import type { ImageSpec } from "@/lib/image-spec";
+import { recognizeText, type OcrWord } from "@/lib/ocr";
+
+/**
+ * Image verification - checks a finished image against the SAME ImageSpec it
+ * was rendered from, before anything is uploaded (server-only).
+ *
+ * Two very different checkers, because the two renderers fail differently:
+ *
+ *   Code route (satori). The renderer is exact about spelling, so what can go
+ *   wrong is LAYOUT: a string cut or dropped, a box pushed out of the frame,
+ *   two labels drawn on top of each other, type too small, or a colour pair
+ *   that does not read. Satori already knows where every element landed and
+ *   what it says (render-card's `onNode`), so this reads that layout instead of
+ *   the pixels - pure, no I/O, well under 10ms, and no OCR.
+ *
+ *   Model route (Gemini image). The layout is the model's, but spelling is the
+ *   known weakness, so this reads the pixels: basic sharp checks (square, big
+ *   enough, not blank), then OCR for the required words with a fuzzy recall
+ *   threshold - OCR on stylised art is itself imperfect, and a strict match
+ *   would reject good images.
+ *
+ * A verifier that could not RUN (OCR unavailable or out of time) returns
+ * "skipped", never "fail": the caller delivers and logs it. Failing an image
+ * because our own checker was slow would turn an infrastructure hiccup into a
+ * paid regeneration.
+ */
+
+export type VerifyStatus = "pass" | "fail" | "skipped";
+
+export interface CodeVerifyResult {
+  status: "pass" | "fail";
+  /** Human-readable, one per problem. Also the failure notes a retry reads. */
+  issues: string[];
+  /**
+   * The spec strings behind the failures, by field ("headline", "nodes[2]",
+   * "chart.points[0].label", ...), so a tightened retry knows exactly what to
+   * shorten or drop. Deduplicated; empty when only frame-level checks failed.
+   */
+  failing: { field: string; text: string }[];
+}
+
+export interface ModelVerifyResult {
+  status: VerifyStatus;
+  issues: string[];
+}
+
+// ─── Thresholds ──────────────────────────────────────────────────────────────
+
+/** Sub-pixel layout rounding and antialiasing; anything beyond this is real. */
+const FRAME_TOLERANCE_PX = 2;
+/**
+ * Smallest type allowed for required text. ~20px on a 1080 frame is ~11px on a
+ * phone feed, the floor for reading without zooming. The decorative step tags
+ * (17px) are not required text, so they are not held to it.
+ */
+const MIN_FONT_PX = 20;
+/** WCAG AA for body text - the bar every palette is built to (image-themes.ts). */
+const MIN_CONTRAST = 4.5;
+/** Two text boxes may touch (tight line-height); sharing more than this is a collision. */
+const OVERLAP_MIN_PX = 4;
+
+/** 1K is the smallest size resolveImageSize() ever asks the model for. */
+const MIN_MODEL_IMAGE_PX = 1000;
+/** Width/height may differ by this fraction and still count as 1:1. */
+const SQUARE_TOLERANCE = 0.02;
+/**
+ * Below this per-channel standard deviation the image is a flat field - a
+ * blank or failed generation. A real graphic sits well above 20.
+ */
+const BLANK_STDEV = 6;
+/** The headline is the point of the image: most of its words must read. */
+const HEADLINE_RECALL = 0.8;
+/** Smaller lettering (chips, labels) OCRs worse on stylised art. */
+const OTHER_RECALL = 0.6;
+/** ...and a share of the secondary strings may still be missed entirely. */
+const OTHER_PRESENT_SHARE = 0.7;
+/** Default OCR budget; recognizeText() enforces it and returns null past it. */
+const OCR_TIMEOUT_MS = 4000;
+
+// ─── Text normalisation (shared by both checkers) ───────────────────────────
+
+// Unicode-aware classes, built with the RegExp constructor because the
+// tsconfig target (ES5) rejects the `u` flag in regex literals. Node runs them
+// natively either way.
+const WORD_CHAR = new RegExp("[\\p{L}\\p{N}]", "u");
+const LATIN_CHAR = new RegExp("[\\p{Script=Latin}\\p{N}]", "u");
+const COMBINING_MARKS = new RegExp("\\p{M}", "gu");
+const ALL_LETTERS = new RegExp("^\\p{L}+$", "u");
+const TOKEN_SPLIT = new RegExp("[^\\p{L}\\p{N}%]+", "u");
+
+/**
+ * Comparable form of a string: NFKC, curly quotes and dashes folded, case and
+ * whitespace collapsed. The layouts upper-case some labels (comparison sides)
+ * and the spec's strings come from a model that likes typographic quotes, so a
+ * byte compare would fail on text that is visibly correct.
+ */
+export function normalizeText(s: string): string {
+  return (s ?? "")
+    .normalize("NFKC")
+    .replace(/[‘’‚‛′]/g, "'")
+    .replace(/[“”„‟″]/g, '"')
+    .replace(/[‐-―−]/g, "-")
+    .replace(/…/g, "...")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** True when `needle` occurs in `hay` on word boundaries (not mid-word). */
+function containsPhrase(hay: string, needle: string): boolean {
+  if (!needle) return true;
+  let from = 0;
+  for (;;) {
+    const i = hay.indexOf(needle, from);
+    if (i < 0) return false;
+    const before = i === 0 ? "" : hay[i - 1];
+    const after = hay[i + needle.length] ?? "";
+    if (!isWordChar(before) && !isWordChar(after)) return true;
+    from = i + 1;
+  }
+}
+
+function isWordChar(c: string): boolean {
+  return !!c && WORD_CHAR.test(c);
+}
+
+// ─── Spec field map ──────────────────────────────────────────────────────────
+
+/**
+ * Every string the spec carries, labelled with the field it came from, in the
+ * order a tightened retry would care about. requiredText is computed from these
+ * same fields (lib/image-spec.ts), so a required string always resolves to a
+ * field; anything that does not is reported under its requiredText index.
+ */
+function specFieldEntries(spec: ImageSpec): Array<{ field: string; text: string }> {
+  const out: Array<{ field: string; text: string }> = [];
+  const add = (field: string, text: string | undefined) => {
+    if (text && text.trim()) out.push({ field, text });
+  };
+  add("headline", spec.headline);
+  add("subheadline", spec.subheadline);
+  add("bodyText", spec.bodyText);
+  add("statLine", spec.statLine);
+  (spec.nodes ?? []).forEach((t, i) => add(`nodes[${i}]`, t));
+  (spec.notes ?? []).forEach((t, i) => add(`notes[${i}]`, t));
+  (spec.cards ?? []).forEach((t, i) => add(`cards[${i}]`, t));
+  (spec.sideLabels ?? []).forEach((t, i) => add(`sideLabels[${i}]`, t));
+  (spec.chips ?? []).forEach((t, i) => add(`chips[${i}]`, t));
+  (spec.labels ?? []).forEach((t, i) => add(`labels[${i}]`, t));
+  if (spec.chart) {
+    spec.chart.points.forEach((p, i) => {
+      add(`chart.points[${i}].label`, p.label);
+      add(`chart.points[${i}].display`, p.display);
+    });
+    add("chart.note", spec.chart.note);
+  }
+  return out;
+}
+
+function fieldResolver(spec: ImageSpec): (text: string, index: number) => string {
+  const byText = new Map<string, string>();
+  for (const e of specFieldEntries(spec)) {
+    const k = normalizeText(e.text);
+    if (!byText.has(k)) byText.set(k, e.field);
+  }
+  return (text, index) => byText.get(normalizeText(text)) ?? `requiredText[${index}]`;
+}
+
+// ─── Code route ──────────────────────────────────────────────────────────────
+
+interface Rgba {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+interface TextBox {
+  /** Index into the full node list, for the ancestor walk. */
+  i: number;
+  node: RenderedNode;
+  norm: string;
+}
+
+/**
+ * Verify a satori render against its spec from the layout alone.
+ *
+ * `nodes` is everything render-card's `onNode` reported for ONE render, in the
+ * order Satori emitted it: pre-order, absolute frame coordinates, which is what
+ * lets the ancestor chain (inherited colour, font size, background) be rebuilt
+ * from box containment without a second pass over the JSX.
+ *
+ * Pure and synchronous; a few hundred nodes take well under a millisecond.
+ */
+export function verifyCodeRender(nodes: RenderedNode[], spec: ImageSpec, theme: ImageTheme): CodeVerifyResult {
+  const issues: string[] = [];
+  const failing = new Map<string, { field: string; text: string }>();
+  const fieldOf = fieldResolver(spec);
+  const flag = (text: string, index: number, issue: string) => {
+    issues.push(issue);
+    const field = fieldOf(text, index);
+    if (!failing.has(field)) failing.set(field, { field, text });
+  };
+
+  if (nodes.length === 0) {
+    return { status: "fail", issues: ["render reported no layout (no nodes)"], failing: [] };
+  }
+
+  const parent = buildParents(nodes);
+  const texts: TextBox[] = [];
+  nodes.forEach((node, i) => {
+    const raw = typeof node.textContent === "string" ? node.textContent : "";
+    const norm = normalizeText(raw);
+    if (norm) texts.push({ i, node, norm });
+  });
+
+  // ── 1. Every required string is set, in full ──
+  // A string can land in one element (the usual case), inside a longer one
+  // (a chart note with a prefix), or across consecutive elements (a label the
+  // layout splits). Anything else was dropped or cut by the layout.
+  const carriersByReq: TextBox[][] = spec.requiredText.map((req, idx) => {
+    const r = normalizeText(req);
+    if (!r) return [];
+    // Exact elements first, so a short chip ("AI") is matched to its own chip
+    // and not to the headline that happens to contain the same word.
+    const exact = texts.filter((t) => t.norm === r);
+    if (exact.length > 0) return exact;
+    const whole = texts.filter((t) => containsPhrase(t.norm, r));
+    if (whole.length > 0) return whole;
+    const run = findSplitRun(texts, r);
+    if (run) return run;
+
+    const cut = texts.find((t) => t.norm.length >= 3 && r.startsWith(t.norm) && t.norm.length < r.length);
+    flag(
+      req,
+      idx,
+      cut
+        ? `"${req}" was cut to "${cut.node.textContent?.trim()}"`
+        : `"${req}" is missing from the image`
+    );
+    return [];
+  });
+
+  // The checks below apply to the elements that carry required text. Decorative
+  // type (step numbers at 45% alpha, the 17px step tag, the quote glyph) is
+  // deliberately faint or small and is not part of the contract.
+  const carrierOwner = new Map<number, number>();
+  carriersByReq.forEach((list, idx) => list.forEach((t) => carrierOwner.has(t.i) || carrierOwner.set(t.i, idx)));
+  const carriers = texts.filter((t) => carrierOwner.has(t.i));
+  const reqFor = (t: TextBox) => carrierOwner.get(t.i)!;
+
+  for (const t of carriers) {
+    const idx = reqFor(t);
+    const req = spec.requiredText[idx];
+    const n = t.node;
+
+    // ── 2. Inside the frame ──
+    if (
+      n.left < -FRAME_TOLERANCE_PX ||
+      n.top < -FRAME_TOLERANCE_PX ||
+      n.left + n.width > IMAGE_SIZE + FRAME_TOLERANCE_PX ||
+      n.top + n.height > IMAGE_SIZE + FRAME_TOLERANCE_PX
+    ) {
+      flag(req, idx, `"${req}" runs outside the frame`);
+      continue;
+    }
+
+    // ── 3. Readable size, and not squeezed below one line ──
+    const fontSize = inheritedNumber(nodes, parent, t.i, "fontSize");
+    if (fontSize !== null) {
+      if (fontSize < MIN_FONT_PX) flag(req, idx, `"${req}" is set at ${Math.round(fontSize)}px (min ${MIN_FONT_PX}px)`);
+      // A flex child shrunk below a single line paints its text over whatever
+      // follows - the boxes do not overlap, the glyphs do.
+      if (n.height > 0 && n.height < fontSize * 0.9) {
+        flag(req, idx, `"${req}" is squeezed (${Math.round(n.height)}px box for ${Math.round(fontSize)}px type)`);
+      }
+    }
+
+    // ── 4. Contrast against what is actually behind it ──
+    const ratio = contrastAt(nodes, parent, t.i, theme);
+    if (ratio !== null && ratio < MIN_CONTRAST) {
+      flag(req, idx, `"${req}" has low contrast (${ratio.toFixed(2)}:1, min ${MIN_CONTRAST}:1)`);
+    }
+  }
+
+  // ── 5. No two required-text boxes collide ──
+  // Only matters where layouts position absolutely (mind map, banner); flex
+  // siblings cannot overlap, so this is cheap in practice.
+  for (let a = 0; a < carriers.length; a++) {
+    for (let b = a + 1; b < carriers.length; b++) {
+      const A = carriers[a].node;
+      const B = carriers[b].node;
+      const w = Math.min(A.left + A.width, B.left + B.width) - Math.max(A.left, B.left);
+      const h = Math.min(A.top + A.height, B.top + B.height) - Math.max(A.top, B.top);
+      if (w > OVERLAP_MIN_PX && h > OVERLAP_MIN_PX) {
+        const ia = reqFor(carriers[a]);
+        const ib = reqFor(carriers[b]);
+        // The same string split across two touching elements is not a collision.
+        if (ia === ib) continue;
+        const ra = spec.requiredText[ia];
+        const rb = spec.requiredText[ib];
+        flag(ra, ia, `"${ra}" overlaps "${rb}"`);
+        flag(rb, ib, `"${rb}" overlaps "${ra}"`);
+      }
+    }
+  }
+
+  return { status: issues.length === 0 ? "pass" : "fail", issues: dedupeIssues(issues), failing: Array.from(failing.values()) };
+}
+
+/** A run of consecutive text elements whose joined text equals `r`. */
+function findSplitRun(texts: TextBox[], r: string): TextBox[] | null {
+  for (let s = 0; s < texts.length; s++) {
+    if (!r.startsWith(texts[s].norm)) continue;
+    let joined = texts[s].norm;
+    for (let e = s + 1; e < texts.length && joined.length < r.length; e++) {
+      joined = `${joined} ${texts[e].norm}`;
+      if (joined === r) return texts.slice(s, e + 1);
+      if (!r.startsWith(joined)) break;
+    }
+  }
+  return null;
+}
+
+/**
+ * Parent index per node, from pre-order emission + box containment. A child
+ * that overflows its parent attaches to the nearest ancestor that does contain
+ * it - inherited styles then come from one level up, which for these layouts
+ * (every text element sets its own colour and size) changes nothing.
+ */
+function buildParents(nodes: RenderedNode[]): number[] {
+  const parent = new Array<number>(nodes.length).fill(-1);
+  const stack: number[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    while (stack.length > 0 && !contains(nodes[stack[stack.length - 1]], nodes[i])) stack.pop();
+    parent[i] = stack.length > 0 ? stack[stack.length - 1] : -1;
+    stack.push(i);
+  }
+  return parent;
+}
+
+function contains(outer: RenderedNode, inner: RenderedNode): boolean {
+  const tol = 1;
+  return (
+    inner.left >= outer.left - tol &&
+    inner.top >= outer.top - tol &&
+    inner.left + inner.width <= outer.left + outer.width + tol &&
+    inner.top + inner.height <= outer.top + outer.height + tol
+  );
+}
+
+function styleOf(n: RenderedNode): Record<string, unknown> {
+  const s = n.props?.style;
+  return s && typeof s === "object" ? (s as Record<string, unknown>) : {};
+}
+
+function inheritedNumber(nodes: RenderedNode[], parent: number[], i: number, key: string): number | null {
+  for (let k = i; k >= 0; k = parent[k]) {
+    const v = styleOf(nodes[k])[key];
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+    if (typeof v === "string" && /^\d+(\.\d+)?(px)?$/.test(v.trim())) return parseFloat(v);
+  }
+  return null;
+}
+
+/**
+ * Contrast ratio of a text element against the colour actually painted behind
+ * it: its own or the nearest ancestor's background, alpha-blended down to the
+ * page (theme.bg, which the root paints). Null when it cannot be known - a
+ * gradient or picture behind the text, or a colour format we do not parse - so
+ * an unknown is never reported as a failure.
+ */
+function contrastAt(nodes: RenderedNode[], parent: number[], i: number, theme: ImageTheme): number | null {
+  let fgRaw: unknown;
+  for (let k = i; k >= 0 && fgRaw === undefined; k = parent[k]) fgRaw = styleOf(nodes[k]).color;
+  const fg = parseColor(typeof fgRaw === "string" ? fgRaw : theme.text);
+  if (!fg) return null;
+
+  // Collect background layers from the element outwards until one is opaque.
+  const layers: Rgba[] = [];
+  for (let k = i; k >= 0; k = parent[k]) {
+    const st = styleOf(nodes[k]);
+    if (typeof st.backgroundImage === "string" && st.backgroundImage !== "none") return null;
+    const bgRaw = st.backgroundColor;
+    if (typeof bgRaw !== "string") continue;
+    const c = parseColor(bgRaw);
+    if (!c) return null;
+    if (c.a <= 0) continue;
+    layers.push(c);
+    if (c.a >= 1) break;
+  }
+  let bg = parseColor(theme.bg) ?? { r: 255, g: 255, b: 255, a: 1 };
+  for (let l = layers.length - 1; l >= 0; l--) bg = blend(layers[l], bg);
+
+  return contrastRatio(blend(fg, bg), bg);
+}
+
+function blend(top: Rgba, under: Rgba): Rgba {
+  const a = Math.max(0, Math.min(1, top.a));
+  return {
+    r: top.r * a + under.r * (1 - a),
+    g: top.g * a + under.g * (1 - a),
+    b: top.b * a + under.b * (1 - a),
+    a: 1,
+  };
+}
+
+/** #rgb, #rgba, #rrggbb, #rrggbbaa, rgb(), rgba(), transparent/white/black. */
+function parseColor(raw: string): Rgba | null {
+  const s = raw.trim().toLowerCase();
+  if (s === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+  if (s === "white") return { r: 255, g: 255, b: 255, a: 1 };
+  if (s === "black") return { r: 0, g: 0, b: 0, a: 1 };
+  if (s.startsWith("#")) {
+    let h = s.slice(1);
+    if (h.length === 3 || h.length === 4) h = h.split("").map((c) => c + c).join("");
+    if (!/^[0-9a-f]{6}([0-9a-f]{2})?$/.test(h)) return null;
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
+    };
+  }
+  const m = s.match(/^rgba?\(([^)]+)\)$/);
+  if (m) {
+    const p = m[1].split(/[\s,/]+/).filter(Boolean);
+    if (p.length < 3) return null;
+    const ch = (v: string) => (v.endsWith("%") ? (parseFloat(v) * 255) / 100 : parseFloat(v));
+    const alpha = p[3] === undefined ? 1 : p[3].endsWith("%") ? parseFloat(p[3]) / 100 : parseFloat(p[3]);
+    const c = { r: ch(p[0]), g: ch(p[1]), b: ch(p[2]), a: alpha };
+    return [c.r, c.g, c.b, c.a].every(Number.isFinite) ? c : null;
+  }
+  return null;
+}
+
+/** WCAG 2.x relative luminance contrast. */
+function contrastRatio(a: Rgba, b: Rgba): number {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function luminance(c: Rgba): number {
+  const lin = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+
+function dedupeIssues(list: string[]): string[] {
+  return Array.from(new Set(list));
+}
+
+// ─── Model route ─────────────────────────────────────────────────────────────
+
+/**
+ * Verify a model-drawn image: shape, not blank, then OCR recall of the
+ * required words. "skipped" only when OCR could not run - the sharp checks
+ * always run, and a failure there is a real failure.
+ */
+export async function verifyModelImage(
+  buffer: Buffer,
+  spec: ImageSpec,
+  opts: { timeoutMs?: number } = {}
+): Promise<ModelVerifyResult> {
+  const issues: string[] = [];
+
+  // ── 1. Shape and content: cheap, and catches the outright broken outputs ──
+  let width = 0;
+  let height = 0;
+  try {
+    const img = sharp(buffer);
+    const meta = await img.metadata();
+    width = meta.width ?? 0;
+    height = meta.height ?? 0;
+    const stats = await img.stats();
+    // Colour channels only: an alpha channel is often flat by design.
+    const colour = stats.channels.slice(0, Math.min(3, stats.channels.length));
+    const spread = Math.max(...colour.map((c) => c.stdev));
+    if (spread < BLANK_STDEV) issues.push(`image is blank (pixel spread ${spread.toFixed(1)})`);
+  } catch {
+    return { status: "fail", issues: ["image could not be decoded"] };
+  }
+  if (width === 0 || height === 0) issues.push("image has no size");
+  else {
+    if (Math.abs(width - height) / Math.max(width, height) > SQUARE_TOLERANCE) {
+      issues.push(`image is ${width}x${height}, not square`);
+    }
+    if (Math.min(width, height) < MIN_MODEL_IMAGE_PX) {
+      issues.push(`image is ${width}x${height}, below ${MIN_MODEL_IMAGE_PX}px`);
+    }
+  }
+  if (issues.length > 0) return { status: "fail", issues };
+
+  // ── 2. The words. Only Latin-script strings are OCR'd (eng traineddata); a
+  // Devanagari or emoji-only string cannot be read back, so it is skipped
+  // rather than failed - its length was already capped by the spec clamps. ──
+  const required = spec.requiredText.filter((s) => s.trim());
+  const checkable = required.filter((s) => isLatinCheckable(s));
+  if (checkable.length === 0) return { status: "pass", issues: [] };
+
+  const ocrBudget = opts.timeoutMs ?? OCR_TIMEOUT_MS;
+  const ocrStart = Date.now();
+  let ocr = await recognizeText(buffer, { timeoutMs: ocrBudget });
+  if (ocr === null) return { status: "skipped", issues: ["text check skipped: OCR unavailable or timed out"] };
+
+  // Light-on-dark lettering (white text in an accent chip, a dark poster) is
+  // nearly invisible to Tesseract until the image is inverted. Measured live:
+  // chips that were clearly drawn read 0% and sent good 4K images to a paid
+  // redraw. So when the first pass misses any required word, read the negative
+  // too and judge on the union. Extra-text counting stays on the first pass
+  // only, so a word read in both passes is not counted twice.
+  const firstPassTokens = new Set(tokenize(ocr.text));
+  const missesWords = checkable.some((s) => tokenize(s).some((t) => !firstPassTokens.has(t)));
+  const left = ocrBudget - (Date.now() - ocrStart);
+  if (missesWords && left > 500) {
+    const inverted = await recognizeText(buffer, { timeoutMs: left, invert: true });
+    if (inverted) ocr = { text: `${ocr.text}\n${inverted.text}`, words: ocr.words };
+  }
+
+  const read = tokenize(ocr.text);
+  const headlineKey = normalizeText(spec.headline);
+  let othersTotal = 0;
+  let othersPresent = 0;
+
+  for (const s of checkable) {
+    const recall = tokenRecall(tokenize(s), read);
+    if (recall === null) continue; // nothing tokenisable (punctuation only)
+    if (normalizeText(s) === headlineKey) {
+      if (recall < HEADLINE_RECALL) {
+        issues.push(`headline "${s}" is misspelled or missing (${Math.round(recall * 100)}% of words read)`);
+      }
+      continue;
+    }
+    othersTotal++;
+    if (recall >= OTHER_RECALL) othersPresent++;
+    else issues.push(`"${s}" is misspelled or missing (${Math.round(recall * 100)}% of words read)`);
+  }
+
+  // Secondary strings fail as a group, not one by one: small lettering on art
+  // OCRs unevenly, and one unread chip should not cost a regeneration. Counted
+  // in misses rather than as a share: with two or three strings a 70% share
+  // allowed NO miss at all (2/3 = 67%), so one unread chip still paid for a
+  // redraw. With two or more, at least one may be missed; a lone secondary
+  // string is the only one there is and must be read.
+  const othersMissed = othersTotal - othersPresent;
+  const othersOk =
+    othersTotal === 0 ||
+    (othersTotal === 1
+      ? othersMissed === 0
+      : othersMissed <= Math.max(1, Math.floor(othersTotal * (1 - OTHER_PRESENT_SHARE))));
+  const headlineOk = !issues.some((i) => i.startsWith("headline "));
+
+  // ── 3. Nothing EXTRA. The spec is the whole text of the image, so recall
+  // alone is not enough: a model that prints a line twice ("UI automation" /
+  // "UI automation often leads...") or invents its own caption passes recall
+  // and still breaks the contract. Only confident, word-shaped reads count -
+  // tiny screen/notebook texture OCRs as low-confidence fragments. ──
+  const extraIssues = extraTextIssues(checkable, ocr.words, spec.brands ?? []);
+  issues.push(...extraIssues);
+
+  if (headlineOk && othersOk && extraIssues.length === 0) return { status: "pass", issues: [] };
+  return { status: "fail", issues };
+}
+
+/** A read word only counts as lettering when Tesseract is this sure of it. */
+const EXTRA_MIN_CONFIDENCE = 85;
+/** Short tokens ("ui", "of", "a") are too ambiguous to call duplicates or extras. */
+const EXTRA_MIN_LEN = 4;
+/** Confident words outside the spec tolerated before failing (logos, a stray read). */
+const EXTRA_WORD_ALLOWANCE = 3;
+
+/**
+ * Duplicated or invented lettering. A required word read more often than the
+ * spec uses it is a duplicate; a confident word the spec never uses is extra.
+ *
+ * Brand wordmarks are neither. The spec asks for real products as genuine
+ * logos (spec.brands), and a logo usually IS its name in letters - read once
+ * as extra text, or, when the headline names the same product, as a repeat.
+ * Tokens matching a brand (exactly or as a near-miss) are skipped entirely,
+ * so asking for a logo can never fail the image that drew it.
+ */
+function extraTextIssues(required: string[], words: OcrWord[], brands: string[]): string[] {
+  const expected = new Map<string, number>();
+  for (const s of required) {
+    for (const tok of tokenize(s)) expected.set(tok, (expected.get(tok) ?? 0) + 1);
+  }
+  const brandKeys = new Map<string, number>();
+  for (const b of brands) {
+    for (const tok of tokenize(b)) brandKeys.set(tok, 1);
+  }
+
+  const seen = new Map<string, number>();
+  const extras: string[] = [];
+  for (const w of words) {
+    if (w.confidence < EXTRA_MIN_CONFIDENCE) continue;
+    for (const tok of tokenize(w.text)) {
+      if (tok.length < EXTRA_MIN_LEN || !ALL_LETTERS.test(tok)) continue;
+      if (brandKeys.has(tok) || fuzzyKey(tok, brandKeys)) continue;
+      const match = expected.has(tok) ? tok : fuzzyKey(tok, expected);
+      if (match) seen.set(match, (seen.get(match) ?? 0) + 1);
+      else extras.push(tok);
+    }
+  }
+
+  const issues: string[] = [];
+  const dupes = Array.from(seen.entries())
+    .filter(([tok, n]) => n > (expected.get(tok) ?? 0))
+    .map(([tok]) => tok);
+  if (dupes.length > 0) issues.push(`text is repeated: "${dupes.slice(0, 4).join('", "')}" appears more often than the spec says`);
+  if (extras.length > EXTRA_WORD_ALLOWANCE) {
+    issues.push(`text not in the spec was drawn: "${extras.slice(0, 6).join(" ")}" - draw ONLY the quoted strings`);
+  }
+  return issues;
+}
+
+/** The spec token an OCR token is a near-miss of (same edit budget as recall). */
+function fuzzyKey(tok: string, expected: Map<string, number>): string | null {
+  const maxEdits = tok.length <= 7 ? 1 : 2;
+  for (const key of Array.from(expected.keys())) {
+    if (key.length > 3 && Math.abs(key.length - tok.length) <= maxEdits && editDistance(key, tok, maxEdits) <= maxEdits) return key;
+  }
+  return null;
+}
+
+/** Mostly Latin letters/digits - the only script the bundled OCR model reads. */
+function isLatinCheckable(s: string): boolean {
+  const letters = Array.from(s).filter((c) => WORD_CHAR.test(c));
+  if (letters.length === 0) return false;
+  const latin = letters.filter((c) => LATIN_CHAR.test(c)).length;
+  return latin / letters.length >= 0.8;
+}
+
+/** Lower-case word tokens, accents folded, punctuation dropped. */
+function tokenize(s: string): string[] {
+  return (
+    normalizeText(s)
+      .normalize("NFKD")
+      .replace(COMBINING_MARKS, "")
+      // Tesseract's classic confusions, folded on BOTH sides so they cancel:
+      // it reads "UI" as "Ul" (measured live), and short tokens get no fuzzy
+      // allowance, so one swapped glyph would fail a correctly drawn chip.
+      .replace(/[l1|]/g, "i")
+      .replace(/0/g, "o")
+      .split(TOKEN_SPLIT)
+      .filter(Boolean)
+  );
+}
+
+/**
+ * Share of a string's tokens found in the OCR output, allowing OCR-sized
+ * errors: exact for tokens of 3 chars or fewer (a 1-edit "fuzzy" match there is
+ * a different word), 1 edit up to 7 chars, 2 beyond. Null when there is
+ * nothing to check.
+ */
+function tokenRecall(want: string[], read: string[]): number | null {
+  if (want.length === 0) return null;
+  const readSet = new Set(read);
+  let hit = 0;
+  for (const w of want) {
+    if (readSet.has(w)) {
+      hit++;
+      continue;
+    }
+    const maxEdits = w.length <= 3 ? 0 : w.length <= 7 ? 1 : 2;
+    if (maxEdits > 0 && read.some((r) => Math.abs(r.length - w.length) <= maxEdits && editDistance(r, w, maxEdits) <= maxEdits)) {
+      hit++;
+    }
+  }
+  return hit / want.length;
+}
+
+/** Levenshtein with an early exit once every cell in a row exceeds `cap`. */
+function editDistance(a: string, b: string, cap: number): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > cap) return cap + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}

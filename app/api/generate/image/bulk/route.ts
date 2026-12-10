@@ -15,7 +15,9 @@ import { runBulkImageGeneration } from "@/lib/generation/bulk-images";
  * tell a genuine 401 from a run that failed partway.
  */
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// 300 like the mobile routes: a thinking-high spec (7-21s) plus a 4K AI draw
+// (~38s) plus verify and one redraw cannot fit in 60s. See WEB_IMAGE_BUDGET_MS.
+export const maxDuration = 300;
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);

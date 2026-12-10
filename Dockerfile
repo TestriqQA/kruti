@@ -88,6 +88,31 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 # lib/og-fonts.ts and next.config.mjs's outputFileTracingIncludes.
 COPY --from=builder --chown=nextjs:nodejs /app/lib/fonts ./lib/fonts
 
+# The image verifier's OCR (lib/ocr.ts). tesseract.js spawns its worker from a
+# file path, picks a wasm core by CPU feature at runtime and reads the English
+# language data with fs - none of which the tracer follows reliably. Copied
+# explicitly, same as the fonts; a missing file would not crash anything (OCR
+# reports "skipped") but would silently turn the text check off. Only the LSTM
+# cores and the LSTM data: that is all OEM.LSTM_ONLY loads. Keep in step with
+# OCR_TRACE_INCLUDES in next.config.mjs.
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/tesseract.js ./node_modules/tesseract.js
+COPY --from=builder --chown=nextjs:nodejs \
+  /app/node_modules/tesseract.js-core/package.json \
+  /app/node_modules/tesseract.js-core/index.js \
+  /app/node_modules/tesseract.js-core/tesseract-core-lstm.js \
+  /app/node_modules/tesseract.js-core/tesseract-core-lstm.wasm \
+  /app/node_modules/tesseract.js-core/tesseract-core-simd-lstm.js \
+  /app/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm \
+  /app/node_modules/tesseract.js-core/tesseract-core-relaxedsimd-lstm.js \
+  /app/node_modules/tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm \
+  ./node_modules/tesseract.js-core/
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@tesseract.js-data/eng/package.json ./node_modules/@tesseract.js-data/eng/package.json
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@tesseract.js-data/eng/4.0.0_best_int ./node_modules/@tesseract.js-data/eng/4.0.0_best_int
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/wasm-feature-detect ./node_modules/wasm-feature-detect
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/is-url ./node_modules/is-url
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/bmp-js ./node_modules/bmp-js
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/regenerator-runtime ./node_modules/regenerator-runtime
+
 # Schema only, so `prisma db push` can be run against a new environment from a
 # one-off task. The generated client is already inside the traced node_modules.
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma

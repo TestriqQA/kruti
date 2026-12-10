@@ -9,7 +9,9 @@
 //
 // Models in use:
 //   - Images: Nano Banana 2 = gemini-3.1-flash-image (see lib/imagen.ts).
-//   - Text:   gemini-2.5-flash (posts, strategy, image briefs) + Google Search grounding.
+//   - Text:   gemini-2.5-flash (posts, strategy) + Google Search grounding.
+//   - Image specs: gemini-2.5-flash-lite in JSON-schema mode with a thinking
+//     budget (lib/image-spec.ts) - the brief behind every image and carousel.
 
 /** USD -> INR. Override via env (e.g. for live FX) without code changes. */
 export const USD_TO_INR = Number(process.env.USD_TO_INR ?? 85);
@@ -17,6 +19,12 @@ export const USD_TO_INR = Number(process.env.USD_TO_INR ?? 85);
 // ── Gemini 2.5 Flash (all text) — USD per 1M tokens ──
 export const FLASH_INPUT_USD_PER_M = 0.3;
 export const FLASH_OUTPUT_USD_PER_M = 2.5;
+
+// ── Gemini 2.5 Flash-Lite (image specs) — USD per 1M tokens ──
+// Thinking tokens are billed as OUTPUT, and with a large thinking budget they are
+// most of the bill - see EST.imageSpec below.
+export const FLASH_LITE_INPUT_USD_PER_M = 0.1;
+export const FLASH_LITE_OUTPUT_USD_PER_M = 0.4;
 
 // ── Google Search grounding tool (gemini-2.5-flash tier) — USD per grounded prompt ──
 export const GROUNDING_USD_PER_CALL = 35 / 1000; // $35 / 1,000 prompts = 0.035
@@ -73,6 +81,14 @@ export const toInr = (usd: number): number => usd * USD_TO_INR;
 
 export function flashTextCostUsd(inputTokens: number, outputTokens: number): number {
   return (inputTokens / 1e6) * FLASH_INPUT_USD_PER_M + (outputTokens / 1e6) * FLASH_OUTPUT_USD_PER_M;
+}
+
+/** Flash-Lite call cost; `thinkingTokens` are charged at the output rate. */
+export function flashLiteTextCostUsd(inputTokens: number, outputTokens: number, thinkingTokens = 0): number {
+  return (
+    (inputTokens / 1e6) * FLASH_LITE_INPUT_USD_PER_M +
+    ((outputTokens + thinkingTokens) / 1e6) * FLASH_LITE_OUTPUT_USD_PER_M
+  );
 }
 
 // ── Images: Recraft, when IMAGE_PROVIDER points at it ──
@@ -143,11 +159,16 @@ const EST = {
   research: { input: 3000, output: 500 }, // buildResearchPrompt (grounded)
   postsWrite: { input: 3500, perPostOutput: 460 }, // buildPostsPrompt
   strategy: { input: 3000, output: 1200 }, // buildStrategyPrompt
-  imageBrief: { input: 1500, output: 250 }, // photographic scene brief (image model)
-  // buildDesignBriefPrompt - markedly smaller than the old art-direction brief it
-  // replaced, because a code-rendered image needs only the words, not a visual.
-  designBrief: { input: 1200, output: 150 },
+  // buildImageSpecPrompt on Flash-Lite (lib/image-spec.ts) - the ONE brief behind
+  // every image, model- or code-rendered. Thinking dominates: measured ~3.7k
+  // thinking tokens a call against a 24,576 budget, billed as output.
+  imageSpec: { input: 1300, thinking: 3700, output: 200 },
 } as const;
+
+/** One image spec (brief) call on Flash-Lite, USD. ~$0.0017. */
+export function imageSpecCostUsd(): number {
+  return flashLiteTextCostUsd(EST.imageSpec.input, EST.imageSpec.output, EST.imageSpec.thinking);
+}
 
 /** Full /api/generate/posts batch: grounded research + writing N posts (USD). */
 export function postsBatchCostUsd(postCount = 5): number {
@@ -163,7 +184,7 @@ export function strategyCostUsd(): number {
 // ── Per-unit INR rates the analytics dashboard multiplies by activity counts ──
 
 /**
- * Per generated image at the configured IMAGE_SIZE, incl. its small text brief.
+ * Per model-drawn image at the configured IMAGE_SIZE, incl. its Flash-Lite spec.
  *
  * A single blended rate on purpose: analytics recovers images from Blob
  * filenames and cannot tell a single image from a carousel slide. That used to
@@ -176,10 +197,8 @@ export function strategyCostUsd(): number {
  * read. That is fine here: Vercel injects env at deploy, so IMAGE_SIZE cannot
  * change inside a running process, and this figure only feeds the dashboard.
  */
-export const IMAGE_COST_INR = toInr(
-  imageCostUsd(resolveImageSize()) +
-    flashTextCostUsd(EST.imageBrief.input, EST.imageBrief.output)
-); // 1K ~INR 5.79 · 2K ~INR 8.68 · 4K ~INR 12.84
+export const IMAGE_COST_INR = toInr(imageCostUsd(resolveImageSize()) + imageSpecCostUsd());
+// 1K ~INR 5.84 · 2K ~INR 8.73 · 4K ~INR 12.89
 
 /**
  * Per post created. A posts batch (~5 posts) costs one grounded research call plus
@@ -190,15 +209,16 @@ export const CONTENT_COST_PER_POST_INR = toInr(postsBatchCostUsd(5) / 5); // ~IN
 
 /**
  * Per CODE-RENDERED image (lib/render-card.tsx) - no image-model call at all,
- * so the only cost is the small flash brief that writes the on-image text.
+ * so the only cost is the Flash-Lite spec that writes the on-image text.
  *
- * This is what the twelve designed formats and every carousel slide now cost,
- * which is roughly 1/140th of IMAGE_COST_INR above. Analytics tells the two
- * apart by the "card-" blob prefix; see classifyImageUrl in lib/usage-analytics.ts.
+ * This is what the nine code styles, the AI-route fallback, and every carousel
+ * slide cost - roughly 1/60th of IMAGE_COST_INR at 2K. A carousel shares ONE
+ * plan call across its slides, so per slide this slightly overstates; analytics
+ * cannot tell a slide from a single image, so the blend stays. Analytics tells
+ * paid from free by the "card-" blob prefix; see classifyImageUrl in
+ * lib/usage-analytics.ts.
  */
-export const RENDERED_IMAGE_COST_INR = toInr(
-  flashTextCostUsd(EST.designBrief.input, EST.designBrief.output)
-); // ~INR 0.06
+export const RENDERED_IMAGE_COST_INR = toInr(imageSpecCostUsd()); // ~INR 0.14
 
 /** Per strategy (ContentPlan) generation. */
 export const STRATEGY_COST_INR = toInr(strategyCostUsd()); // ~INR 0.33

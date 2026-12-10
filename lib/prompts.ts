@@ -492,6 +492,28 @@ Output ONLY the research brief under the headings above. Do not add commentary b
 // Returns JSON: { style, structure, headline, subheadline, visual, nodes, cards, palette }.
 
 /**
+ * Field guidance for the on-image TEXT of a code-rendered graphic, shared by
+ * buildDesignBriefPrompt and buildImageSpecPrompt so the two can never drift:
+ * the caps written here are the caps lib/image-brief.ts clamps to.
+ */
+const DESIGN_FIELD_GUIDE = {
+  headline: `- "headline": the graphic's title, stating the post's core point in your own words. 2 to 6 words, at most 34 characters, Title Case. Specific and concrete ("Ads vs SEO", "Where To Start With Python"), never a vague label, and never the post title copied verbatim. No quotation marks, no hashtags.`,
+  subheadline: `- "subheadline": ONE supporting line drawn from the post, at most 70 characters, plain sentence case, no ending period. Use "" if the post genuinely needs none.`,
+  bodyText: `- "bodyText": the hero words for formats that are built around one piece of text - the quote line for a quote card, the single figure for a big-stat hero, the verbatim key line for a social screenshot. At most 160 characters. Use "" for every other format.`,
+  nodes: `- "nodes": the short labels that make up this format's content - the steps, the stages, the checklist items, or the two sides of a comparison. Each 1 to 4 words, at most 28 characters. Use 3 to 5 for a list, diagram, timeline or checklist; EXACTLY 2 for a comparison (first = the myth or the before, second = the fact or the after); and [] for a quote card, big-stat hero or screenshot. Drawn strictly from the post, never invented, never a full sentence.`,
+  icons: `- "icons": ONE concept from the icon list for EACH entry in "nodes", in the same order and the same length. Choose on meaning - what is that specific step, side or item actually about? Do not repeat the same concept twice on one graphic unless the content genuinely repeats. Use [] when "nodes" is [].`,
+  heroIcon: `- "heroIcon": ONE concept from the icon list that represents the post as a whole. Always provide this, every format uses it.`,
+  cards: `- "cards": 0 to 4 very short supporting chips ("Instant Traffic", "Better ROI"), each 1 to 3 words and at most 22 characters, from the post. Use [] when the post does not call for them. For a banner, the FIRST card is used as the call-to-action button.`,
+  notes: `- "notes": ONE short explanation for EACH entry in "nodes", same order and same length - what that step or item means or does, in the post's own terms. A complete phrase of 3 to 8 words, at most 52 characters, sentence case, no ending period. Drawn from the post, never invented.`,
+  chart: `- "chart": the post's own figures drawn as a real chart. Every value MUST be a number the post itself states - never estimate, round into existence or invent one.
+  - "points": 2 to 6 entries (a donut may have just 1). "label" names what the figure is, 1 to 3 words, at most 18 characters. "value" is the plain number (63 for 63%, 2.4 for $2.4M). "display" is the figure exactly as it should be printed, at most 9 characters ("63%", "$2.4M", "3x", "120").
+  - "kind": "line" ONLY for one measure over time, points in time order; "donut" ONLY for percentages of one whole (a single percentage, or shares that add up to 100 or less); otherwise "bar".
+  - "note": the context or source of the figures as the post states it, at most 70 characters, or "".
+  - If the post contains no figure at all, return "chart": null and put the single most important claim in "bodyText".`,
+  sideLabels: `- "sideLabels": EXACTLY 2 short labels naming the two sides the way THIS post frames them, same order as "nodes" - e.g. ["Before", "After"], ["Myth", "Fact"], ["Old Way", "New Way"], ["Problem", "Fix"], ["Amateur", "Pro"]. Each 1 to 2 words, at most 12 characters, the two different from each other.`,
+} as const;
+
+/**
  * Brief for a CODE-RENDERED designed image (lib/render-card.tsx).
  *
  * Deliberately a fraction of the size of buildImageBriefPrompt's designed
@@ -532,17 +554,13 @@ export function buildDesignBriefPrompt(
   }${wantsSides ? `,\n  "sideLabels": ["string", "string"]` : ""}`;
   const extraFields = [
     wantsNotes
-      ? `- "notes": ONE short explanation for EACH entry in "nodes", same order and same length - what that step or item means or does, in the post's own terms. A complete phrase of 3 to 8 words, at most 52 characters, sentence case, no ending period. Drawn from the post, never invented.`
+      ? DESIGN_FIELD_GUIDE.notes
       : "",
     wantsChart
-      ? `- "chart": the post's own figures drawn as a real chart. Every value MUST be a number the post itself states - never estimate, round into existence or invent one.
-  - "points": 2 to 6 entries (a donut may have just 1). "label" names what the figure is, 1 to 3 words, at most 18 characters. "value" is the plain number (63 for 63%, 2.4 for $2.4M). "display" is the figure exactly as it should be printed, at most 9 characters ("63%", "$2.4M", "3x", "120").
-  - "kind": "line" ONLY for one measure over time, points in time order; "donut" ONLY for percentages of one whole (a single percentage, or shares that add up to 100 or less); otherwise "bar".
-  - "note": the context or source of the figures as the post states it, at most 70 characters, or "".
-  - If the post contains no figure at all, return "chart": null and put the single most important claim in "bodyText".`
+      ? DESIGN_FIELD_GUIDE.chart
       : "",
     wantsSides
-      ? `- "sideLabels": EXACTLY 2 short labels naming the two sides the way THIS post frames them, same order as "nodes" - e.g. ["Before", "After"], ["Myth", "Fact"], ["Old Way", "New Way"], ["Problem", "Fix"], ["Amateur", "Pro"]. Each 1 to 2 words, at most 12 characters, the two different from each other.`
+      ? DESIGN_FIELD_GUIDE.sideLabels
       : "",
   ]
     .filter(Boolean)
@@ -574,13 +592,13 @@ Return ONLY this JSON object:
 }
 
 FIELDS:
-- "headline": the graphic's title, stating the post's core point in your own words. 2 to 6 words, at most 34 characters, Title Case. Specific and concrete ("Ads vs SEO", "Where To Start With Python"), never a vague label, and never the post title copied verbatim. No quotation marks, no hashtags.
-- "subheadline": ONE supporting line drawn from the post, at most 70 characters, plain sentence case, no ending period. Use "" if the post genuinely needs none.
-- "bodyText": the hero words for formats that are built around one piece of text - the quote line for a quote card, the single figure for a big-stat hero, the verbatim key line for a social screenshot. At most 160 characters. Use "" for every other format.
-- "nodes": the short labels that make up this format's content - the steps, the stages, the checklist items, or the two sides of a comparison. Each 1 to 4 words, at most 28 characters. Use 3 to 5 for a list, diagram, timeline or checklist; EXACTLY 2 for a comparison (first = the myth or the before, second = the fact or the after); and [] for a quote card, big-stat hero or screenshot. Drawn strictly from the post, never invented, never a full sentence.
-- "icons": ONE concept from the icon list for EACH entry in "nodes", in the same order and the same length. Choose on meaning - what is that specific step, side or item actually about? Do not repeat the same concept twice on one graphic unless the content genuinely repeats. Use [] when "nodes" is [].
-- "heroIcon": ONE concept from the icon list that represents the post as a whole. Always provide this, every format uses it.
-- "cards": 0 to 4 very short supporting chips ("Instant Traffic", "Better ROI"), each 1 to 3 words and at most 22 characters, from the post. Use [] when the post does not call for them. For a banner, the FIRST card is used as the call-to-action button.
+${DESIGN_FIELD_GUIDE.headline}
+${DESIGN_FIELD_GUIDE.subheadline}
+${DESIGN_FIELD_GUIDE.bodyText}
+${DESIGN_FIELD_GUIDE.nodes}
+${DESIGN_FIELD_GUIDE.icons}
+${DESIGN_FIELD_GUIDE.heroIcon}
+${DESIGN_FIELD_GUIDE.cards}
 ${extraFields}
 
 RULES:
@@ -592,6 +610,33 @@ RULES:
 
 Return ONLY the JSON. No fences, no explanation.`;
 }
+
+/**
+ * The carousel's narrative arc, per-slide field guidance and rules, shared by
+ * buildCarouselDesignPrompt and buildCarouselSpecPrompt so the two plans ask
+ * for the same deck.
+ */
+function carouselArcBlock(count: number): string {
+  return `SLIDE ARC (follow this order):
+- Slide 1 is the HOOK: the post's single most important claim, stated flat and hard. No labels on this slide.
+- The middle slides are the post's key points, in the order the body makes them, ONE point per slide, each with its own supporting labels.
+- The LAST slide is the TAKEAWAY or call to action that closes the post. No labels on this slide.
+Produce EXACTLY ${count} slides. If the post has fewer distinct points than that, split the most important point into a "what" slide and a "how" slide rather than repeating one or padding with invented material.`;
+}
+
+const CAROUSEL_SLIDE_FIELDS = `FIELDS, per slide:
+- "headline": that slide's one point, in your own words. 2 to 6 words, at most 34 characters, Title Case. Specific and concrete, never a vague label, and never the post title copied verbatim. No quotation marks, no hashtags.
+- "subheadline": ONE supporting line for that slide, at most 70 characters, plain sentence case, no ending period. Use "" if the slide needs none.
+- "nodes": 2 to 4 short labels carrying that slide's detail, each 1 to 4 words and at most 28 characters, drawn strictly from the post. Use [] for the first and last slides so they render as clean statement slides.
+- "icons": ONE concept from the icon list for EACH entry in that slide's "nodes", in the same order and the same length. Choose on meaning. Use [] when "nodes" is [].
+- "heroIcon": ONE concept from the icon list representing that slide's point. Always provide this on every slide - it is what the hook and takeaway slides are built around.`;
+
+const CAROUSEL_RULES = `RULES:
+- Every slide must follow from the one before it and set up the one after it. A reader swiping through should feel one argument, not four separate posts.
+- Everything must come from the post. Invent no facts, figures, statistics, claims or brand names.
+- Spell every word correctly. These strings are rendered as-is, so a typo ships.
+- No slide may repeat another slide's headline or point.
+- Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.`;
 
 /**
  * Plan for a CODE-RENDERED carousel (lib/render-card.tsx).
@@ -633,11 +678,7 @@ Read the post, then plan the ${count} slides as ONE continuous argument.
 
 FORMAT - the whole deck is drawn in the image style chosen for this post, so write every slide to suit it: ${formatGuidance}
 
-SLIDE ARC (follow this order):
-- Slide 1 is the HOOK: the post's single most important claim, stated flat and hard. No labels on this slide.
-- The middle slides are the post's key points, in the order the body makes them, ONE point per slide, each with its own supporting labels.
-- The LAST slide is the TAKEAWAY or call to action that closes the post. No labels on this slide.
-Produce EXACTLY ${count} slides. If the post has fewer distinct points than that, split the most important point into a "what" slide and a "how" slide rather than repeating one or padding with invented material.
+${carouselArcBlock(count)}
 
 ICONS - every slide carries real vector icons, so pick the CONCEPT each one should show from exactly this list (one word, copied exactly):
 ${iconMenu}
@@ -649,19 +690,9 @@ Return ONLY this JSON object, with EXACTLY ${count} entries in "slides", in caro
   ]
 }
 
-FIELDS, per slide:
-- "headline": that slide's one point, in your own words. 2 to 6 words, at most 34 characters, Title Case. Specific and concrete, never a vague label, and never the post title copied verbatim. No quotation marks, no hashtags.
-- "subheadline": ONE supporting line for that slide, at most 70 characters, plain sentence case, no ending period. Use "" if the slide needs none.
-- "nodes": 2 to 4 short labels carrying that slide's detail, each 1 to 4 words and at most 28 characters, drawn strictly from the post. Use [] for the first and last slides so they render as clean statement slides.
-- "icons": ONE concept from the icon list for EACH entry in that slide's "nodes", in the same order and the same length. Choose on meaning. Use [] when "nodes" is [].
-- "heroIcon": ONE concept from the icon list representing that slide's point. Always provide this on every slide - it is what the hook and takeaway slides are built around.
+${CAROUSEL_SLIDE_FIELDS}
 
-RULES:
-- Every slide must follow from the one before it and set up the one after it. A reader swiping through should feel one argument, not four separate posts.
-- Everything must come from the post. Invent no facts, figures, statistics, claims or brand names.
-- Spell every word correctly. These strings are rendered as-is, so a typo ships.
-- No slide may repeat another slide's headline or point.
-- Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.
+${CAROUSEL_RULES}
 - Single-line plain text in every string, with no double-quote characters inside any value. No trailing commas. The output must parse with JSON.parse.
 
 Return ONLY the JSON. No fences, no explanation.`;
@@ -954,6 +985,51 @@ Return ONLY valid JSON. No markdown. No explanation. No emojis.`;
 }
 
 /**
+ * The author's working world, for image briefs.
+ *
+ * The art brief used to see ONE line of profile - the headline - while the
+ * content prompt received the whole thing. That is precisely why the images
+ * felt unrelated to the person: the brief had no idea what they actually do
+ * day to day, who they are writing for, or how they position themselves, so
+ * it defaulted to generic imagery for the field. Shared by the art brief and
+ * the image spec so both ground the picture the same way.
+ */
+function imageProfileBlock(userProfile?: UserVisualProfile): string {
+  const role = (userProfile?.headline || "").trim();
+  const summary = (userProfile?.summary || "").trim().slice(0, 700);
+  const audience = (userProfile?.targetAudience || "").trim().slice(0, 300);
+
+  return [
+    "WHO THIS POST IS BY - ground every object, screen, tool and environment in THIS person's real working world:",
+    role ? `  Their role: ${role}` : null,
+    userProfile?.industry ? `  Field: ${userProfile.industry}` : null,
+    summary ? `  What they actually do, in their own words: ${summary}` : null,
+    userProfile?.positioning ? `  How they come across: ${userProfile.positioning}` : null,
+    audience ? `  Who this post is for: ${audience}` : null,
+    "  Show the specific artifacts of this role and this audience - the real screens, tools, surfaces and moments they would recognise. Never a generic stereotype of the field: no circuit boards, chips or glowing wires just because someone works in technology, no handshakes or skylines just because it is business.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Field guidance for a MODEL-DRAWN graphic's art direction and lettering,
+ * shared by buildArtBriefPrompt and buildImageSpecPrompt. The caps here are the
+ * caps the brief/spec code clamps to after parse.
+ */
+const ART_FIELD_GUIDE = {
+  scene: `- "scene": the composition, in 45 to 80 words, as an art director would describe it to an illustrator. Name the FOCAL SUBJECT, the supporting elements around it and roughly where they sit, the lighting, the camera angle and the mood. Build it from real physical things with weight and material - devices, tools, workspaces, printed matter, people at work - rather than a scattering of flat symbols; where the idea needs an emblem, call for a believable object rather than a pictogram. Every element must MEAN something from this post - if the post is about review queues, show a queue; if it is about a 3x cost, show the scale. Concrete nouns only, never "a professional abstract concept". Do not describe text here; the words are specified separately below.
+  Give it a MOMENT, not a setting. Something has to be HAPPENING in the frame - a decision landing, a reaction, a gesture caught mid-air, a contrast fighting itself across the image, a thing at the instant it breaks or clicks into place. "A developer at a desk" is not a scene; "a developer leaning back from two monitors while a colleague jabs a finger at the left one" is. Choose a deliberate camera angle - low across a surface, high looking down, through a doorway, past a foreground object, caught in a reflection - never a flat centred eye-level shot. Light it with intent: hard raking light, a single lamp in a dark room, late sun through a window. If the scene you have written could illustrate any post in this industry, it has failed - rewrite it until it could only belong to THIS one.`,
+  statLine: `- "statLine": the single biggest thing on the page when the post turns on one figure - a percentage, a multiple, a count. At most 10 characters. Use "" when the post has no real figure; never invent one.`,
+  headline: `- "headline": the words that CONTINUE the statLine into a sentence, or carry the point alone when there is no statLine. At most 48 characters. It must never repeat the statLine - "42%" above "42% Conversion Boost" is the same words twice and wastes the page; "42%" above "Average lift after going headless" is a sentence. Title Case or sentence case, no quotation marks, no hashtags, no emojis. If the chosen style carries LOW text, keep this under 30 characters.`,
+  subhead: `- "subhead": one supporting line under the headline, a COMPLETE sentence in at most 60 characters - count them. A line over the cap is dropped entirely rather than cut, because half a sentence on a finished graphic reads as a bug. Use "" when the page is tight or the style carries low text.`,
+  chips: `- "chips": 0 to 3 very short benefit or takeaway phrases that sit in a row as small pills, each at most 22 characters INCLUDING spaces - count them, because a chip over the cap is cut rather than shrunk. Drawn from the post. Use [] when the post does not offer three real ones - padding with filler is worse than none.`,
+  labels: `- "labels": 0 to 4 VERY short words or phrases that sit on individual elements in the scene (a bar, an icon, a step, a panel), each 1 to 3 words and at most 18 characters INCLUDING spaces - count them, because a label over the cap is cut back to whole words and loses its last one. Prefer the shortest wording that still carries the meaning: "Encapsulation" rather than "Component Encapsulation". These are part of the picture, not a list beside it. Use [] when the scene does not need them, and ALWAYS use [] for a style that carries low text.`,
+  subject: `- "subject": 2 to 5 words naming the single focal object or character, so the composition has an unmistakable centre. Prefer a real, tangible, dimensional thing - a device, a tool, a surface, a person - over an abstract symbol.`,
+  brands: `- "brands": the real products, tools, platforms or companies the POST ITSELF names, copied exactly as the post spells them (for example Next.js, React, Shopify, WhatsApp). These get drawn as their genuine logos and products in the image. Use [] when the post names none - never add a brand the post did not mention.`,
+} as const;
+
+/**
  * Brief for a FULLY ART-DIRECTED post image.
  *
  * Replaces the content-only brief that fed the code renderer. That renderer was
@@ -978,27 +1054,7 @@ export function buildArtBriefPrompt(
   layoutIds: string,
   userProfile?: UserVisualProfile
 ): string {
-  // This brief used to see ONE line of profile - the headline - while the
-  // content prompt received the whole thing. That is precisely why the images
-  // felt unrelated to the person: the brief had no idea what they actually do
-  // day to day, who they are writing for, or how they position themselves, so
-  // it defaulted to generic imagery for the field. All of it grounds the
-  // artwork now.
-  const role = (userProfile?.headline || "").trim();
-  const summary = (userProfile?.summary || "").trim().slice(0, 700);
-  const audience = (userProfile?.targetAudience || "").trim().slice(0, 300);
-
-  const profileBlock = [
-    "WHO THIS POST IS BY - ground every object, screen, tool and environment in THIS person's real working world:",
-    role ? `  Their role: ${role}` : null,
-    userProfile?.industry ? `  Field: ${userProfile.industry}` : null,
-    summary ? `  What they actually do, in their own words: ${summary}` : null,
-    userProfile?.positioning ? `  How they come across: ${userProfile.positioning}` : null,
-    audience ? `  Who this post is for: ${audience}` : null,
-    "  Show the specific artifacts of this role and this audience - the real screens, tools, surfaces and moments they would recognise. Never a generic stereotype of the field: no circuit boards, chips or glowing wires just because someone works in technology, no handshakes or skylines just because it is business.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const profileBlock = imageProfileBlock(userProfile);
 
   return `You are an award-winning art director briefing ONE square (1:1) image for a LinkedIn post. The image has to carry the post's idea on its own: someone scrolling past should understand the point from the picture before they read a word of the caption.
 
@@ -1035,15 +1091,14 @@ Return ONLY this JSON object:
 }
 
 FIELDS:
-- "scene": the composition, in 45 to 80 words, as an art director would describe it to an illustrator. Name the FOCAL SUBJECT, the supporting elements around it and roughly where they sit, the lighting, the camera angle and the mood. Build it from real physical things with weight and material - devices, tools, workspaces, printed matter, people at work - rather than a scattering of flat symbols; where the idea needs an emblem, call for a believable object rather than a pictogram. Every element must MEAN something from this post - if the post is about review queues, show a queue; if it is about a 3x cost, show the scale. Concrete nouns only, never "a professional abstract concept". Do not describe text here; the words are specified separately below.
-  Give it a MOMENT, not a setting. Something has to be HAPPENING in the frame - a decision landing, a reaction, a gesture caught mid-air, a contrast fighting itself across the image, a thing at the instant it breaks or clicks into place. "A developer at a desk" is not a scene; "a developer leaning back from two monitors while a colleague jabs a finger at the left one" is. Choose a deliberate camera angle - low across a surface, high looking down, through a doorway, past a foreground object, caught in a reflection - never a flat centred eye-level shot. Light it with intent: hard raking light, a single lamp in a dark room, late sun through a window. If the scene you have written could illustrate any post in this industry, it has failed - rewrite it until it could only belong to THIS one.
-- "statLine": the single biggest thing on the page when the post turns on one figure - a percentage, a multiple, a count. At most 10 characters. Use "" when the post has no real figure; never invent one.
-- "headline": the words that CONTINUE the statLine into a sentence, or carry the point alone when there is no statLine. At most 48 characters. It must never repeat the statLine - "42%" above "42% Conversion Boost" is the same words twice and wastes the page; "42%" above "Average lift after going headless" is a sentence. Title Case or sentence case, no quotation marks, no hashtags, no emojis. If the chosen style carries LOW text, keep this under 30 characters.
-- "subhead": one supporting line under the headline, a COMPLETE sentence in at most 60 characters - count them. A line over the cap is dropped entirely rather than cut, because half a sentence on a finished graphic reads as a bug. Use "" when the page is tight or the style carries low text.
-- "chips": 0 to 3 very short benefit or takeaway phrases that sit in a row as small pills, each at most 22 characters INCLUDING spaces - count them, because a chip over the cap is cut rather than shrunk. Drawn from the post. Use [] when the post does not offer three real ones - padding with filler is worse than none.
-- "labels": 0 to 4 VERY short words or phrases that sit on individual elements in the scene (a bar, an icon, a step, a panel), each 1 to 3 words and at most 18 characters INCLUDING spaces - count them, because a label over the cap is cut back to whole words and loses its last one. Prefer the shortest wording that still carries the meaning: "Encapsulation" rather than "Component Encapsulation". These are part of the picture, not a list beside it. Use [] when the scene does not need them, and ALWAYS use [] for a style that carries low text.
-- "subject": 2 to 5 words naming the single focal object or character, so the composition has an unmistakable centre. Prefer a real, tangible, dimensional thing - a device, a tool, a surface, a person - over an abstract symbol.
-- "brands": the real products, tools, platforms or companies the POST ITSELF names, copied exactly as the post spells them (for example Next.js, React, Shopify, WhatsApp). These get drawn as their genuine logos and products in the image. Use [] when the post names none - never add a brand the post did not mention.
+${ART_FIELD_GUIDE.scene}
+${ART_FIELD_GUIDE.statLine}
+${ART_FIELD_GUIDE.headline}
+${ART_FIELD_GUIDE.subhead}
+${ART_FIELD_GUIDE.chips}
+${ART_FIELD_GUIDE.labels}
+${ART_FIELD_GUIDE.subject}
+${ART_FIELD_GUIDE.brands}
 
 RULES:
 - Everything comes from the post. Invent no facts, figures, statistics, claims, brand names or logos. If the post names a real product, it may appear; otherwise none.
@@ -1054,4 +1109,229 @@ RULES:
 - Single-line plain text in every string, no double-quote characters inside any value, no trailing commas. The output must parse with JSON.parse.
 
 Return ONLY the JSON. No fences, no explanation.`;
+}
+
+// ─── Image spec (Flash-Lite, JSON-schema mode) ────────────────────────────────
+
+/**
+ * Which optional text fields a code-rendered category's spec carries. Decided
+ * per category in lib/image-spec.ts (specFieldsFor), and read by BOTH the JSON
+ * schema and this prompt, so the model is never asked for a field its layout
+ * throws away - those are thinking and output tokens paid for nothing.
+ */
+export interface ImageSpecFieldSet {
+  nodes: boolean;
+  notes: boolean;
+  cards: boolean;
+  bodyText: boolean;
+  chart: boolean;
+  sideLabels: boolean;
+}
+
+export interface ImageSpecPromptInput {
+  title: string;
+  body: string;
+  postType: string;
+  category: ImageCategory;
+  /** Who draws the image. Decided in code (routeFor), never by the model. */
+  route: "model" | "code";
+  /** Code route only: the text fields this category's layout draws. */
+  fields: ImageSpecFieldSet;
+  /** The short palette menu, one `- "id" (Name, mode): when` line each. */
+  paletteMenu: string;
+  /** Code route only: the icon concepts the renderer can draw. */
+  iconMenu?: string;
+  /** Model route only: the page layouts (PAGE_LAYOUTS). */
+  layoutMenu?: string;
+  /** Model route only: the register pinned by the category. Not re-chosen. */
+  visualStyle?: { name: string; direction: string; textLoad: "low" | "medium" | "high" };
+  userProfile?: UserVisualProfile;
+}
+
+/**
+ * Palette guidance, plus - on the model route only - colour-usage and alignment.
+ *
+ * The code route asks for the palette alone: the satori layouts fix where the
+ * accent goes and how text aligns, and read neither field, so asking for them
+ * spent thinking and output tokens on answers nothing used.
+ */
+function specColourBlock(paletteMenu: string, route: "model" | "code"): string {
+  const palette = `PALETTE - choose the ONE palette whose mood fits this post best (copy the id exactly):
+${paletteMenu}`;
+  if (route === "code") {
+    return `${palette}
+Light or dark comes from the palette you choose - pick a dark one only when the post's mood is serious, technical or dramatic.`;
+  }
+  return `${palette}
+
+COLOUR USAGE:
+- "colorUsage.accentOn": the ONE element that carries the accent colour, so the eye lands on what matters - "headline" (the statement itself is the point), "nodes" (the steps or items are the story), "cards" (the takeaway chips are the payoff), "chart" (the figures are the story), or "none" (quiet and typographic).
+- "colorUsage.background": "bg" for the palette's main field, "bgAlt" for its slightly offset tone.
+Light or dark comes from the palette you choose - pick a dark one only when the post's mood is serious, technical or dramatic.
+
+ALIGNMENT: "left" for lists, steps and arguments that read top to bottom; "center" for one statement, a quote, a single figure or an announcement.`;
+}
+
+/**
+ * The prompt for ONE ImageSpec - the single JSON contract both renderers and
+ * the verifier read (lib/image-spec.ts).
+ *
+ * Runs on Flash-Lite in JSON-schema mode, so the response SHAPE is enforced by
+ * the API and this prompt spends its words on judgement instead: what the post
+ * is about, which words go on the image, which palette suits it. Length caps in
+ * the schema are hints only - lib/image-spec.ts clamps every field after parse.
+ *
+ * Field guidance is shared with the older briefs (DESIGN_FIELD_GUIDE,
+ * ART_FIELD_GUIDE) so the caps the model is told are the caps code enforces.
+ */
+export function buildImageSpecPrompt(input: ImageSpecPromptInput): string {
+  const { title, body, postType, category, route, fields, userProfile } = input;
+  const profileBlock = imageProfileBlock(userProfile);
+  const colourBlock = specColourBlock(input.paletteMenu, route);
+
+  if (route === "model") {
+    const style = input.visualStyle;
+    const styleBlock = style
+      ? `VISUAL STYLE (fixed for this format - write for it, do not change it): ${style.name} - ${style.direction}
+Text capacity of this style: ${style.textLoad.toUpperCase()}.${
+          style.textLoad === "low" ? ` Keep the headline under 30 characters and use [] for "labels".` : ""
+        }`
+      : "";
+
+    return `You are an award-winning art director writing the SPEC for ONE square (1:1) image for a LinkedIn post. An image model draws exactly what your spec says and letters exactly the words you give it, so every string you write appears on the image verbatim. The image has to carry the post's idea on its own: someone scrolling past should understand the point from the picture before they read a word of the caption.
+
+FORMAT THIS POST ASKED FOR: ${category.label} - ${category.briefGuidance}
+WHAT THE PICTURE MUST BE: ${category.imageDirection}
+${styleBlock}
+
+THE POST:
+Title (hook): ${title}
+Body: ${body}
+Post type: ${postType}
+
+${profileBlock}
+
+Read the post, find the ONE idea worth picturing, then write the spec.
+
+${colourBlock}
+
+LAYOUT - pick how the page is built (copy the id exactly):
+${input.layoutMenu ?? ""}
+
+FIELDS:
+- "themeId": one id from the palette list above.
+- "colorUsage", "alignment": as described above.
+- "layout": one id from the layout list above.
+${ART_FIELD_GUIDE.scene}
+${ART_FIELD_GUIDE.statLine}
+${ART_FIELD_GUIDE.headline}
+${ART_FIELD_GUIDE.subhead}
+${ART_FIELD_GUIDE.chips}
+${ART_FIELD_GUIDE.labels}
+${ART_FIELD_GUIDE.subject}
+${ART_FIELD_GUIDE.brands}
+
+RULES:
+- Everything comes from the post. Invent no facts, figures, statistics, claims, brand names or logos.
+- Keep the TOTAL words on the image small. A headline plus a few labels is the ceiling - fewer, larger words always beat more, smaller ones.
+- Spell every lettered word correctly; it is drawn exactly as written.
+- No studio, artist or franchise names anywhere - describe the look in plain words.
+- No people's faces rendered as specific real individuals. A representative person, a character or a figure seen from behind is fine.
+- Plain hyphens only, never em-dashes. No emojis. Single-line plain text in every string, with no double-quote characters inside any value.`;
+  }
+
+  const fieldLines = [
+    `- "themeId": one id from the palette list above.`,
+    DESIGN_FIELD_GUIDE.headline,
+    DESIGN_FIELD_GUIDE.subheadline,
+    fields.bodyText ? DESIGN_FIELD_GUIDE.bodyText : "",
+    fields.nodes ? DESIGN_FIELD_GUIDE.nodes : "",
+    fields.nodes ? DESIGN_FIELD_GUIDE.icons : "",
+    DESIGN_FIELD_GUIDE.heroIcon,
+    fields.cards ? DESIGN_FIELD_GUIDE.cards : "",
+    fields.notes ? DESIGN_FIELD_GUIDE.notes : "",
+    // JSON-schema mode has no null for an object field here, so the "return
+    // null" instruction in the shared guide is restated as an empty list.
+    fields.chart
+      ? `${DESIGN_FIELD_GUIDE.chart}\n  - In this response, "no figure" means "chart": { "kind": "bar", "points": [] } rather than null.`
+      : "",
+    fields.sideLabels ? DESIGN_FIELD_GUIDE.sideLabels : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return `You are a senior editorial designer writing the SPEC for ONE square (1:1) LinkedIn graphic. Code renders your spec exactly: every string you return is set on the image verbatim, and nothing you leave out will be drawn. You are not describing a picture - you are choosing the words, the palette and the emphasis.
+
+FORMAT: ${category.label} - ${category.briefGuidance}
+
+THE POST:
+Title (hook): ${title}
+Body: ${body}
+Post type: ${postType}
+
+${profileBlock}
+
+Read the post, find its single most important point, and write the spec.
+
+${colourBlock}
+
+ICONS - every graphic carries real vector icons, so pick the CONCEPT each one should show from exactly this list (one word, copied exactly):
+${input.iconMenu ?? ""}
+
+FIELDS:
+${fieldLines}
+
+RULES:
+- Everything must come from the post. Invent no facts, figures, statistics, claims or brand names.
+- Spell every word correctly. These strings are rendered as-is, so a typo ships.
+- Prefer fewer, larger words over many small ones: if a label needs more than 4 words, cut it down.
+- Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.
+- Single-line plain text in every string, with no double-quote characters inside any value.`;
+}
+
+/**
+ * The carousel plan as a spec: one palette for the whole deck, then the words
+ * of each slide. Slides are always code-rendered (infographic slide layout),
+ * whatever the post's style, so this is the carousel design prompt plus the
+ * palette menu - on Flash-Lite in JSON-schema mode.
+ */
+export function buildCarouselSpecPrompt(input: {
+  title: string;
+  body: string;
+  postType: string;
+  count: number;
+  category: ImageCategory;
+  paletteMenu: string;
+  iconMenu: string;
+  userProfile?: UserVisualProfile;
+}): string {
+  const { title, body, postType, count, category, userProfile } = input;
+  const role = userProfile?.headline || "professional";
+
+  return `You are a senior editorial designer writing the SPEC for a ${count}-slide square (1:1) LinkedIn carousel. Code renders every slide exactly as written - you are not describing pictures, you are choosing the words and one palette for the whole deck.
+
+THE POST:
+Title (hook): ${title}
+Body: ${body}
+Post type: ${postType}
+Author's role: ${role}
+
+Read the post, then plan the ${count} slides as ONE continuous argument.
+
+FORMAT - the whole deck belongs to the image style chosen for this post, so write every slide to suit it: ${category.briefGuidance}
+
+PALETTE - choose the ONE palette, shared by every slide, whose mood fits this post best (copy the id exactly into "themeId"):
+${input.paletteMenu}
+
+${carouselArcBlock(count)}
+
+ICONS - every slide carries real vector icons, so pick the CONCEPT each one should show from exactly this list (one word, copied exactly):
+${input.iconMenu}
+
+Return EXACTLY ${count} entries in "slides", in carousel order.
+
+${CAROUSEL_SLIDE_FIELDS}
+
+${CAROUSEL_RULES}
+- Single-line plain text in every string, with no double-quote characters inside any value.`;
 }

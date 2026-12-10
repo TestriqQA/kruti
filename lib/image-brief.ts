@@ -430,7 +430,7 @@ export function describeDesignBrief(category: ImageCategory, brief: ImageBrief):
 }
 
 /** A 2-6 word headline derived from the post title, used when the model fails. */
-function headlineFromTitle(title: string): string {
+export function headlineFromTitle(title: string): string {
   const words = (title || "Key insight").trim().split(/\s+/).slice(0, 6).join(" ");
   return clampHeadline(words, 34) || "Key insight";
 }
