@@ -27,6 +27,11 @@ import { appendImageHistory } from "@/lib/image-history";
  * reported as skipped (reason "time") rather than begun and killed by the
  * platform mid-upload - the user can simply run it again.
  *
+ * Each post's generation is RESERVED just before its pipeline starts, the same
+ * way the editor's single image and carousel do it. A post whose cap was used
+ * up after the eligibility read below (another tab, the mobile app, or the
+ * editor) is reported as skipped (reason "limit") without spending a draw.
+ *
  * Authentication happens BEFORE this is called, so an auth failure is an HTTP
  * 401 rather than an event inside a 200 stream.
  */
@@ -153,6 +158,7 @@ export async function runBulkImageGeneration(
 
   let generated = 0;
   let skippedForTime = 0;
+  let skippedForLimit = 0;
   const errors: string[] = [];
   const images: { id: string; imageUrl: string }[] = [];
 
@@ -186,6 +192,66 @@ export async function runBulkImageGeneration(
       });
       return;
     }
+
+    // RESERVE this post's generation before any model call. The eligibility
+    // query above is only a snapshot: a second bulk run (another tab, or the
+    // mobile app) or an editor generation on the same post could pass the
+    // same check while this batch was rendering, and incrementing only at save
+    // let both spend paid draws and push the post past its cap. The conditional
+    // increment is atomic in the database, so only as many runs as there are
+    // slots get through. Reserved here, per post and right before its own
+    // pipeline, rather than for the whole batch up front: a ten-post run takes
+    // minutes, and a post it never reaches must not hold a slot meanwhile.
+    // Admins are uncapped, so they are counted at save as before.
+    // The claim also requires the post to still have no image or PDF: if the
+    // editor gave it one while earlier posts were rendering, the save below
+    // would drop this image anyway, so no paid draw is spent on it.
+    let reserved = false;
+    if (!isAdmin) {
+      let claimed: boolean;
+      try {
+        const claim = await prisma.post.updateMany({
+          where: {
+            id: post.id,
+            imageUrl: null,
+            documentUrl: null,
+            imageGenCount: { lt: IMAGE_GEN_LIMIT_PER_POST },
+          },
+          data: { imageGenCount: { increment: 1 } },
+        });
+        claimed = claim.count > 0;
+      } catch (err) {
+        // Outside the post's try below, so caught here: a throw would reject
+        // the lane's Promise.all and abandon the rest of the batch.
+        errors.push(post.id);
+        send({ ...base, status: "error", message: (err as Error)?.message || "Image generation failed" });
+        return;
+      }
+      if (!claimed) {
+        // Tell the two refusals apart, so "limit" is only said when it is true.
+        const row = await prisma.post
+          .findUnique({ where: { id: post.id }, select: { imageUrl: true, documentUrl: true } })
+          .catch(() => null);
+        if (row && (row.imageUrl || row.documentUrl)) {
+          send({ ...base, status: "skipped", message: "This post got an image while the batch was running" });
+          return;
+        }
+        skippedForLimit++;
+        send({
+          ...base,
+          status: "skipped",
+          reason: "limit",
+          message: `Image generation limit reached for this post (${IMAGE_GEN_LIMIT_PER_POST} per post)`,
+        });
+        return;
+      }
+      reserved = true;
+    }
+    // Set once the image is on the post; until then the finally refunds the
+    // reservation - a post that ends without an image (cancelled, out of
+    // time, degraded, failed, thrown, or beaten to it by the editor) must not
+    // cost the user one of its generations.
+    let saved = false;
 
     try {
       const industry = post.plan.user.industry || "business";
@@ -261,20 +327,23 @@ export async function runBulkImageGeneration(
       // Conditional write: if the editor gave this post an image or a PDF
       // while the batch was rendering, the user's choice wins and this
       // image is dropped (the orphan cleanup removes the blob).
-      const saved = await prisma.post.updateMany({
+      const write = await prisma.post.updateMany({
         where: { id: post.id, imageUrl: null, documentUrl: null },
         data: {
           imageUrl,
           imagePrompt: describeImageSpec(result.spec),
-          imageGenCount: { increment: 1 },
+          // A reserved run was counted up front; only an admin's run is
+          // counted here, so a saved image is never counted twice.
+          ...(reserved ? {} : { imageGenCount: { increment: 1 } }),
           // Same as the editor path: every generation stays restorable
           imageHistory: appendImageHistory(fresh?.imageHistory ?? post.imageHistory, [imageUrl]),
         },
       });
-      if (saved.count === 0) {
+      if (write.count === 0) {
         send({ ...base, status: "skipped", message: "This post got an image while the batch was running" });
         return;
       }
+      saved = true;
       images.push({ id: post.id, imageUrl });
       generated++;
       send({ ...base, status: "done", url: imageUrl, renderer: result.kind, verify: result.verify });
@@ -285,6 +354,20 @@ export async function runBulkImageGeneration(
         status: "error",
         message: (err as Error)?.message || "Image generation failed",
       });
+    } finally {
+      if (reserved && !saved) {
+        // Guarded at >= 1 so a count reset meanwhile can never go negative.
+        // A failed refund is logged, not thrown: the post's own outcome has
+        // already been reported and must not turn into a second event.
+        try {
+          await prisma.post.updateMany({
+            where: { id: post.id, imageGenCount: { gte: 1 } },
+            data: { imageGenCount: { decrement: 1 } },
+          });
+        } catch (err) {
+          console.error(`[bulk-image] ${post.id} could not refund the reserved generation:`, (err as Error).message);
+        }
+      }
     }
   };
 
@@ -309,5 +392,8 @@ export async function runBulkImageGeneration(
     errors: errors.length > 0 ? `Failed for ${errors.length} post(s)` : undefined,
     // Additive: posts not started because the run's time was up.
     ...(skippedForTime > 0 ? { skipped: skippedForTime } : {}),
+    // Additive, and kept apart from `skipped` (which clients read as "run
+    // them again"): posts whose cap was used up by another run meanwhile.
+    ...(skippedForLimit > 0 ? { skippedLimit: skippedForLimit } : {}),
   });
 }
