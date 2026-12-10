@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { type NewsletterContent } from "@/lib/email";
 import { isSendInFlight, sendNewsletterNow } from "@/lib/newsletter-send";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { checkActiveSubscription } from "@/lib/subscription-check";
 
 export async function POST(
   req: NextRequest,
@@ -19,6 +20,16 @@ export async function POST(
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Same entitlement gate as the website route. Without it a lapsed account
+  // could keep using the app to do what the web paywall already refuses.
+  const sub = await checkActiveSubscription(userId);
+  if (!sub.allowed) {
+    return NextResponse.json(
+      { error: sub.reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
 
   const newsletter = await prisma.newsletter.findUnique({
     where: { id: params.id },

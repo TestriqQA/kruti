@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { completeOnboarding } from "@/lib/onboarding";
+import { readStoredTone } from "@/lib/profile-update";
 
 /** JSON-string column -> array, for the client's state. */
 function parseList(raw: string | null): string[] {
@@ -66,7 +67,15 @@ export async function GET(req: NextRequest) {
 
     let tonePrefs: string | null = null;
     try {
-      tonePrefs = user.tonePrefs ? (JSON.parse(user.tonePrefs) as string) : null;
+      const parsed: unknown = user.tonePrefs ? JSON.parse(user.tonePrefs) : null;
+      // Settings may store `{ tone, voice }` (lib/profile-update.ts), and the
+      // old app route wrote a `["Professional", notes]` array. The app expects a
+      // string here, so non-string shapes are reduced to the key - readStoredTone
+      // reads both (resolveToneKey alone returns null for the array shape).
+      tonePrefs =
+        typeof parsed === "string" || parsed === null
+          ? parsed
+          : readStoredTone(user.tonePrefs).key;
     } catch {
       tonePrefs = user.tonePrefs ?? null;
     }

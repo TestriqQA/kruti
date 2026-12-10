@@ -15,6 +15,7 @@ import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { postToLinkedIn } from "@/lib/linkedin-post";
 import { notPublishingNow } from "@/lib/publish-lock";
+import { checkPublishGate } from "@/lib/publish-gate";
 
 export const maxDuration = 60;
 
@@ -25,6 +26,14 @@ export async function POST(
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Same gate as the website's publish route, in the same order: a lapsed
+  // subscription must not keep publishing from the app, and the "linkedin-post"
+  // budget is shared across web + app so neither surface doubles it.
+  const gate = await checkPublishGate(userId, "mobile");
+  if (!gate.ok) {
+    return NextResponse.json(gate.body, { status: gate.status, headers: gate.headers });
+  }
 
   const post = await prisma.post.findFirst({
     where: { id: params.id, plan: { userId } },

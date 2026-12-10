@@ -10,6 +10,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProfileReady } from "@/lib/profile-guard";
 import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
 
 export async function GET(
@@ -36,11 +38,37 @@ export async function PATCH(
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  // Same entitlement gate as the website's PATCH /api/content/[id]. DELETE
+  // below stays ungated on purpose, like the web route (right to erasure).
+  const sub = await checkActiveSubscription(userId);
+  if (!sub.allowed) {
+    return NextResponse.json(
+      { error: sub.reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
+
   const body = await req.json();
 
   const VALID_STATUSES = ["draft", "ready", "published"];
   if ("status" in body && !VALID_STATUSES.includes(body.status)) {
     return NextResponse.json({ error: "Invalid status value" }, { status: 400 });
+  }
+
+  // Scheduling gate, same per-intent rule as the website. Plain edits stay open
+  // (autosave, tidying drafts while fixing the profile); what is blocked is
+  // ARMING a post - "ready" or a scheduledAt hands it to the auto-post cron, and
+  // a post written from a thin profile must not publish itself.
+  const armsSchedule =
+    body.status === "ready" || ("scheduledAt" in body && !!body.scheduledAt);
+  if (armsSchedule) {
+    const profile = await checkProfileReady(userId);
+    if (!profile.ready) {
+      return NextResponse.json(
+        { error: profile.message, profileIncomplete: true, gaps: profile.gaps },
+        { status: 403 },
+      );
+    }
   }
 
   const existing = await prisma.post.findFirst({

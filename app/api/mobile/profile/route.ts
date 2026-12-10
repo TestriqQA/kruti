@@ -11,6 +11,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { assessProfile } from "@/lib/profile-completeness";
+import {
+  buildMobileProfileUpdate,
+  mobileUpdateNeedsCurrent,
+  readStoredTone,
+  toneLabel,
+} from "@/lib/profile-update";
 
 export async function GET(req: NextRequest) {
   const userId = await getMobileUserId(req);
@@ -74,11 +81,11 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Map DB -> mobile-friendly shape
-  const tone = (() => {
-    const t = parseArr(user.tonePrefs);
-    return t[0] || "Professional";
-  })();
+  // Map DB -> mobile-friendly shape. readStoredTone understands every stored
+  // shape (bare key from the website, { tone, voice }, legacy array); reading it
+  // as an array showed a web-set tone as "Professional" in the app.
+  const storedTone = readStoredTone(user.tonePrefs);
+  const tone = storedTone.key ? toneLabel(storedTone.key) : "Professional";
 
   return NextResponse.json({
     profile: {
@@ -88,7 +95,7 @@ export async function GET(req: NextRequest) {
       headline: user.headline || "",
       bio: user.summary || "",
       tone,
-      voiceDescription: parseArr(user.tonePrefs).slice(1).join(", "),
+      voiceDescription: storedTone.voice,
       industry: user.industry || "",
       skills: parseArr(user.skills),
       targetAudience: user.targetAudience || "",
@@ -114,71 +121,26 @@ export async function PATCH(req: NextRequest) {
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await req.json();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const data: Record<string, any> = {};
+  const parsed = await req.json().catch(() => ({}));
+  const body: Record<string, unknown> =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
 
-  if ("name" in body) data.name = body.name ?? null;
-  if ("headline" in body) data.headline = body.headline ?? null;
-  if ("bio" in body) data.summary = body.bio ?? null;
-  if ("industry" in body) data.industry = body.industry ?? null;
-  if ("targetAudience" in body)
-    data.targetAudience = body.targetAudience ?? null;
+  // Same field rules as the website's Settings (lib/profile-update.ts). This
+  // route used to write every field raw - no caps, no minimums, any tone - and
+  // every one of these columns is prepended to each AI prompt.
+  const current = mobileUpdateNeedsCurrent(body)
+    ? await prisma.user.findUnique({
+        where: { id: userId },
+        select: { tonePrefs: true, postingSchedule: true },
+      })
+    : null;
+  const { data, fieldErrors } = buildMobileProfileUpdate(body, current);
 
-  // contentPillars + positioningRoles both map to the `positioning` column.
-  // Roles (multi-select) take priority; free-text pillars used as fallback.
-  if ("positioningRoles" in body) {
-    data.positioning = Array.isArray(body.positioningRoles)
-      ? body.positioningRoles.join(", ")
-      : (body.positioningRoles ?? null);
-  } else if ("contentPillars" in body) {
-    data.positioning = body.contentPillars ?? null;
-  }
-
-  if ("contentStyles" in body) {
-    data.contentStyles = body.contentStyles
-      ? JSON.stringify(body.contentStyles)
-      : null;
-  }
-
-  if ("humanMode" in body) {
-    data.humanMode = body.humanMode === true;
-  }
-
-  if ("postSignature" in body) {
-    data.postSignature = body.postSignature ?? null;
-  }
-
-  if ("skills" in body) {
-    data.skills = body.skills ? JSON.stringify(body.skills) : null;
-  }
-  if ("goals" in body) {
-    data.contentGoals = body.goals ? JSON.stringify(body.goals) : null;
-  }
-
-  // tone + voiceDescription -> tonePrefs JSON array
-  if ("tone" in body || "voiceDescription" in body) {
-    const arr: string[] = [];
-    if (body.tone) arr.push(body.tone);
-    if (body.voiceDescription) arr.push(body.voiceDescription);
-    data.tonePrefs = arr.length ? JSON.stringify(arr) : null;
-  }
-
-  // postingDays + postingTime -> postingSchedule JSON
-  if ("postingDays" in body || "postingTime" in body) {
-    data.postingSchedule = JSON.stringify({
-      days: body.postingDays || [],
-      time: body.postingTime || "09:00",
-    });
-  }
-
-  if ("timezone" in body) {
-    try {
-      Intl.DateTimeFormat(undefined, { timeZone: body.timezone });
-      data.timezone = body.timezone;
-    } catch {
-      data.timezone = "Asia/Kolkata";
-    }
+  if (Object.keys(fieldErrors).length > 0) {
+    return NextResponse.json(
+      { error: "Some details need fixing before we can save them.", fieldErrors },
+      { status: 400 },
+    );
   }
 
   const updated = await prisma.user.update({
@@ -186,5 +148,12 @@ export async function PATCH(req: NextRequest) {
     data,
   });
 
-  return NextResponse.json({ success: true, profile: updated });
+  // `completeness` is additive: the verdict for the SAVED row, so the app can
+  // say straight away that generation is still blocked (the website does the
+  // same under its own `profile` key, which this route already uses).
+  return NextResponse.json({
+    success: true,
+    profile: updated,
+    completeness: assessProfile(updated),
+  });
 }

@@ -14,6 +14,17 @@
  *   - Razorpay Orders work out of the box on every account, with every
  *     test card, in both test and live mode. No activation needed.
  *
+ * Nothing on the user's subscription row changes here. The order is parked
+ * in AppSetting ("pending-order:<userId>", lib/billing.ts) and the row is
+ * written only by /verify once the payment is confirmed. This route used to set
+ * status "none" and store the order id over razorpaySubscriptionId before any
+ * money moved, which downgraded a trialing user on a mere tap and detached a
+ * live web subscription from its webhooks.
+ *
+ * Refused with 409 while a web recurring subscription is live (they manage it
+ * on kruti.io). An order-based plan may renew early: /verify extends from the
+ * current period end.
+ *
  * Auth: Bearer JWT (mobile).
  *
  * Place at: app/api/mobile/subscription/create-order/route.ts
@@ -23,10 +34,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { startOfCycle } from "@/lib/post-quota";
-
-// Amounts in paise — Razorpay's smallest currency unit.
-const AMOUNT_INR_PAISE = 99900; //  ₹999.00
-const AMOUNT_USD_CENTS = 1900; //  $19.00
+import { ORDER_AMOUNTS, ORDER_PURPOSE, checkCanBuyOrder, savePendingOrder } from "@/lib/billing";
 
 const DEV_MODE =
   !process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
@@ -91,7 +99,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const amount = currency === "USD" ? AMOUNT_USD_CENTS : AMOUNT_INR_PAISE;
+    const sub = await prisma.subscription.findUnique({
+      where: { userId },
+      select: { status: true, razorpaySubscriptionId: true, trialEnd: true, currentPeriodEnd: true },
+    });
+    const gate = await checkCanBuyOrder(sub);
+    if (!gate.ok) {
+      return NextResponse.json(gate.body, { status: gate.status });
+    }
+
+    const amount = ORDER_AMOUNTS[currency];
 
     // ── Create a one-time Razorpay Order ──
     // Orders API doesn't need a customer record, doesn't need a plan,
@@ -101,31 +118,16 @@ export async function POST(req: NextRequest) {
       amount,
       currency,
       receipt: `kruti_${userId}_${Date.now()}`.slice(0, 40),
-      notes: { userId, source: "mobile", purpose: "content_pro_monthly" },
+      notes: { userId, source: "mobile", purpose: ORDER_PURPOSE },
     } as Parameters<typeof razorpay.orders.create>[0]);
 
     console.log(
       `[mobile/create-order] order=${order.id} amount=${amount} ${currency} user=${userId}`,
     );
 
-    // Persist the order id so the verify route can sanity-check it.
-    // We store it in razorpaySubscriptionId because the existing schema
-    // doesn't have a dedicated razorpayOrderId column — the field is
-    // just an opaque Razorpay reference either way.
-    await prisma.subscription.upsert({
-      where: { userId },
-      update: {
-        razorpaySubscriptionId: order.id,
-        currency,
-        status: "none", // verify-route flips to "active" on payment.
-      },
-      create: {
-        userId,
-        razorpaySubscriptionId: order.id,
-        currency,
-        status: "none",
-      },
-    });
+    // The order /verify will accept for this user, and for how much. The
+    // subscription row is deliberately left as it is until payment.
+    await savePendingOrder(userId, { orderId: order.id, amount, currency });
 
     return NextResponse.json({
       orderId: order.id,

@@ -120,3 +120,21 @@ export async function redeemPayment(
     throw err;
   }
 }
+
+/**
+ * Who has redeemed `paymentId`, or null when nobody has (or the ledger table is
+ * missing). A read, not a claim: verify routes use it to answer an app retry
+ * after a successful activation - the pending checkout it was checked against
+ * is gone by then, so without this the honest retry would be refused.
+ */
+export async function paymentRedeemedBy(paymentId: string): Promise<string | null> {
+  try {
+    const held = await prisma.appSetting.findUnique({
+      where: { key: redeemedPaymentKey(paymentId) },
+    });
+    return held?.value ?? null;
+  } catch (err) {
+    if (errorCode(err) === "P2021") return null;
+    throw err;
+  }
+}

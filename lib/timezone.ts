@@ -90,7 +90,12 @@ export function getNextWeekdaySlots(
   return slots;
 }
 
-const DAY_NAME_TO_JS_DAY: Record<string, number> = {
+/**
+ * The day names a posting schedule may contain, exactly as stored. Exported so
+ * profile writers can validate against the same map the scheduler reads - a
+ * name that is not a key here is silently dropped when slots are computed.
+ */
+export const DAY_NAME_TO_JS_DAY: Record<string, number> = {
   Sunday: 0,
   Monday: 1,
   Tuesday: 2,

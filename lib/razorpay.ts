@@ -58,6 +58,33 @@ export function verifyPaymentSignature({
 }
 
 /**
+ * Verify the signature Razorpay Checkout returns for a one-time ORDER payment.
+ * Razorpay signs `razorpay_order_id|razorpay_payment_id` with key_secret.
+ *
+ * The two checkout signatures share a secret and a shape ("a|b"), so on its own
+ * a valid signature does not say WHICH kind of proof it is: a subscription
+ * proof (pay_X|sub_Y) passes this check with the ids swapped. Callers must
+ * enforce the id prefixes (order_ / pay_) before trusting it - see
+ * lib/billing.ts.
+ */
+export function verifyOrderSignature({
+  razorpay_order_id,
+  razorpay_payment_id,
+  razorpay_signature,
+}: {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}): boolean {
+  const body = `${razorpay_order_id}|${razorpay_payment_id}`;
+  const expected = crypto
+    .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
+    .update(body)
+    .digest("hex");
+  return timingSafeEqual(expected, razorpay_signature);
+}
+
+/**
  * Verify the webhook signature from Razorpay.
  * Razorpay signs the raw request body with the webhook secret.
  */

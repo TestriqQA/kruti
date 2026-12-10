@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { checkActiveSubscription } from "@/lib/subscription-check";
 
 export async function POST(
   req: NextRequest,
@@ -19,6 +20,16 @@ export async function POST(
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Same entitlement gate as the website's duplicate route: a copy is new
+  // content, so a lapsed account should not be able to create it from the app.
+  const sub = await checkActiveSubscription(userId);
+  if (!sub.allowed) {
+    return NextResponse.json(
+      { error: sub.reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
 
   const original = await prisma.post.findFirst({
     where: { id: params.id, plan: { userId } },
@@ -33,6 +44,9 @@ export async function POST(
       body: original.body,
       postType: original.postType,
       style: original.style,
+      // Copied like the web route, so the copy keeps the image category the
+      // posts model chose instead of falling back to a default.
+      imageStyle: original.imageStyle,
       hashtags: original.hashtags,
       status: "draft",
       weekNumber: original.weekNumber,
