@@ -13,6 +13,24 @@ export function isSendInFlight(n: { status: string; updatedAt: Date }, now = new
   return n.status === "sending" && now.getTime() - n.updatedAt.getTime() < NEWSLETTER_SENDING_TIMEOUT_MS;
 }
 
+// The only statuses a client may set by hand. "sending" and "sent" belong to
+// sendNewsletterNow / the send cron; letting a client write them would fake a
+// delivery or wedge the row behind the in-flight lock.
+const CLIENT_SETTABLE_STATUSES = new Set(["draft", "scheduled"]);
+
+/**
+ * Whether a PATCH may write this status, shared by the website and mobile
+ * routes. Echoing the row's CURRENT status back is a no-op, not a transition,
+ * so it stays allowed: a client that saves the whole object (title edit on a
+ * sent newsletter, say) must not get a 400 for a field it did not change.
+ */
+export function isClientSettableStatus(requested: unknown, currentStatus: string): boolean {
+  return (
+    requested === currentStatus ||
+    (typeof requested === "string" && CLIENT_SETTABLE_STATUSES.has(requested))
+  );
+}
+
 /**
  * The scheduledAt to store for a time the user picked. A time already in the
  * past (the picker has minute precision, so "now" usually is) is stored as

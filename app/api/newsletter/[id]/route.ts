@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
-import { newsletterScheduleTime } from "@/lib/newsletter-send";
+import { isClientSettableStatus, newsletterScheduleTime } from "@/lib/newsletter-send";
 
 // PATCH /api/newsletter/:id - schedule or update status
 export async function PATCH(
@@ -33,6 +33,16 @@ export async function PATCH(
 
   const body = await req.json();
   const updateData: Record<string, unknown> = {};
+
+  // Same whitelist as the mobile route: a client may only move a newsletter
+  // between draft and scheduled. Writing "sent" faked a delivery, and
+  // "sending" wedged the row behind sendNewsletterNow's claim.
+  if ("status" in body && !isClientSettableStatus(body.status, newsletter.status)) {
+    return NextResponse.json(
+      { error: "status must be draft or scheduled" },
+      { status: 400 }
+    );
+  }
 
   // Scheduling gate, same rule as posts: a newsletter can still be edited and
   // saved, but not handed to the send cron while the profile is incomplete.
