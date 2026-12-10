@@ -78,6 +78,33 @@ export function isEntitledNow(
 }
 
 /**
+ * The status a user should SEE for this row at `now`.
+ *
+ * The stored status alone lies once a period is over: a one-time mobile order
+ * stays "active" forever (nothing flips it), and a trial row stays "trialing"
+ * after trialEnd. Gates already ask isEntitledNow(), so the screens showed
+ * "Active - Renews <past date>" to a user every API call was refusing. This
+ * returns the stored status unchanged while the row is entitled, and
+ * "expired" when it is a paid or trial row that isEntitledNow() says is over -
+ * the same rule, so a screen can never disagree with the gate.
+ *
+ * Statuses the webhook already moved (past_due, unpaid, canceled, none) pass
+ * through: they are already honest. Admin/lifetime bypasses are about the user,
+ * not the row, and stay with the callers - same as isEntitledNow().
+ *
+ * Display only. Never gate on this; gate on isEntitledNow().
+ */
+export function displaySubscriptionStatus(
+  sub: EntitlementFields | null | undefined,
+  now: Date = new Date()
+): string {
+  const status = sub?.status || "none";
+  const timed = status === "trialing" || (PAID_STATUSES as readonly string[]).includes(status);
+  if (timed && !isEntitledNow(sub, now)) return "expired";
+  return status;
+}
+
+/**
  * True when a paid row's period is still running (no grace) - "is this an
  * early renewal or a fresh start". Used by the mobile order flow to decide
  * whether a payment extends the current month or starts a new one.

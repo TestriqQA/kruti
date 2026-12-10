@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { startOfCycle } from "@/lib/post-quota";
 import {
+  displaySubscriptionStatus,
   entitledSubscriptionWhere,
   isEntitledNow,
   type EntitlementFields,
@@ -80,6 +81,34 @@ export function isEntitled(
 ): boolean {
   if (user.role === "admin") return true;
   return isEntitledNow(user.subscription, now);
+}
+
+/**
+ * What a status screen should say about this user: the shown status and
+ * whether the API will let them in.
+ *
+ * displaySubscriptionStatus() / isEntitledNow() judge the ROW only, but
+ * checkActiveSubscription() lets admins and lifetime-free domains through
+ * before it reads any row. Without the same bypass here an admin with a
+ * lapsed (or no) row got hasAccess:false and a "Plan expired - Renew" card
+ * from the very routes whose gates were letting them in. Pure - the caller
+ * passes role/email it already has, so no extra query.
+ */
+export function subscriptionView(
+  user: {
+    role?: string | null;
+    email?: string | null;
+    subscription?: EntitlementFields | null;
+  },
+  now: Date = new Date()
+): { effectiveStatus: string; hasAccess: boolean } {
+  if (user.role === "admin" || isLifetimeFreeEmail(user.email)) {
+    return { effectiveStatus: user.subscription?.status || "none", hasAccess: true };
+  }
+  return {
+    effectiveStatus: displaySubscriptionStatus(user.subscription, now),
+    hasAccess: isEntitledNow(user.subscription, now),
+  };
 }
 
 // ── One-time trial ───────────────────────────────────────────────────────────
