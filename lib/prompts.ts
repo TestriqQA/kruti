@@ -50,22 +50,6 @@ export interface UserVisualProfile {
   targetAudience?: string | null;
 }
 
-/**
- * Derives a single, concrete role-grounding line for image prompts. Deliberately
- * does NOT pre-commit a visual register or composition style - that would fight the
- * per-post "style varies by content" selection the art director makes. It only
- * anchors the imagery to the person's actual ROLE (their headline/title) so it draws
- * on what they really do, never a generic industry stereotype - an SEO analyst and a
- * backend engineer, both in "technology", get different imagery.
- */
-export function deriveVisualStyle(profile: UserVisualProfile): string {
-  const role = (profile.headline || "").trim();
-  if (role) {
-    return `Ground the imagery in the real tools, screens, artifacts, environments, and day-to-day moments of THIS person's actual role - "${role}" - not a generic stereotype of their field (for example, no circuit boards, chips, or wires just because the field is technology). Show what this specific role genuinely works with.`;
-  }
-  return "";
-}
-
 export const ALL_POST_TYPES = ["thought-leadership", "tips", "story", "question", "listicle"];
 
 // Explicit map: each onboarding content style -> the post type(s) it should
@@ -619,62 +603,6 @@ const CAROUSEL_RULES = `RULES:
 - Spell every word correctly. These strings are rendered as-is, so a typo ships.
 - No slide may repeat another slide's headline or point.
 - Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.`;
-
-/**
- * Brief for a PHOTOGRAPHIC image - the one meme format and the four realistic
- * scenes, which are the only categories still sent to an image model.
- *
- * It used to carry a second, much larger branch briefing a designed infographic.
- * Those formats are laid out in code now (lib/render-card.tsx) from an
- * ImageSpec (buildImageSpecPrompt), so the branch - and the `industry` parameter
- * only it used - are gone.
- */
-export function buildImageBriefPrompt(
-  title: string,
-  body: string,
-  postType: string,
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): string {
-  const visualStyle = userProfile ? deriveVisualStyle(userProfile) : "";
-  const profileBlock = visualStyle ? `\nROLE GROUNDING (keep the imagery true to this person's real work):\n${visualStyle}\n` : "";
-  const role = userProfile?.headline || "professional";
-
-  const personalRule = category.personal
-    ? `This is a human/relatable format, but do NOT fabricate a portrait of a specific real person. Show a tasteful REPRESENTATIVE professional (over-the-shoulder, hands-only, a side or back angle, or no face at all) or just the real objects and workspace.`
-    : `Carry the idea through one clear focal subject or metaphor, with atmosphere and depth; no implied specific person.`;
-
-  return `You are a senior art director at a top agency. For the post below, brief ONE premium, believable, photoreal square (1:1) LinkedIn image in this exact FORMAT: ${category.label} - ${category.briefGuidance}.
-
-POST TITLE (hook): ${title}
-POST BODY: ${body}
-POST TYPE: ${postType}
-ROLE (whose world this scene lives in): ${role}
-${profileBlock}
-${personalRule}
-Base the scene ONLY on what the post is actually about. Invent no facts. Do not add any brand or logo the post does not name; if it names a real one, show it in its genuine form and true official colours.
-
-Return a brief as a JSON object with this EXACT structure:
-{
-  "style": "string (the photoreal or editorial look, e.g. natural-light documentary photo, clean editorial product shot)",
-  "visual": "string (a rich art-director brief for the ONE scene - subject, setting, real objects, camera angle, lighting and mood - 40 to 80 words, single line, strictly from THIS post)",
-  "headline": "string (a short on-image line ONLY if the format needs one, otherwise empty; at most 34 characters)",
-  "caption": "string (for a MEME, one short punchy caption line; otherwise empty)",
-  "palette": "string (the real colour and light mood of the scene, concrete colours, one line)",
-  "theme": "string (one short line naming the overall mood and direction, from your read of the post)"
-}
-
-GUARDRAILS:
-- A believable, physically real scene: correct proportions, genuine materials and textures, natural light. Never a fabricated portrait of a named person, never a garbled logo, never an obvious plastic AI surface.
-- Keep any on-image text minimal, real, and correctly spelled. Invent no facts, statistics, or claims.
-- Use plain hyphens only, never em-dashes or en-dashes.
-
-${NO_EMOJI_RULES}
-
-All string values must be single-line plain text with no line breaks and no double-quote characters inside them. Do not include trailing commas. The response must be a single JSON object parseable by JSON.parse with no preprocessing.
-
-Return ONLY valid JSON. No markdown fences. No explanation. No emojis. Use plain hyphens, never em-dashes.`;
-}
 
 // ─── Single Post Regeneration ─────────────────────────────────────────────────
 
