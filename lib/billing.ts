@@ -43,7 +43,7 @@ export const ORDER_PURPOSE = "content_pro_monthly";
 const ID_TAIL = /^[A-Za-z0-9]+$/;
 
 /** True when `value` is a Razorpay id of the given kind, e.g. ("pay", "pay_Abc"). */
-export function isRazorpayId(value: unknown, prefix: "pay" | "order" | "sub"): value is string {
+export function isRazorpayId(value: unknown, prefix: "pay" | "order" | "sub" | "rfnd"): value is string {
   if (typeof value !== "string" || value.length > 64) return false;
   if (!value.startsWith(`${prefix}_`)) return false;
   return ID_TAIL.test(value.slice(prefix.length + 1));
@@ -183,6 +183,23 @@ export async function checkCanBuyOrder(sub: {
  * "from" - not "until", which would contradict the period end the status
  * screens show.
  * Once the plan has lapsed the dead order id is simply replaced.
+ *
+ * Also refused (409) while a PAID web subscription (sub_ id, active or
+ * cancel_pending, still entitled) is on the row - the same overwrite from the
+ * other side: the new unpaid sub_ id replaced the paid one, so that
+ * subscription's renewals and its cancel webhook no longer found the row, and
+ * paying the new one charged the user twice for the same weeks.
+ *   - active: they are already subscribed; nothing to buy.
+ *   - cancel_pending: Settings and the dashboard send them to /subscribe (it
+ *     only redirects "active" rows away), but the cancelled plan still runs to
+ *     its period end. A new subscription now would bill on top of that, so
+ *     they are told the plan stays active until then and that they can
+ *     subscribe again once it ends. The period end shown is the one the status
+ *     screens show (not + grace): the grace is a webhook-delay margin, not time
+ *     the user is promised.
+ * Still allowed: a trialing row holding an abandoned checkout's sub_ id,
+ * past_due / unpaid / canceled (they need a new subscription), and any paid
+ * row past its grace.
  */
 export function checkCanStartWebCheckout(
   sub: {
@@ -194,21 +211,39 @@ export function checkCanStartWebCheckout(
   timeZone?: string | null,
   now: Date = new Date()
 ): GateResult {
-  if (!sub?.razorpaySubscriptionId?.startsWith("order_")) return { ok: true };
+  const refId = sub?.razorpaySubscriptionId;
+  if (!sub || !refId) return { ok: true };
+  const isOrder = refId.startsWith("order_");
+  const isWebSub = refId.startsWith("sub_");
+  if (!isOrder && !isWebSub) return { ok: true };
   const paid = sub.status === "active" || sub.status === "cancel_pending";
   if (!paid || !isEntitledNow(sub, now)) return { ok: true };
 
-  let from = "";
-  if (sub.currentPeriodEnd) {
-    const end = new Date(sub.currentPeriodEnd.getTime() + PERIOD_GRACE_MS);
-    const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" };
-    try {
-      from = ` from ${end.toLocaleDateString("en-IN", { ...opts, timeZone: timeZone || "Asia/Kolkata" })}`;
-    } catch {
-      // A bad stored zone must not turn a refusal into a 500.
-      from = ` from ${end.toLocaleDateString("en-IN", opts)}`;
+  if (isWebSub) {
+    if (sub.status === "cancel_pending") {
+      const until = sub.currentPeriodEnd ? ` until ${formatPlanDate(sub.currentPeriodEnd, timeZone)}` : "";
+      return {
+        ok: false,
+        status: 409,
+        body: {
+          error: `Your cancelled monthly plan stays active${until}. You can subscribe again after it ends.`,
+          code: "WEB_SUBSCRIPTION_ACTIVE",
+        },
+      };
     }
+    return {
+      ok: false,
+      status: 409,
+      body: {
+        error: "You already have an active monthly subscription.",
+        code: "WEB_SUBSCRIPTION_ACTIVE",
+      },
+    };
   }
+
+  const from = sub.currentPeriodEnd
+    ? ` from ${formatPlanDate(new Date(sub.currentPeriodEnd.getTime() + PERIOD_GRACE_MS), timeZone)}`
+    : "";
 
   return {
     ok: false,
@@ -218,6 +253,17 @@ export function checkCanStartWebCheckout(
       code: "APP_PLAN_ACTIVE",
     },
   };
+}
+
+/** A plan date as the user reads it, in their zone. */
+function formatPlanDate(d: Date, timeZone?: string | null): string {
+  const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" };
+  try {
+    return d.toLocaleDateString("en-IN", { ...opts, timeZone: timeZone || "Asia/Kolkata" });
+  } catch {
+    // A bad stored zone must not turn a refusal into a 500.
+    return d.toLocaleDateString("en-IN", opts);
+  }
 }
 
 // ── Web: subscription-id binding ────────────────────────────────────────────
@@ -499,6 +545,183 @@ export async function verifyAndActivateOrder(input: {
   }
 
   return { ok: true, currentPeriodEnd, outcome: redemption.outcome };
+}
+
+// ── Refunds (webhook refund.processed) ──────────────────────────────────────
+
+/**
+ * A refund made from the Razorpay dashboard used to change nothing here: the
+ * month an app order bought stayed on the row, so the user kept the product
+ * AND the money. This takes the refunded month back.
+ *
+ *   - Only a FULL refund revokes. A partial refund is a goodwill credit or a
+ *     price correction, not "undo this purchase", so it is logged only.
+ *   - App one-time orders: currentPeriodEnd moves back one month, never below
+ *     now - so refunding an early renewal removes only the month it bought and
+ *     the running one stays. When nothing is left (the refunded month was the
+ *     only live one) the row becomes "canceled", because a paid row with
+ *     end = now would still get PERIOD_GRACE_MS from isEntitledNow() - three
+ *     more days on a refunded purchase.
+ *   - Web recurring payments are NOT revoked here. A refund does not stop the
+ *     Razorpay subscription: it stays "active" and charges again next cycle,
+ *     and subscription.charged would put the period straight back. Whether a
+ *     refunded charge also ends the plan is the merchant's call, and the way to
+ *     make it is to cancel the subscription in the dashboard - which arrives as
+ *     subscription.cancelled and is handled already. Guessing here would either
+ *     fight that event or cut off a user who was refunded as a courtesy.
+ *   - Idempotent: the refund id is claimed as "refund-handled:<rfnd_id>" in
+ *     AppSetting (PRIMARY KEY, like the payment ledger) in the SAME
+ *     transaction as the update, so a webhook retry cannot subtract twice and
+ *     a failed update releases the claim for the retry.
+ *
+ * Shape problems return a result (the route answers 200 - Razorpay would only
+ * retry the same bad body). Database errors throw, so the route answers 500 and
+ * Razorpay retries; the claim makes that retry safe.
+ */
+export type RefundOutcome =
+  | "ignored"
+  | "partial"
+  | "web-subscription"
+  | "unknown-payment"
+  | "already-handled"
+  | "nothing-to-revoke"
+  | "revoked"
+  | "ended";
+
+function refundHandledKey(refundId: string): string {
+  return `refund-handled:${refundId}`;
+}
+
+/** One calendar month before `from` - the inverse of plusOneMonth. */
+function minusOneMonth(from: Date): Date {
+  const d = new Date(from.getTime());
+  d.setMonth(d.getMonth() - 1);
+  return d;
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : null;
+}
+
+/** Thrown inside the transaction when the row moved under us; rolls the claim back. */
+class RowChangedError extends Error {}
+
+export async function handleRefundProcessed(
+  eventPayload: unknown
+): Promise<{ outcome: RefundOutcome; detail: string }> {
+  const p = asRecord(eventPayload);
+  const refund = asRecord(asRecord(p?.refund)?.entity);
+  const payment = asRecord(asRecord(p?.payment)?.entity);
+
+  const refundId = refund?.id;
+  const paymentId = refund?.payment_id ?? payment?.id;
+  if (!isRazorpayId(refundId, "rfnd") || !isRazorpayId(paymentId, "pay")) {
+    return { outcome: "ignored", detail: "missing refund or payment id" };
+  }
+  // Full-vs-partial needs the payment's amount; without the entity it cannot
+  // be told, so nothing is revoked (and it is not mislabelled "partial").
+  if (!payment) {
+    return { outcome: "ignored", detail: `refund ${refundId} on ${paymentId}: no payment entity in payload` };
+  }
+  if (payment.id !== undefined && payment.id !== paymentId) {
+    return { outcome: "ignored", detail: `refund ${refundId}: payment entity ${String(payment.id)} != ${paymentId}` };
+  }
+
+  // Full or partial. The payment's own amount_refunded also catches the last
+  // of several partial refunds that together refund everything.
+  const paymentAmount = Number(payment?.amount);
+  const refundAmount = Number(refund?.amount);
+  const amountRefunded = Number(payment?.amount_refunded);
+  const full =
+    Number.isFinite(paymentAmount) &&
+    paymentAmount > 0 &&
+    (refundAmount === paymentAmount || (Number.isFinite(amountRefunded) && amountRefunded >= paymentAmount));
+  if (!full) {
+    return {
+      outcome: "partial",
+      detail: `refund ${refundId} on ${paymentId}: ${refundAmount}/${paymentAmount} (refunded so far ${amountRefunded}) - not a full refund, access unchanged`,
+    };
+  }
+
+  // A subscription charge carries its invoice (and subscription) id; an app
+  // order payment carries neither. Decided from the payload, so this branch
+  // costs no query.
+  const invoiceId = payment?.invoice_id;
+  const subscriptionId = payment?.subscription_id;
+  if (invoiceId || subscriptionId) {
+    return {
+      outcome: "web-subscription",
+      detail: `full refund ${refundId} of subscription payment ${paymentId} (subscription ${String(subscriptionId ?? "?")}, invoice ${String(invoiceId ?? "?")}) - access left to subscription.* events; cancel the subscription in Razorpay to end it`,
+    };
+  }
+  if (!isRazorpayId(payment?.order_id, "order")) {
+    return { outcome: "ignored", detail: `refund ${refundId} on ${paymentId}: not an order payment` };
+  }
+
+  // Who it was redeemed by. Payments never redeemed here (another product on
+  // the same Razorpay account, an order that was never verified) are not ours.
+  const userId = await paymentRedeemedBy(paymentId);
+  if (!userId) {
+    return { outcome: "unknown-payment", detail: `refund ${refundId}: payment ${paymentId} is not in the ledger` };
+  }
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // The claim first: on a retry it throws P2002 and nothing below runs.
+      await tx.appSetting.create({ data: { key: refundHandledKey(refundId), value: `${paymentId}|${userId}` } });
+
+      const cur = await tx.subscription.findUnique({
+        where: { userId },
+        select: { status: true, currentPeriodEnd: true, razorpaySubscriptionId: true },
+      });
+      const paid = cur?.status === "active" || cur?.status === "cancel_pending";
+      if (!cur || !paid || !cur.currentPeriodEnd) {
+        // Nothing paid to take back (already canceled / expired, or a legacy
+        // row with no period end). The claim still commits: handled.
+        return {
+          outcome: "nothing-to-revoke" as const,
+          detail: `refund ${refundId} for user ${userId}: row is ${cur?.status ?? "missing"}, period end ${cur?.currentPeriodEnd?.toISOString() ?? "none"}`,
+        };
+      }
+
+      const now = new Date();
+      const reduced = minusOneMonth(cur.currentPeriodEnd);
+      const stillPaid = reduced > now;
+
+      // A web subscription can still be live on this row (an order bought
+      // while it ran keeps its sub_ id - see verifyAndActivateOrder). Its own
+      // webhooks own the status then, so only the period is pulled back.
+      const keepStatus = stillPaid || !!cur.razorpaySubscriptionId?.startsWith("sub_");
+
+      // Guarded on the period just read: a renewal committing at the same
+      // moment makes this match nothing, and the throw rolls the claim back so
+      // Razorpay's retry recomputes from the new period.
+      const updated = await tx.subscription.updateMany({
+        where: { userId, currentPeriodEnd: cur.currentPeriodEnd },
+        data: {
+          currentPeriodEnd: stillPaid ? reduced : now,
+          ...(keepStatus ? {} : { status: "canceled" }),
+        },
+      });
+      if (updated.count !== 1) throw new RowChangedError(`subscription for ${userId} changed during refund ${refundId}`);
+
+      return stillPaid
+        ? {
+            outcome: "revoked" as const,
+            detail: `refund ${refundId} for user ${userId}: period end ${cur.currentPeriodEnd.toISOString()} -> ${reduced.toISOString()}`,
+          }
+        : {
+            outcome: "ended" as const,
+            detail: `refund ${refundId} for user ${userId}: refunded month was the last one, access ends now${keepStatus ? " (web subscription status kept)" : " (canceled)"}`,
+          };
+    });
+  } catch (err) {
+    const code = asRecord(err)?.code;
+    if (code === "P2002") {
+      return { outcome: "already-handled", detail: `refund ${refundId} was handled before` };
+    }
+    throw err;
+  }
 }
 
 // ── Cancel ──────────────────────────────────────────────────────────────────
