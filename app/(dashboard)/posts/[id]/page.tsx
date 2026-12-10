@@ -19,7 +19,10 @@ export default async function PostEditorPage({ params }: { params: { id: string 
       where: { id: session.user.id },
       select: {
         postSignature: true, name: true, image: true, headline: true, timezone: true,
-        email: true, role: true, subscription: { select: { status: true } },
+        email: true, role: true,
+        // trialEnd + currentPeriodEnd so isEntitled agrees with the cron about
+        // an expired trial or paid period, not just the status.
+        subscription: { select: { status: true, trialEnd: true, currentPeriodEnd: true } },
       },
     }),
     // Ordered list of the user's posts so the editor can offer prev/next navigation.
@@ -39,7 +42,7 @@ export default async function PostEditorPage({ params }: { params: { id: string 
   const profile = await checkProfileReady(session.user.id);
   const entitled = isEntitled({
     role: user?.role,
-    subscriptionStatus: user?.subscription?.status,
+    subscription: user?.subscription,
   });
 
   const idx = siblings.findIndex((p) => p.id === post.id);

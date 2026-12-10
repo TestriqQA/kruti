@@ -1,6 +1,19 @@
 import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/utils";
-import { resolveToneKey } from "@/lib/profile-completeness";
+import {
+  resolveToneKey,
+  MAX_AUDIENCE_CHARS,
+  MAX_HEADLINE_CHARS,
+  MAX_INDUSTRY_CHARS,
+  MAX_LIST_ITEMS,
+  MAX_LIST_ITEM_CHARS,
+  MAX_NAME_CHARS,
+  MAX_POSITIONING_CHARS,
+  MAX_SKILLS,
+  MAX_SKILL_CHARS,
+  MAX_SUMMARY_CHARS,
+  MAX_VOICE_DESCRIPTION_CHARS,
+} from "@/lib/profile-completeness";
 
 export interface LinkedInProfile {
   sub: string;
@@ -119,7 +132,7 @@ function resolveTone(tonePrefs: string | null | undefined): { label: string; dir
     const obj = parsed as Record<string, unknown>;
     const notes = [obj.voice, obj.style, obj.notes, obj.description]
       .filter((v): v is string => typeof v === "string" && v.trim().length > 0);
-    if (notes.length > 0) extra = notes.join("; ");
+    if (notes.length > 0) extra = notes.join("; ").slice(0, MAX_VOICE_DESCRIPTION_CHARS);
   }
 
   const direction =
@@ -160,9 +173,33 @@ export function buildProfileContext(user: {
   contentStyles?: string | null;
   targetAudience?: string | null;
 }): string {
-  const skills = safeJsonParse<string[]>(user.skills, []);
-  const goals = safeJsonParse<string[]>(user.contentGoals, []);
-  const styles = safeJsonParse<string[]>(user.contentStyles, []);
+  // ── Every field capped to its write-time limit ───────────────────────────
+  //
+  // Defence in depth. The profile routes cap on write (lib/profile-update.ts),
+  // but rows written before the app's route did - or by any future writer that
+  // forgets - could hold far more, and this context is prepended to EVERY
+  // generation call. Capping here bounds the prompt whatever is stored. Values
+  // inside the limits pass through untouched, so normal profiles read exactly
+  // as before.
+  const cap = (v: string | null | undefined, max: number) => (v ?? "").slice(0, max);
+  const capList = (v: unknown, maxItems: number, maxChars: number): string[] =>
+    (Array.isArray(v) ? v : [])
+      .filter((item): item is string => typeof item === "string")
+      .slice(0, maxItems)
+      .map((item) => item.slice(0, maxChars));
+  user = {
+    ...user,
+    name: cap(user.name, MAX_NAME_CHARS),
+    headline: cap(user.headline, MAX_HEADLINE_CHARS),
+    summary: cap(user.summary, MAX_SUMMARY_CHARS),
+    industry: cap(user.industry, MAX_INDUSTRY_CHARS),
+    positioning: cap(user.positioning, MAX_POSITIONING_CHARS),
+    targetAudience: cap(user.targetAudience, MAX_AUDIENCE_CHARS),
+  };
+
+  const skills = capList(safeJsonParse<unknown>(user.skills, []), MAX_SKILLS, MAX_SKILL_CHARS);
+  const goals = capList(safeJsonParse<unknown>(user.contentGoals, []), MAX_LIST_ITEMS, MAX_LIST_ITEM_CHARS);
+  const styles = capList(safeJsonParse<unknown>(user.contentStyles, []), MAX_LIST_ITEMS, MAX_LIST_ITEM_CHARS);
   const tone = resolveTone(user.tonePrefs);
   const posKey = (user.positioning || "").trim().toLowerCase();
   const posStance = POSITIONING_VOICE[posKey] || "";

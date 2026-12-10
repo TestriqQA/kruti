@@ -3,6 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import SubscriptionGate from "@/components/SubscriptionGate";
+import { isEntitledNow } from "@/lib/subscription-check";
 
 export default async function SubscribePage() {
   const session = await getServerSession(authOptions);
@@ -29,8 +30,11 @@ export default async function SubscribePage() {
     }
   }
 
-  // If already active, redirect to dashboard
-  if (sub?.status === "active") redirect("/dashboard");
+  // If already entitled on a paid plan, redirect to dashboard. Status alone is
+  // not enough any more: a one-time mobile order keeps status "active" after its
+  // period runs out (lib/entitlement.ts), and sending that user to the locked
+  // dashboard would leave them no page to renew from.
+  if (sub?.status === "active" && isEntitledNow(sub)) redirect("/dashboard");
 
   const now = new Date();
   const trialExpired =

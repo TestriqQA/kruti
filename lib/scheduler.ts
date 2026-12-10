@@ -19,7 +19,7 @@ import { PROFILE_SELECT } from "@/lib/profile-guard";
 import { AUTO_POST_STALE_MS } from "@/lib/post-schedule";
 // One rule for "may a job act for this account", shared with the request-time
 // check. Spelling the status list out in each job is what hid an admin's posts.
-import { ENTITLED_USER_FILTER } from "@/lib/subscription-check";
+import { entitledUserFilter } from "@/lib/subscription-check";
 
 // ─── Auto-Post Job ──────────────────────────────────────────────────────────
 // Publishes posts with status "ready" whose time has come. Run every minute by
@@ -94,7 +94,7 @@ export async function runAutoPost(): Promise<{
       lte: now,            // Due now or overdue - never before its time
     },
     plan: {
-      user: ENTITLED_USER_FILTER,
+      user: entitledUserFilter(now),
     },
   };
   const include = { plan: { include: { user: { select: PROFILE_SELECT } } } };
@@ -302,7 +302,7 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
       // Was ["active", "trialing"], which also dropped cancel_pending - so a
       // user who cancelled kept getting posts published but silently stopped
       // getting the newsletters they had paid through the period for.
-      user: ENTITLED_USER_FILTER,
+      user: entitledUserFilter(now),
     },
     include: {
       user: { select: { id: true, name: true, email: true } },
@@ -487,7 +487,7 @@ export async function runTokenRefresh(): Promise<{ refreshed: number; failed: nu
     where: {
       provider: "linkedin",
       access_token: { not: null },
-      user: ENTITLED_USER_FILTER,
+      user: entitledUserFilter(),
     },
     select: { userId: true, expires_at: true },
   });

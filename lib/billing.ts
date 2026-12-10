@@ -1,0 +1,485 @@
+import { prisma } from "@/lib/prisma";
+import { razorpay, verifyOrderSignature } from "@/lib/razorpay";
+import { paymentRedeemedBy, redeemPayment } from "@/lib/payment-ledger";
+import { startOfCycle } from "@/lib/post-quota";
+import { isEntitledNow, isPaidPeriodRunning } from "@/lib/entitlement";
+
+/**
+ * Payment-proof checks and the mobile one-time-order lifecycle.
+ *
+ * Everything here exists because of three holes the audit confirmed:
+ *
+ *   1. Signature swap. Web checkout signs "pay_X|sub_Y" and mobile checkout
+ *      signs "order_O|pay_P" with the same secret. A proof from one passed the
+ *      other route with the ids swapped, and the ledger - keyed on whatever
+ *      arrived in the payment-id field - saw a new key. One real payment, two
+ *      activations. Fixed by strict id prefixes, binding the id to what the
+ *      server issued to THIS user, and always keying the ledger on the pay_ id.
+ *
+ *   2. create-order wrote status "none" and the order id over the user's row
+ *      before any money moved - downgrading a trial, and detaching a live web
+ *      recurring subscription from its webhooks (they match on
+ *      razorpaySubscriptionId). The pending order now lives in AppSetting
+ *      under "pending-order:<userId>" and the row is only touched on payment.
+ *
+ *   3. A one-time order bought "active" forever. Expiry is now enforced by
+ *      lib/entitlement.ts; this file makes renewals extend from the current
+ *      period end instead of from "now".
+ */
+
+// ── Plan amounts (smallest currency unit) ───────────────────────────────────
+
+/** What one month of Content Pro costs as a one-time order. */
+export const ORDER_AMOUNTS: Record<"INR" | "USD", number> = {
+  INR: 99900, // ₹999.00
+  USD: 1900, //  $19.00
+};
+
+/** The notes.purpose create-order stamps on every order it creates. */
+export const ORDER_PURPOSE = "content_pro_monthly";
+
+// ── Id formats ──────────────────────────────────────────────────────────────
+
+const ID_TAIL = /^[A-Za-z0-9]+$/;
+
+/** True when `value` is a Razorpay id of the given kind, e.g. ("pay", "pay_Abc"). */
+export function isRazorpayId(value: unknown, prefix: "pay" | "order" | "sub"): value is string {
+  if (typeof value !== "string" || value.length > 64) return false;
+  if (!value.startsWith(`${prefix}_`)) return false;
+  return ID_TAIL.test(value.slice(prefix.length + 1));
+}
+
+// ── Pending orders ──────────────────────────────────────────────────────────
+
+export interface PendingOrder {
+  orderId: string;
+  amount: number;
+  currency: "INR" | "USD";
+  createdAt: string;
+}
+
+export function pendingOrderKey(userId: string): string {
+  return `pending-order:${userId}`;
+}
+
+/** Record the order a user is about to pay. One at a time; a new one replaces it. */
+export async function savePendingOrder(userId: string, order: Omit<PendingOrder, "createdAt">): Promise<void> {
+  const value = JSON.stringify({ ...order, createdAt: new Date().toISOString() });
+  await prisma.appSetting.upsert({
+    where: { key: pendingOrderKey(userId) },
+    create: { key: pendingOrderKey(userId), value },
+    update: { value },
+  });
+}
+
+function parsePendingOrder(raw: string | null | undefined): PendingOrder | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<PendingOrder>;
+    if (
+      isRazorpayId(v.orderId, "order") &&
+      typeof v.amount === "number" &&
+      (v.currency === "INR" || v.currency === "USD")
+    ) {
+      return {
+        orderId: v.orderId,
+        amount: v.amount,
+        currency: v.currency,
+        createdAt: typeof v.createdAt === "string" ? v.createdAt : "",
+      };
+    }
+  } catch {
+    /* corrupt row reads as no pending order */
+  }
+  return null;
+}
+
+export async function readPendingOrder(userId: string): Promise<PendingOrder | null> {
+  const row = await prisma.appSetting.findUnique({ where: { key: pendingOrderKey(userId) } });
+  return parsePendingOrder(row?.value);
+}
+
+// ── Live web subscription ───────────────────────────────────────────────────
+
+/** Razorpay subscription states in which it can still charge the customer. */
+const LIVE_RAZORPAY_SUB_STATES = ["authenticated", "active", "pending"];
+
+type GateResult =
+  | { ok: true }
+  | { ok: false; status: number; body: Record<string, unknown> };
+
+/**
+ * May this user buy a one-time mobile order right now?
+ *
+ * Refused (409) while a web RECURRING subscription is live: Razorpay keeps
+ * charging it monthly, so an order on top would double-bill, and recording the
+ * order would detach the row from the subscription's webhooks. They manage
+ * that plan on the web.
+ *
+ *   - active / cancel_pending with a sub_ id and a running period → refuse
+ *     without asking Razorpay; the row says it all.
+ *   - trialing / past_due, or a paid status past its grace, with a sub_ id →
+ *     ambiguous (web checkout stores the sub_ id BEFORE payment, so an
+ *     abandoned checkout looks like this too). Razorpay's live state decides;
+ *     if it cannot be read, fail closed with 502 rather than risk a double
+ *     charge.
+ *   - anything else (no sub_ id, canceled, unpaid, an order-based plan) → allowed.
+ *     An order-based active plan renewing early is the normal mobile renewal.
+ */
+export async function checkCanBuyOrder(sub: {
+  status: string;
+  razorpaySubscriptionId: string | null;
+  trialEnd: Date | null;
+  currentPeriodEnd: Date | null;
+} | null): Promise<GateResult> {
+  const refId = sub?.razorpaySubscriptionId;
+  if (!sub || !refId || !refId.startsWith("sub_")) return { ok: true };
+
+  const refuse: GateResult = {
+    ok: false,
+    status: 409,
+    body: {
+      error: "You already have a monthly subscription from the website. Manage it on kruti.io.",
+      code: "WEB_SUBSCRIPTION_ACTIVE",
+    },
+  };
+
+  const paid = sub.status === "active" || sub.status === "cancel_pending";
+  if (paid && isEntitledNow(sub)) return refuse;
+
+  if (paid || sub.status === "trialing" || sub.status === "past_due") {
+    try {
+      const live = await razorpay.subscriptions.fetch(refId);
+      if (LIVE_RAZORPAY_SUB_STATES.includes(String(live?.status))) return refuse;
+    } catch (err) {
+      console.error(`[billing] could not read subscription ${refId} for create-order:`, err);
+      return {
+        ok: false,
+        status: 502,
+        body: { error: "Could not check your existing subscription. Please try again." },
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+// ── Web: subscription-id binding ────────────────────────────────────────────
+
+/**
+ * Is `subscriptionId` a subscription this server created for `userId`?
+ *
+ * The stored id is the normal answer. create-checkout deliberately carries on
+ * when its DB write fails (so the checkout still opens), which leaves the row
+ * without the id; for that case Razorpay's own record decides, via the
+ * notes.userId create-checkout stamps on every subscription. If Razorpay cannot
+ * be reached the payment is not activated (502) - the webhook still will be,
+ * once the id is on the row.
+ */
+export async function checkWebSubscriptionOwnership(
+  userId: string,
+  subscriptionId: string
+): Promise<GateResult> {
+  const sub = await prisma.subscription.findUnique({
+    where: { userId },
+    select: { razorpaySubscriptionId: true },
+  });
+  if (sub?.razorpaySubscriptionId === subscriptionId) return { ok: true };
+
+  try {
+    const remote = await razorpay.subscriptions.fetch(subscriptionId);
+    const owner = (remote?.notes as Record<string, unknown> | undefined)?.userId;
+    if (owner === userId) return { ok: true };
+  } catch (err) {
+    console.error(`[billing] could not fetch subscription ${subscriptionId} for verify:`, err);
+    return { ok: false, status: 502, body: { error: "Could not confirm the payment with Razorpay. Please try again." } };
+  }
+
+  console.error(`[billing] subscription ${subscriptionId} does not belong to user ${userId}`);
+  return {
+    ok: false,
+    status: 400,
+    body: { error: "This payment does not match your checkout.", code: "SUBSCRIPTION_MISMATCH" },
+  };
+}
+
+// ── Mobile: order verification + activation ─────────────────────────────────
+
+export type OrderVerifyResult =
+  | { ok: true; currentPeriodEnd: Date | null; outcome: string }
+  | { ok: false; status: number; body: Record<string, unknown> };
+
+function fail(status: number, error: string, code?: string): OrderVerifyResult {
+  return { ok: false, status, body: code ? { error, code } : { error } };
+}
+
+/** One calendar month after `from`, the same arithmetic the routes always used. */
+function plusOneMonth(from: Date): Date {
+  const d = new Date(from.getTime());
+  d.setMonth(d.getMonth() + 1);
+  return d;
+}
+
+/**
+ * Verify a one-time order payment from the mobile app and activate it.
+ *
+ * Every check is there for a reason:
+ *   - id prefixes: closes the cross-format signature swap (see top of file).
+ *   - signature: the proof is genuine.
+ *   - ledger read: an app retry after success is answered "already done" -
+ *     the pending order it would be checked against is gone by then.
+ *   - order binding: the order is the one create-order issued to THIS user
+ *     (the pending key; or, for an order the pending key no longer names -
+ *     replaced by a second tap, or created before this deploy - Razorpay's
+ *     order record with notes.userId = this user).
+ *   - payment fetch: Razorpay says this payment is captured/authorized, for
+ *     this order, for the plan's amount and currency. Fail closed (502) when
+ *     Razorpay cannot be reached: nothing is activated on an unconfirmed
+ *     payment, and the app can retry.
+ * Then one transaction claims the pay_ id and activates.
+ */
+export async function verifyAndActivateOrder(input: {
+  userId: string;
+  orderId: unknown;
+  paymentId: unknown;
+  signature: unknown;
+}): Promise<OrderVerifyResult> {
+  const { userId } = input;
+  const { orderId, paymentId, signature } = input;
+
+  if (!isRazorpayId(orderId, "order") || !isRazorpayId(paymentId, "pay") || typeof signature !== "string" || !signature) {
+    return fail(400, "Missing or malformed payment verification fields", "INVALID_PAYMENT_FIELDS");
+  }
+
+  if (!process.env.RAZORPAY_KEY_SECRET) {
+    console.error("[billing] RAZORPAY_KEY_SECRET missing");
+    return fail(500, "Server misconfigured");
+  }
+
+  if (!verifyOrderSignature({ razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature })) {
+    console.error(`[billing] order signature mismatch for user ${userId} order ${orderId}`);
+    return fail(400, "Invalid payment signature");
+  }
+
+  // Retry after a successful activation.
+  const redeemedBy = await paymentRedeemedBy(paymentId);
+  if (redeemedBy) {
+    if (redeemedBy !== userId) {
+      return fail(409, "This payment has already been used on another account.");
+    }
+    const sub = await prisma.subscription.findUnique({
+      where: { userId },
+      select: { currentPeriodEnd: true },
+    });
+    return { ok: true, currentPeriodEnd: sub?.currentPeriodEnd ?? null, outcome: "already-redeemed" };
+  }
+
+  // Which order, for how much. The pending key first; Razorpay's order record
+  // as the fallback, bound to this user by the notes create-order wrote.
+  let expected: { amount: number; currency: "INR" | "USD" } | null = null;
+  const pending = await readPendingOrder(userId);
+  if (pending?.orderId === orderId) {
+    expected = { amount: pending.amount, currency: pending.currency };
+  } else {
+    try {
+      const order = await razorpay.orders.fetch(orderId);
+      const notes = (order?.notes ?? {}) as Record<string, unknown>;
+      const currency = order?.currency === "USD" ? "USD" : order?.currency === "INR" ? "INR" : null;
+      if (notes.userId === userId && notes.purpose === ORDER_PURPOSE && currency) {
+        expected = { amount: ORDER_AMOUNTS[currency], currency };
+      }
+    } catch (err) {
+      console.error(`[billing] could not fetch order ${orderId}:`, err);
+      return fail(502, "Could not confirm the payment with Razorpay. Please try again.");
+    }
+    if (!expected) {
+      console.error(`[billing] order ${orderId} was not issued to user ${userId}`);
+      return fail(400, "This payment does not match your checkout.", "ORDER_MISMATCH");
+    }
+  }
+
+  // Razorpay's word on the payment itself.
+  try {
+    const payment = await razorpay.payments.fetch(paymentId);
+    const okStatus = payment?.status === "captured" || payment?.status === "authorized";
+    const sameOrder = payment?.order_id === orderId;
+    const sameAmount = Number(payment?.amount) === expected.amount;
+    const sameCurrency = payment?.currency === expected.currency;
+    if (!okStatus || !sameOrder || !sameAmount || !sameCurrency) {
+      console.error(
+        `[billing] payment ${paymentId} refused for user ${userId}: status=${payment?.status} ` +
+          `order=${payment?.order_id}/${orderId} amount=${payment?.amount}/${expected.amount} ` +
+          `currency=${payment?.currency}/${expected.currency}`
+      );
+      return fail(400, "This payment could not be confirmed for your plan.", "PAYMENT_MISMATCH");
+    }
+  } catch (err) {
+    console.error(`[billing] could not fetch payment ${paymentId}:`, err);
+    return fail(502, "Could not confirm the payment with Razorpay. Please try again.");
+  }
+
+  const currency = expected.currency;
+  let currentPeriodEnd: Date | null = null;
+
+  const redemption = await redeemPayment(paymentId, userId, async (tx) => {
+    const now = new Date();
+    const cur = await tx.subscription.findUnique({ where: { userId } });
+
+    // Early renewal extends the running month; a lapsed or first purchase
+    // starts from now. A NULL period end on a paid row is "running" with no
+    // date to extend from, so it starts from now too.
+    const running = isPaidPeriodRunning(cur, now);
+    const base =
+      running && cur?.currentPeriodEnd && cur.currentPeriodEnd > now ? cur.currentPeriodEnd : now;
+    currentPeriodEnd = plusOneMonth(base);
+
+    // The 30-post window resets only when a new paid stretch begins (first
+    // purchase, after a trial, or after the month ran out). An early renewal
+    // leaves it alone: the rolling 30-day window gives the next allowance on
+    // schedule, and resetting it here would hand out 30 extra posts the
+    // moment someone paid a few days early.
+    const cycle = running ? {} : startOfCycle(now);
+
+    // A live web subscription keeps its sub_ id so its webhooks still find the
+    // row. create-order refuses that case; this covers a web checkout that
+    // completed between create-order and here.
+    //
+    // Only while that row is still entitled. A paid row past its grace is the
+    // case create-order let through after Razorpay said the subscription is
+    // no longer live (or an abandoned web checkout over a lapsed plan): keeping
+    // that dead sub_ id would let a late "cancelled" webhook for it wipe the
+    // month just bought here.
+    const keepWebRef =
+      !!cur?.razorpaySubscriptionId?.startsWith("sub_") &&
+      (cur.status === "active" || cur.status === "cancel_pending") &&
+      isEntitledNow(cur, now);
+    if (keepWebRef) {
+      console.warn(`[billing] user ${userId} paid order ${orderId} while a web subscription is live`);
+    }
+
+    await tx.subscription.upsert({
+      where: { userId },
+      create: {
+        userId,
+        razorpaySubscriptionId: orderId,
+        status: "active",
+        currency,
+        trialEnd: null,
+        currentPeriodEnd,
+        ...startOfCycle(now),
+      },
+      update: {
+        ...(keepWebRef ? {} : { razorpaySubscriptionId: orderId }),
+        status: "active",
+        currency,
+        trialEnd: null,
+        currentPeriodEnd,
+        ...cycle,
+      },
+    });
+
+    // The pending key is spent - unless it already names a newer order.
+    const key = pendingOrderKey(userId);
+    const row = await tx.appSetting.findUnique({ where: { key } });
+    if (!row || parsePendingOrder(row.value)?.orderId === orderId) {
+      await tx.appSetting.deleteMany({ where: { key } });
+    }
+  });
+
+  if (redemption.outcome === "taken") {
+    return fail(409, "This payment has already been used on another account.");
+  }
+  if (redemption.outcome === "already-redeemed") {
+    const sub = await prisma.subscription.findUnique({
+      where: { userId },
+      select: { currentPeriodEnd: true },
+    });
+    currentPeriodEnd = sub?.currentPeriodEnd ?? null;
+  }
+
+  return { ok: true, currentPeriodEnd, outcome: redemption.outcome };
+}
+
+// ── Cancel ──────────────────────────────────────────────────────────────────
+
+/**
+ * Cancel at the end of the current period - shared by web and mobile.
+ *
+ *   - Only a paid row (active / cancel_pending) can be cancelled. Cancelling
+ *     used to work on any row with a Razorpay reference, and cancel_pending
+ *     with no period end is entitled - so a trial user with an abandoned
+ *     checkout, or a "none" row from an unpaid order, could "cancel" their way
+ *     into open-ended access.
+ *   - sub_ ids are cancelled at Razorpay (cancel_at_cycle_end); the webhook
+ *     moves the row to canceled when the cycle ends.
+ *   - order_ ids have nothing at Razorpay to cancel: a one-time order never
+ *     renews. The row becomes cancel_pending and access ends with
+ *     currentPeriodEnd (lib/entitlement.ts), with no webhook needed.
+ *   - past_due / unpaid sub_ rows (failed renewal) are cancelled immediately
+ *     and become canceled - see the branch below.
+ */
+export async function cancelAtPeriodEnd(userId: string, logTag: string): Promise<GateResult & { oneTime?: boolean }> {
+  const sub = await prisma.subscription.findUnique({
+    where: { userId },
+    select: { razorpaySubscriptionId: true, status: true },
+  });
+
+  const refId = sub?.razorpaySubscriptionId;
+
+  const hasKeys =
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID &&
+    process.env.RAZORPAY_KEY_SECRET &&
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID !== "rzp_test_REPLACE_ME";
+
+  // A failed web renewal (past_due = Razorpay still retrying the card,
+  // unpaid = halted, can resume if the card is fixed) is still a live
+  // subscription at Razorpay. The user must be able to stop it - refusing
+  // here would leave them being charged with no way out. There is no paid
+  // period left to run out, so it is cancelled immediately and the row goes
+  // straight to canceled: never cancel_pending, which would grant access.
+  if (sub && refId?.startsWith("sub_") && (sub.status === "past_due" || sub.status === "unpaid")) {
+    if (hasKeys) {
+      try {
+        // Second argument false = cancel now, not at cycle end.
+        await razorpay.subscriptions.cancel(refId, false);
+      } catch (err) {
+        console.error(`[${logTag}] Razorpay cancel error:`, err);
+        return { ok: false, status: 500, body: { error: "Failed to cancel subscription with Razorpay" } };
+      }
+    }
+    await prisma.subscription.updateMany({
+      where: { userId, status: sub.status },
+      data: { status: "canceled" },
+    });
+    console.log(`[${logTag}] cancelled failed-renewal subscription for user ${userId} (${sub.status})`);
+    return { ok: true, oneTime: false };
+  }
+
+  if (!sub || !refId || (sub.status !== "active" && sub.status !== "cancel_pending")) {
+    return { ok: false, status: 400, body: { error: "No active Razorpay subscription found" } };
+  }
+
+  const oneTime = !refId.startsWith("sub_");
+
+  // Already cancelled: a second tap is success, not a second Razorpay call
+  // (which Razorpay may reject for a subscription already set to end).
+  if (sub.status === "cancel_pending") return { ok: true, oneTime };
+
+  if (hasKeys && !oneTime) {
+    try {
+      // Second argument = cancel_at_cycle_end.
+      await razorpay.subscriptions.cancel(refId, true);
+    } catch (err) {
+      console.error(`[${logTag}] Razorpay cancel error:`, err);
+      return { ok: false, status: 500, body: { error: "Failed to cancel subscription with Razorpay" } };
+    }
+  }
+
+  await prisma.subscription.update({
+    where: { userId },
+    data: { status: "cancel_pending" },
+  });
+
+  console.log(`[${logTag}] cancel requested for user ${userId} (${oneTime ? "one-time order" : "recurring"})`);
+  return { ok: true, oneTime };
+}

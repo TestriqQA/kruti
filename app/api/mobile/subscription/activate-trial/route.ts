@@ -4,12 +4,12 @@
  * Explicit one-time trial activation. Called when the user taps
  * "Activate 7-Day Trial" on the plan-selection screen.
  *
- * Rules:
- *   • The trial can be activated AT MOST ONCE per user (tracked by
- *     subscription.trialEnd — once set, never resettable).
- *   • If a subscription row already exists and trialEnd is set → 400.
- *   • Otherwise create-or-update the row with status "trialing" and
- *     trialEnd = now + 7 days.
+ * Rules (canActivateTrial in lib/subscription-check.ts, shared with the
+ * GET /api/mobile/subscription flag so the button and the route agree):
+ *   • Allowed only when there is no subscription row, or the row is a blank
+ *     "none" row that never trialled, never paid and never stored a Razorpay
+ *     reference. Everything else → 409 TRIAL_ALREADY_USED.
+ *   • Never writes over a paid or trialing row.
  *
  * Place at: app/api/mobile/subscription/activate-trial/route.ts
  */
@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { canActivateTrial } from "@/lib/subscription-check";
 
 const TRIAL_DAYS = 7;
 
@@ -44,14 +45,15 @@ export async function POST(req: NextRequest) {
     where: { userId },
   });
 
-  // Trial already used (active OR expired) — reject.
-  if (existing?.trialEnd) {
+  // Trial used, paid, or a checkout started — reject. 409 rather than the old
+  // 400: the request is well-formed, the account's state is what refuses it.
+  if (!canActivateTrial(existing)) {
     return NextResponse.json(
       {
         error: "Trial already used",
         code: "TRIAL_ALREADY_USED",
       },
-      { status: 400 },
+      { status: 409 },
     );
   }
 
@@ -60,18 +62,32 @@ export async function POST(req: NextRequest) {
 
   try {
     if (existing) {
-      // Subscription row exists (e.g. razorpayCustomerId was set during a
-      // prior incomplete checkout) but trial was never used. Upgrade it
-      // to a trialing state.
-      await prisma.subscription.update({
-        where: { userId },
+      // A blank "none" row. The where clause repeats the eligibility test so
+      // a payment landing between the read above and this write cannot be
+      // overwritten with a trial: if the row changed, nothing matches.
+      const updated = await prisma.subscription.updateMany({
+        where: {
+          userId,
+          status: "none",
+          razorpaySubscriptionId: null,
+          currentPeriodEnd: null,
+          trialEnd: null,
+        },
         data: {
           status: "trialing",
           trialEnd,
           currency: existing.currency ?? "INR",
         },
       });
+      if (updated.count === 0) {
+        return NextResponse.json(
+          { error: "Trial already used", code: "TRIAL_ALREADY_USED" },
+          { status: 409 },
+        );
+      }
     } else {
+      // A concurrent create (another tap, the web jwt callback) loses on the
+      // unique userId and lands in the catch below as P2002 → 409.
       await prisma.subscription.create({
         data: {
           userId,
@@ -93,6 +109,12 @@ export async function POST(req: NextRequest) {
       daysRemaining: TRIAL_DAYS,
     });
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      return NextResponse.json(
+        { error: "Trial already used", code: "TRIAL_ALREADY_USED" },
+        { status: 409 },
+      );
+    }
     console.error("[mobile/activate-trial] failed:", err);
     return NextResponse.json(
       // Generic to the client, detail to the log: err.message can carry

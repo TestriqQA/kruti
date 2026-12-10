@@ -92,6 +92,18 @@ export const MAX_SKILLS = 25;
 export const MAX_SKILL_CHARS = 60;
 export const MAX_LIST_ITEMS = 25;
 export const MAX_LIST_ITEM_CHARS = 80;
+/** Display name. LinkedIn's own limit is far below this; it only stops abuse. */
+export const MAX_NAME_CHARS = 100;
+/**
+ * Free-text voice notes (the app's "voice description"), stored beside the tone
+ * key as `{ tone, voice }`. Prompt-bound, so capped like the other text fields.
+ */
+export const MAX_VOICE_DESCRIPTION_CHARS = 300;
+/**
+ * Appended verbatim to every published post. LinkedIn caps a post at 3,000
+ * characters, so a signature anywhere near that would crowd out the post itself.
+ */
+export const MAX_POST_SIGNATURE_CHARS = 500;
 
 /**
  * Normalise an incoming string array: strings only, trimmed, inner whitespace

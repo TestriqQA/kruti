@@ -3,8 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { postToLinkedIn } from "@/lib/linkedin-post";
-import { checkActiveSubscription } from "@/lib/subscription-check";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkPublishGate } from "@/lib/publish-gate";
 import { notPublishingNow } from "@/lib/publish-lock";
 
 // Publishing fetches the image from Blob and uploads it to LinkedIn, so it is
@@ -19,33 +18,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { allowed, reason } = await checkActiveSubscription(session.user.id);
-  if (!allowed) {
-    return NextResponse.json({ error: reason, subscriptionRequired: true }, { status: 403 });
-  }
-
-  const rl = checkRateLimit(session.user.id, "linkedin-post", RATE_LIMITS.linkedinPost);
-  if (!rl.allowed) {
-    // The cooldown goes out as a NUMBER as well as inside the sentence. Clients
-    // were scraping it back out of the text with /(\d+)\s*s/, which breaks the
-    // moment this wording changes. `rateLimited` says whose refusal this is:
-    // ours, not LinkedIn's, which the sentence alone never made clear.
-    const retryAfterSecs = rl.retryAfterSecs ?? RATE_LIMITS.linkedinPost.windowSecs;
-    console.warn(
-      `[publish:web] rate limited user ${session.user.id} for ${retryAfterSecs}s ` +
-        `(limit ${RATE_LIMITS.linkedinPost.maxRequests} per ${RATE_LIMITS.linkedinPost.windowSecs}s, per user)`,
-    );
-    return NextResponse.json(
-      {
-        error: `Too many requests. Try again in ${retryAfterSecs}s.`,
-        rateLimited: true,
-        retryAfterSecs,
-        limit: RATE_LIMITS.linkedinPost.maxRequests,
-        windowSecs: RATE_LIMITS.linkedinPost.windowSecs,
-        scope: "user",
-      },
-      { status: 429, headers: { "Retry-After": String(retryAfterSecs) } },
-    );
+  // Subscription + the shared "linkedin-post" budget. Lives in lib so the app's
+  // publish route applies exactly the same refusals (lib/publish-gate.ts).
+  const gate = await checkPublishGate(session.user.id, "web");
+  if (!gate.ok) {
+    return NextResponse.json(gate.body, { status: gate.status, headers: gate.headers });
   }
 
   const body = await req.json();

@@ -1,5 +1,11 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { startOfCycle } from "@/lib/post-quota";
+import {
+  entitledSubscriptionWhere,
+  isEntitledNow,
+  type EntitlementFields,
+} from "@/lib/entitlement";
 
 // ── Lifetime Free Email Domains ──────────────────────────────────────────────
 // Users with LinkedIn accounts from these email domains get a permanent free
@@ -7,7 +13,7 @@ import { startOfCycle } from "@/lib/post-quota";
 const LIFETIME_FREE_DOMAINS = ["testriq.com", "cinutedigital.com"];
 
 /**
- * Which accounts a background job may act on, as a Prisma `user` filter.
+ * Which accounts a background job may act on (see entitledUserFilter below).
  *
  * This has to agree with checkActiveSubscription() below, and for a long time
  * it did not. That function lets an admin through on its FIRST line, before it
@@ -35,26 +41,79 @@ const LIFETIME_FREE_DOMAINS = ["testriq.com", "cinutedigital.com"];
 /** Written once so the filter, the test below and the screen cannot drift. */
 export const ENTITLED_STATUSES = ["active", "trialing", "cancel_pending"] as const;
 
-export const ENTITLED_USER_FILTER = {
-  OR: [
-    { role: "admin" },
-    { subscription: { status: { in: [...ENTITLED_STATUSES] } } },
-  ],
-};
+// The rule itself lives in lib/entitlement.ts (no prisma import, so middleware
+// can share it). Re-exported here so callers keep one import.
+export { isEntitledNow, PERIOD_GRACE_MS } from "@/lib/entitlement";
 
 /**
- * The same question as ENTITLED_USER_FILTER, asked about a user already loaded.
+ * Which accounts a background job may act on, at `now`.
+ *
+ * A function, not a const, since the period-end and trial-end tests need the
+ * current time. It used to be a status-only const, so an expired trial or a
+ * one-time mobile order that ran out years ago still had posts published,
+ * newsletters sent and tokens refreshed. Expired trials drop out here now -
+ * that is intended: they could not generate, so they should not publish either.
+ */
+export function entitledUserFilter(now: Date = new Date()): Prisma.UserWhereInput {
+  return {
+    OR: [
+      { role: "admin" },
+      { subscription: entitledSubscriptionWhere(now) },
+    ],
+  };
+}
+
+/**
+ * The same question as entitledUserFilter, asked about a user already loaded.
  *
  * The screen needs it to tell someone WHY a post is not going out, which was
  * the whole problem: the cron filtered the account away in SQL and nothing on
- * any screen could say so.
+ * any screen could say so. It takes the whole subscription (not just status)
+ * so the screen and the cron agree about an expired period too.
  */
-export function isEntitled(user: {
-  role?: string | null;
-  subscriptionStatus?: string | null;
-}): boolean {
+export function isEntitled(
+  user: {
+    role?: string | null;
+    subscription?: EntitlementFields | null;
+  },
+  now: Date = new Date()
+): boolean {
   if (user.role === "admin") return true;
-  return (ENTITLED_STATUSES as readonly string[]).includes(user.subscriptionStatus ?? "");
+  return isEntitledNow(user.subscription, now);
+}
+
+// ── One-time trial ───────────────────────────────────────────────────────────
+
+/**
+ * May this user start the explicit 7-day trial (mobile activate-trial)?
+ *
+ * The rule used to be "trialEnd is null". But every paid activation clears
+ * trialEnd (both verify routes, the webhook, ensureLifetimeSubscription), so
+ * anyone who had ever paid looked trial-eligible again - and the route then
+ * wrote status "trialing" over whatever was there, including a live paid row.
+ *
+ * With no schema change there is no "trial used" column, so eligibility is
+ * read from every trace an earlier trial or payment leaves behind:
+ *   - no row at all, or
+ *   - status "none" AND no Razorpay reference ever stored AND no paid period
+ *     AND no trial end.
+ * Anything else has trialled, paid, or started a checkout, and is refused.
+ */
+export function canActivateTrial(
+  sub: {
+    status: string;
+    razorpaySubscriptionId: string | null;
+    currentPeriodEnd: Date | null;
+    trialEnd: Date | null;
+  } | null | undefined
+): boolean {
+  if (!sub) return true;
+  return (
+    sub.status === "none" &&
+    !sub.razorpaySubscriptionId &&
+    !sub.currentPeriodEnd &&
+    !sub.trialEnd
+  );
 }
 
 // ── Watermark ────────────────────────────────────────────────────────────────
@@ -195,18 +254,27 @@ export async function checkActiveSubscription(userId: string): Promise<{
     }
   }
 
-  if (sub.status === "active" || sub.status === "cancel_pending") {
+  // One rule with the crons and the dashboard - see lib/entitlement.ts. A
+  // trial with no end date still counts as running, as it always has here.
+  if (isEntitledNow(sub)) {
     return { allowed: true };
   }
 
   if (sub.status === "trialing") {
-    if (sub.trialEnd && sub.trialEnd < new Date()) {
-      return {
-        allowed: false,
-        reason: "Your free trial has ended. Subscribe to continue creating content.",
-      };
-    }
-    return { allowed: true };
+    return {
+      allowed: false,
+      reason: "Your free trial has ended. Subscribe to continue creating content.",
+    };
+  }
+
+  // Paid status, but the period (plus grace) is over. Only one-time mobile
+  // orders reach this in practice - recurring subscriptions change status on
+  // the webhook - so the message is about renewing, not about a failed charge.
+  if (sub.status === "active" || sub.status === "cancel_pending") {
+    return {
+      allowed: false,
+      reason: "Your subscription period has ended. Renew to continue creating content.",
+    };
   }
 
   return { allowed: false, reason: "Your subscription is not active. Please subscribe to continue." };
@@ -268,14 +336,20 @@ export async function getSubscriptionState(userId: string): Promise<Subscription
     return { ...base, status: "none" };
   }
 
-  // Paid, or cancelled but still inside the paid period.
-  if (sub.status === "active" || sub.status === "cancel_pending") {
+  // Paid, or cancelled but still inside the paid period (plus grace). Past
+  // that it falls through to the locked answer at the bottom, status intact.
+  if ((sub.status === "active" || sub.status === "cancel_pending") && isEntitledNow(sub)) {
     return { ...base, status: sub.status, trialEnd: sub.trialEnd };
   }
 
   if (sub.status === "trialing") {
+    // No end date = running, the same as checkActiveSubscription. This used to
+    // lock such a row while the API guards let it through.
+    if (!sub.trialEnd) {
+      return { ...base, status: "trialing", trialEnd: null };
+    }
     const now = Date.now();
-    const endMs = sub.trialEnd ? sub.trialEnd.getTime() : 0;
+    const endMs = sub.trialEnd.getTime();
     const msLeft = endMs - now;
     if (msLeft > 0) {
       return {
@@ -299,7 +373,7 @@ export async function getSubscriptionState(userId: string): Promise<Subscription
     };
   }
 
-  // canceled | past_due | unpaid | anything unknown - not entitled.
+  // canceled | past_due | unpaid | expired paid period | unknown - not entitled.
   return {
     ...base,
     entitled: false,
