@@ -26,6 +26,13 @@ interface Subscription {
   razorpayCustomerId: string | null;
   razorpaySubscriptionId: string | null;
   currency: string | null;
+  /**
+   * The status to show, from subscriptionView() on the server: the
+   * stored status, or "expired" once a paid/trial row is past its end (plus
+   * grace). Every branch of the subscription card reads this, never `status`,
+   * so the card agrees with the gates.
+   */
+  displayStatus: string;
 }
 
 interface User {
@@ -335,6 +342,7 @@ export default function SettingsClient({ user }: { user: User | null }) {
   }
 
   const sub = user?.subscription;
+  const subStatus = sub?.displayStatus;
   const now = new Date();
   const trialDaysLeft = sub?.trialEnd
     ? Math.max(0, Math.ceil((new Date(sub.trialEnd).getTime() - now.getTime()) / 86400000))
@@ -741,25 +749,32 @@ export default function SettingsClient({ user }: { user: User | null }) {
                 <div className="flex items-center gap-2">
                   <span className={cn(
                     "text-xs px-2 py-0.5 rounded-full font-medium",
-                    sub.status === "active" ? "bg-ok-tint text-ok" :
-                    sub.status === "trialing" ? "bg-warn-tint text-warn" :
+                    subStatus === "active" ? "bg-ok-tint text-ok" :
+                    subStatus === "trialing" ? "bg-warn-tint text-warn" :
                     "bg-bad-tint text-bad"
                   )}>
-                    {sub.status === "trialing"
+                    {subStatus === "trialing"
                       ? `Free Trial - ${trialDaysLeft} day${trialDaysLeft !== 1 ? "s" : ""} left`
-                      : sub.status === "active"
+                      : subStatus === "active"
                       ? `Active - ${sub.currency === "USD" ? "$19" : "\u20B9999"}/month`
+                      : subStatus === "expired"
+                      ? (sub.status === "trialing" ? "Trial ended" : "Plan expired")
                       : sub.status}
                   </span>
                 </div>
-                {sub.currentPeriodEnd && sub.status === "active" && (
+                {sub.currentPeriodEnd && subStatus === "active" && (
                   <p className="text-xs text-text-2">
                     Renews {new Date(sub.currentPeriodEnd).toLocaleDateString()}
                   </p>
                 )}
-                {sub.trialEnd && sub.status === "trialing" && (
+                {sub.trialEnd && subStatus === "trialing" && (
                   <p className="text-xs text-text-2">
                     Trial ends {new Date(sub.trialEnd).toLocaleDateString()}
+                  </p>
+                )}
+                {subStatus === "expired" && sub.status !== "trialing" && sub.currentPeriodEnd && (
+                  <p className="text-xs text-text-2">
+                    Ended {new Date(sub.currentPeriodEnd).toLocaleDateString()} - renew to keep creating posts
                   </p>
                 )}
               </div>
@@ -768,7 +783,7 @@ export default function SettingsClient({ user }: { user: User | null }) {
             )}
           </div>
 
-          {sub?.razorpaySubscriptionId && sub.status === "active" ? (
+          {sub?.razorpaySubscriptionId && subStatus === "active" ? (
             <div className="relative">
               <button
                 onClick={() => setShowCancelConfirm(true)}
@@ -806,12 +821,12 @@ export default function SettingsClient({ user }: { user: User | null }) {
                 </div>
               )}
             </div>
-          ) : sub?.status !== "active" ? (
+          ) : subStatus !== "active" ? (
             <a
               href="/subscribe"
               className="flex items-center gap-2 text-sm px-4 py-2 bg-brand text-white rounded-control hover:bg-brand-hover transition-colors"
             >
-              Subscribe Now
+              {subStatus === "expired" && sub?.status !== "trialing" ? "Renew Plan" : "Subscribe Now"}
             </a>
           ) : null}
         </div>

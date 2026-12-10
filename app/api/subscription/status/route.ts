@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { subscriptionView } from "@/lib/subscription-check";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -14,7 +15,7 @@ export async function GET() {
   });
 
   if (!sub) {
-    return NextResponse.json({ status: "none", daysRemaining: 0 });
+    return NextResponse.json({ status: "none", ...subscriptionView(session.user), daysRemaining: 0 });
   }
 
   const now = new Date();
@@ -27,7 +28,11 @@ export async function GET() {
   }
 
   return NextResponse.json({
+    // `status` stays the stored value for existing readers; effectiveStatus /
+    // hasAccess apply the gate's rule (a lapsed paid row reads "expired").
     status: sub.status,
+    // role/email come from the session - no extra query for the bypass.
+    ...subscriptionView({ ...session.user, subscription: sub }, now),
     trialEnd: sub.trialEnd?.toISOString() ?? null,
     currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
     daysRemaining,

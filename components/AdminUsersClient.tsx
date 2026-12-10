@@ -4,6 +4,19 @@ import { useState, useCallback } from "react";
 import { Search, Shield, ShieldOff, Trash2, Database, UserX, MoreVertical } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { cn } from "@/lib/utils";
+import { displaySubscriptionStatus } from "@/lib/entitlement";
+
+// Admin sees the stored status (it is what the webhook wrote and what the
+// status actions change) plus an "expired" tag when the gate's rule says the
+// row is over - a one-time mobile order stays "active" after its month ends.
+function lapsedTag(sub: { status: string; trialEnd: string | Date | null; currentPeriodEnd: string | Date | null } | null | undefined) {
+  if (!sub || displaySubscriptionStatus(sub) !== "expired") return null;
+  return (
+    <span className="ml-1.5 text-xs px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400">
+      expired
+    </span>
+  );
+}
 
 interface UserRow {
   id: string;
@@ -148,7 +161,7 @@ export default function AdminUsersClient({
                       <span className="text-xs text-gray-400">user</span>
                     )}
                   </td>
-                  <td className="px-4 py-3">{statusBadge(user.subscription?.status)}</td>
+                  <td className="px-4 py-3">{statusBadge(user.subscription?.status)}{lapsedTag(user.subscription)}</td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{user._count.contentPlans}</td>
                   <td className="px-4 py-3 text-gray-500 dark:text-gray-400 text-xs">{new Date(user.createdAt).toLocaleDateString()}</td>
                   <td className="px-4 py-3 text-right relative">
