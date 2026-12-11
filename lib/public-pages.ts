@@ -38,4 +38,6 @@ export const PUBLIC_PAGES: PublicPage[] = [
   { path: "/cookies", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
   { path: "/refund", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
   { path: "/disclaimer", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
+  { path: "/shipping", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/contact", priority: 0.5, changeFrequency: "yearly", lastModified: "2026-12-11" },
 ];

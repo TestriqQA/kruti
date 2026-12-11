@@ -23,23 +23,25 @@ const display = Plus_Jakarta_Sans({
  * SITE_URL rather than the request host on purpose - otherwise a Vercel preview
  * deploy would emit canonicals pointing at itself.
  *
- * Title and description are S-02's approved text. Pages that need their own
+ * Title and description started as S-02's approved text; the "Free" / "Free
+ * forever" wording was changed in Dec 2026 because there is no free-forever plan,
+ * only a 7-day free trial and one paid plan. Pages that need their own
  * values override these; anything that does not gets these.
  */
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: "Free AI LinkedIn Post Generator & Scheduler | Kruti.io",
+  title: "AI LinkedIn Post Generator & Scheduler - 7-Day Free Trial | Kruti.io",
   description:
-    "Personalized content strategy, editable LinkedIn text posts, and automatic publishing. Free forever. Paid plans add images, carousels and full automation.",
+    "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start with a 7-day free trial, then ₹999/month.",
   alternates: {
     canonical: "/",
   },
   openGraph: {
     type: "website",
     siteName: "Kruti.io",
-    title: "Free AI LinkedIn Post Generator & Scheduler | Kruti.io",
+    title: "AI LinkedIn Post Generator & Scheduler - 7-Day Free Trial | Kruti.io",
     description:
-      "Personalized content strategy, editable LinkedIn text posts, and automatic publishing. Free forever. Paid plans add images, carousels and full automation.",
+      "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start with a 7-day free trial, then ₹999/month.",
     url: "/",
     locale: "en_IN",
     // Absolute on purpose: a relative og:image resolved against the dev origin
@@ -51,9 +53,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Free AI LinkedIn Post Generator & Scheduler | Kruti.io",
+    title: "AI LinkedIn Post Generator & Scheduler - 7-Day Free Trial | Kruti.io",
     description:
-      "Personalized content strategy, editable LinkedIn text posts, and automatic publishing. Free forever. Paid plans add images, carousels and full automation.",
+      "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start with a 7-day free trial, then ₹999/month.",
     images: [absoluteUrl(OG_IMAGE_PATH)],
   },
   verification: {

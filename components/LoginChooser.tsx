@@ -57,7 +57,7 @@ export default function LoginChooser({ callbackUrl }: { callbackUrl?: string }) 
               Sign in with LinkedIn
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              For all Kruti.io users. New here? This also creates your free account.
+              For all Kruti.io users. New here? This also creates your account and starts a 7-day free trial.
             </p>
             <button
               type="button"

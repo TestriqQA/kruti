@@ -1,4 +1,4 @@
-import { COMPANY } from "@/lib/company";
+import { COMPANY, companyNameWithConstitution } from "@/lib/company";
 import Link from "next/link";
 import SignInButton from "@/components/SignInButton";
 
@@ -14,9 +14,11 @@ const RESOURCE_LINKS = [
 ];
 
 const LEGAL_LINKS = [
+  { href: "/contact", label: "Contact us" },
   { href: "/privacy", label: "Privacy" },
   { href: "/terms", label: "Terms" },
   { href: "/refund", label: "Refunds" },
+  { href: "/shipping", label: "Shipping & delivery" },
   { href: "/cookies", label: "Cookies" },
   { href: "/disclaimer", label: "Disclaimer" },
 ];
@@ -91,21 +93,41 @@ export default function Footer({ reviewLogin = false }: { reviewLogin?: boolean 
           <FooterColumn title="Legal" links={LEGAL_LINKS} />
         </div>
 
-        {/* The registered-entity block that sat here - name, address and GSTIN -
-            was removed at the owner's request. A contact address and the
-            copyright line are what remain. */}
+        {/* Who operates the service, site-wide. Reads from lib/company.ts so it
+            cannot disagree with the legal pages, /contact or the JSON-LD. The
+            proprietor's name and the GSTIN are deliberately not shown. */}
         <div className="mt-10 border-t border-gray-200 pt-6 dark:border-white/10">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              <a
-                href={`mailto:${COMPANY.supportEmail}`}
-                className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
-              >
-                {COMPANY.supportEmail}
-              </a>
-            </p>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="max-w-md">
+              <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
+                Kruti.io is a product of {companyNameWithConstitution()}, {COMPANY.address.district},{" "}
+                {COMPANY.address.region}, {COMPANY.address.country}.
+              </p>
+              <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                <a
+                  href={`mailto:${COMPANY.supportEmail}`}
+                  className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                >
+                  {COMPANY.supportEmail}
+                </a>
+                {" "}&middot;{" "}
+                <a
+                  href={`tel:${COMPANY.phoneTel}`}
+                  className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                >
+                  {COMPANY.phone}
+                </a>
+                {" "}&middot;{" "}
+                <Link
+                  href="/contact"
+                  className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                >
+                  Contact us
+                </Link>
+              </p>
+            </div>
             <p className="text-xs text-gray-400 dark:text-gray-500 sm:text-right">
-              &copy; 2024-{year} Kruti.io. All rights reserved.
+              &copy; 2024-{year} {COMPANY.name}. All rights reserved.
             </p>
           </div>
         </div>

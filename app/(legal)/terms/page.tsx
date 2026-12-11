@@ -1,3 +1,4 @@
+import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
@@ -6,7 +7,7 @@ import LegalSection from "@/components/LegalSection";
 export const metadata: Metadata = {
   title: "Terms of Use | Kruti.io",
   description:
-    "Terms of Use for Kruti.io, the AI-powered LinkedIn content platform",
+    "Terms of Use for Kruti.io, the AI-powered LinkedIn content platform by Cinute InfoMedia.",
 };
 
 export default function TermsOfUsePage() {
@@ -17,15 +18,16 @@ export default function TermsOfUsePage() {
           Terms of Use
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
       <LegalSection id="acceptance" title="1. Acceptance of Terms">
         <p>
           By accessing or using <strong>Kruti.io</strong> at kruti.io (the &ldquo;Service&rdquo;),
-          (&ldquo;we,&rdquo; &ldquo;us,&rdquo; or
-          &ldquo;our&rdquo;), you agree to be bound by these Terms of Use (&ldquo;Terms&rdquo;).
+          operated by <strong>{COMPANY.name}</strong>, a {COMPANY.constitution.toLowerCase()}{" "}
+          registered in {COMPANY.address.region}, {COMPANY.address.country} (&ldquo;we,&rdquo;
+          &ldquo;us,&rdquo; or &ldquo;our&rdquo;), you agree to be bound by these Terms of Use (&ldquo;Terms&rdquo;).
         </p>
         <p>
           If you do not agree with any part of these Terms, you must not use the Service. You
@@ -38,7 +40,7 @@ export default function TermsOfUsePage() {
           <Link href="/refund" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Refund Policy</Link>,{" "}
           <Link href="/cookies" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Cookie Policy</Link>, and{" "}
           <Link href="/disclaimer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Disclaimer</Link>,
-          constitute the entire agreement between you and us regarding the Service.
+          constitute the entire agreement between you and {COMPANY.name} regarding the Service.
         </p>
       </LegalSection>
 
@@ -74,27 +76,27 @@ export default function TermsOfUsePage() {
           <li>You are responsible for maintaining the security of your LinkedIn account.</li>
           <li>You must provide accurate and complete information during onboarding.</li>
           <li>
-            Your account starts on the <strong>Free Forever</strong> plan upon your first
-            sign-in. It does not expire and requires no payment information.
+            Your account starts with a <strong>7-day free trial</strong> upon your first
+            sign-in. The trial requires no payment information and lets you generate up to 7
+            posts. When it ends, you need a Content Pro subscription to keep using the Service.
           </li>
           <li>
-            You must not create multiple accounts for the purpose of abusing the Free Forever
-            plan or any promotional offers.
+            You must not create multiple accounts for the purpose of abusing the free trial or
+            any promotional offers.
           </li>
         </ul>
       </LegalSection>
 
       <LegalSection id="subscription-billing" title="4. Subscription and Billing">
         <p>
-          Free Forever requires no payment and no subscription. Upgrading to a paid plan adds a
-          recurring subscription:
+          The 7-day free trial requires no payment and does not convert into a paid subscription
+          automatically. After the trial, the Service is available on one recurring plan:
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong>Semi-Automatic:</strong> &#8377;6,300/month
-          </li>
-          <li>
-            <strong>Full Automation:</strong> &#8377;9,300/month
+            <strong>Content Pro:</strong> &#8377;999/month for customers in India, or US$19/month
+            for international customers. It includes up to 30 AI-generated posts per 30-day
+            cycle.
           </li>
           <li>
             Billing is handled by <strong>Razorpay</strong> and recurs monthly on the anniversary
@@ -210,7 +212,7 @@ export default function TermsOfUsePage() {
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
             The Kruti.io platform, including its design, codebase, UI, branding, and
-            documentation, is our property and is
+            documentation, is the property of <strong>{COMPANY.name}</strong> and is
             protected by applicable intellectual property laws.
           </li>
           <li>
@@ -235,7 +237,7 @@ export default function TermsOfUsePage() {
         <p>To the maximum extent permitted by applicable law:</p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            Kruti.io shall not be liable for any indirect,
+            Kruti.io and {COMPANY.name} shall not be liable for any indirect,
             incidental, special, consequential, or punitive damages arising from your use of the
             Service.
           </li>
@@ -259,7 +261,7 @@ export default function TermsOfUsePage() {
           <li>
             <strong>By you:</strong> You may cancel your subscription at any time from the
             Settings page or by contacting{" "}
-            <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">support@kruti.io</a>.
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>.
             Cancellation takes effect at the end of the current billing period.
           </li>
           <li>
