@@ -48,7 +48,7 @@ export default function ReviewLoginForm() {
     <form
       onSubmit={handleSubmit}
       aria-labelledby="review-login-title"
-      className="mt-8 w-full max-w-sm rounded-xl border border-dashed border-slate-300 bg-white/70 p-5 dark:border-white/15 dark:bg-white/[0.03]"
+      className="w-full rounded-xl border border-dashed border-slate-300 bg-white/70 p-5 dark:border-white/15 dark:bg-white/[0.03]"
     >
       <div className="flex items-center gap-2">
         <KeyRound className="h-4 w-4 text-slate-500 dark:text-slate-400" />
@@ -57,7 +57,7 @@ export default function ReviewLoginForm() {
         </h2>
       </div>
       <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-        For payment-gateway verification only. Everyone else, use LinkedIn above.
+        For payment-gateway verification only. Everyone else, continue with LinkedIn.
       </p>
 
       <label htmlFor="review-email" className="mt-4 block text-xs font-medium text-slate-700 dark:text-slate-300">

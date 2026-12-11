@@ -41,7 +41,12 @@ function FooterColumn({ title, links }: { title: string; links: { href: string; 
   );
 }
 
-export default function Footer() {
+// reviewLogin is only ever true from LandingPage (home page, request-time). The
+// blog and legal layouts are statically rendered, so they leave it off and their
+// "Sign in" keeps going straight to LinkedIn: a build-time flag could outlive the
+// REVIEW_LOGIN_* env and add a /login hop for real users. The reviewer starts on
+// the home page, where every button is covered.
+export default function Footer({ reviewLogin = false }: { reviewLogin?: boolean }) {
   const year = new Date().getFullYear();
   return (
     <footer className="mt-auto border-t border-gray-200 bg-[#F6F8FB] dark:border-white/10 dark:bg-[#0A0E14]">
@@ -75,6 +80,7 @@ export default function Footer() {
               ))}
               <li>
                 <SignInButton
+                  toLogin={reviewLogin}
                   className="text-sm text-gray-600 transition-colors hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400"
                 >
                   Sign in

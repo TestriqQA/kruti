@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import LandingPage from "@/components/LandingPage";
+import LoginChooser from "@/components/LoginChooser";
 import { isReviewLoginEnabled } from "@/lib/review-login";
 
 export default async function LoginPage({
@@ -13,12 +14,11 @@ export default async function LoginPage({
   if (session) {
     redirect(searchParams.callbackUrl || "/dashboard");
   }
-  // Server-side so the reviewer form is absent from the page entirely unless the
-  // REVIEW_LOGIN_* env vars are set.
-  return (
-    <LandingPage
-      callbackUrl={searchParams.callbackUrl}
-      reviewLogin={isReviewLoginEnabled()}
-    />
-  );
+  // Decided on the server: only while the REVIEW_LOGIN_* env vars are set does
+  // /login become a two-option sign-in page (LinkedIn + reviewer form). Otherwise
+  // it is the landing page exactly as before, and the chooser's code is never sent.
+  if (isReviewLoginEnabled()) {
+    return <LoginChooser callbackUrl={searchParams.callbackUrl} />;
+  }
+  return <LandingPage callbackUrl={searchParams.callbackUrl} />;
 }
