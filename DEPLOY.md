@@ -160,6 +160,38 @@ error (HSTS ki wajah se user click karke aage bhi nahi ja sakte).
 
 **Rollback:** `CRON_ENABLED` khaali → `docker compose up -d --no-deps cron` → Vercel crons enable → DNS wapas Vercel.
 
+## Reviewer login (Razorpay website review)
+
+Razorpay ko test account ka email + password chahiye, aur Kruti me sirf LinkedIn login hai.
+Isliye ek env-only reviewer account hai ([lib/review-login.ts](lib/review-login.ts)). **Sirf
+review pending ho tab tak on rakho.**
+
+**Enable**
+1. `.env` me `REVIEW_LOGIN_EMAIL` (koi bhi inbox, par `@testriq.com` / `@cinutedigital.com`
+   **nahi** — woh lifetime-free hai, paywall dikhega hi nahi) aur `REVIEW_LOGIN_PASSWORD`
+   (kam se kam 16 characters, 8+ alag characters, random). Password chat/email me plain mat bhejo — Razorpay ke form me hi daalo.
+2. `docker compose up -d --no-deps kruti` (env process start pe padha jaata hai). Vercel pe:
+   env add karke redeploy.
+3. Logs me `[review-login] Disabled: ...` dikhe to value galat hai — message wajah batata hai.
+
+**Verify** (incognito window me)
+1. `/login` pe LinkedIn button ke neeche "Reviewer login" box dikhna chahiye.
+2. Email + password → seedha `/subscribe` (trial expired wala pricing page) → "Subscribe"
+   pe Razorpay checkout khulta hai. Payment karne ki zaroorat nahi.
+3. `/dashboard` pe paywall lock dikhna chahiye; baaki pages `/dashboard` pe wapas aate hai.
+4. Galat password 5 baar → "Too many attempts" (15 min, per IP; sab IPs milake 20).
+
+**Disable** (approval ke baad)
+1. Dono `REVIEW_LOGIN_*` `.env` se hatao → `docker compose up -d --no-deps kruti`
+   (Vercel: env hatao + redeploy). Form aur provider dono gayab.
+2. Pehle se khula reviewer session 24h tak chal sakta hai (JWT maxAge). Turant band karna ho
+   to us email ka User row delete karo (`npm run db:studio`; admin panel me delete nahi hai) —
+   jwt callback agli request pe hi session invalid kar deta hai.
+
+Account khud koi LinkedIn link nahi rakhta, kisi asli LinkedIn/admin account ka email set
+kiya to login refuse hota hai, aur agar reviewer ne sach me pay kar diya to uski `active`
+subscription dobara login pe overwrite nahi hoti.
+
 ## Jab kuch gadbad ho
 
 | Dikha | Dekho |

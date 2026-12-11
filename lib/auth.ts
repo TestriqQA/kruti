@@ -4,6 +4,7 @@ import LinkedInProvider from "next-auth/providers/linkedin";
 import { prisma } from "@/lib/prisma";
 import { syncLinkedInProfile } from "@/lib/linkedin";
 import { isLifetimeFreeEmail, ensureLifetimeSubscription } from "@/lib/subscription-check";
+import { reviewLoginProviders } from "@/lib/review-login";
 
 export const authOptions: NextAuthOptions = {
   adapter: PrismaAdapter(prisma) as NextAuthOptions["adapter"],
@@ -26,6 +27,12 @@ export const authOptions: NextAuthOptions = {
         };
       },
     }),
+    // Razorpay's website review needs a username + password. Empty unless both
+    // REVIEW_LOGIN_* env vars are set - see lib/review-login.ts. The callbacks
+    // below need nothing extra for it: signIn's LinkedIn work is provider-gated,
+    // and authorize() creates the expired Subscription row before jwt runs, so
+    // the 7-day auto-trial there never fires for the reviewer.
+    ...reviewLoginProviders(),
   ],
   callbacks: {
     async signIn({ user, account }) {
