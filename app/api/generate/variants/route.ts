@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { generateTextWithConfig, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { cleanGeneratedTitle } from "@/lib/format";
+import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildVariantPostPrompt, VARIANT_STYLE_NAMES } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
@@ -87,12 +89,15 @@ export async function POST(req: NextRequest) {
         style,
         effectiveHumanMode
       );
-      return generateTextWithConfig(prompt, {
+      return generateStructuredJson<GeneratedVariant>(prompt, SINGLE_POST_SCHEMA, {
         temperature: VARIANT_TEMPERATURES[i],
-      }).then((raw) => {
-        const parsed = parseJSON<GeneratedVariant>(raw);
-        return { ...parsed, style };
-      });
+      }).then(({ data }) => ({
+        ...data,
+        // Same clamp as every other generated title; the editor drops this
+        // straight into the title field when a variant is picked.
+        title: cleanGeneratedTitle(data.title),
+        style,
+      }));
     });
 
     const variants = await Promise.all(variantPromises);

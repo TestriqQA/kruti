@@ -14,6 +14,19 @@
  * text-on-accent contrast, which means no generated image can come out
  * unreadable - the failure mode that no amount of prompt wording fixed.
  *
+ * The bar, as WCAG contrast ratios, for EVERY palette (light and dark):
+ *   accent    vs bg and surface  >= 4.5  (accent is set as small text too:
+ *                                         step labels, card numbers, AFTER)
+ *   onAccent  vs accent          >= 4.5
+ *   textMuted vs bg and surface  >= 4.5
+ *   text      vs bg              >= 7
+ * Arctic, Citrus, Sage, Clay and Rose were under it (Arctic's accent at 3.5,
+ * Citrus's white-on-orange at 3.6) and were darkened just enough to clear it,
+ * keeping their hue - except Citrus. Its orange, darkened to pass, landed on
+ * Ember's burnt orange (CIE76 delta-E 4, two palettes that look the same), so
+ * Citrus moved to a golden amber instead (delta-E 30 from Ember). Check any new
+ * or edited palette against these numbers AND against its neighbours' accents.
+ *
  * The spread intentionally mirrors the register the brief prompt already asks
  * for: light editorial, deep editorial, bold colour-block, muted minimal, warm,
  * earthy, and cool/technical. Five light and five dark, so two posts with
@@ -134,7 +147,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#D5DED0",
     text: "#1F2A20",
     textMuted: "#5F6F60",
-    accent: "#4F7A52",
+    accent: "#4D7750",
     onAccent: "#FFFFFF",
   },
   {
@@ -150,7 +163,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#E8D5C4",
     text: "#2B1E17",
     textMuted: "#7A6354",
-    accent: "#C2563B",
+    accent: "#B45037",
     onAccent: "#FFFFFF",
   },
   {
@@ -278,7 +291,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#EFCDD5",
     text: "#3F1D2B",
     textMuted: "#8A5E6C",
-    accent: "#BE4A6E",
+    accent: "#B7476A",
     onAccent: "#FFFFFF",
   },
   {
@@ -325,8 +338,8 @@ export const IMAGE_THEMES: ImageTheme[] = [
     surface: "#FFFFFF",
     border: "#C7E0EC",
     text: "#13303C",
-    textMuted: "#5B7C89",
-    accent: "#0891B2",
+    textMuted: "#567581",
+    accent: "#077B97",
     onAccent: "#FFFFFF",
   },
   {
@@ -364,7 +377,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
   {
     id: "citrus",
     family: "vivid",
-    palettePhrase: "a warm white field, charcoal type, and a vivid orange accent",
+    palettePhrase: "a warm white field, charcoal type, and a golden-amber accent",
     name: "Citrus",
     when: "energetic, launch and momentum posts",
     mode: "light",
@@ -374,7 +387,7 @@ export const IMAGE_THEMES: ImageTheme[] = [
     border: "#F2DCBC",
     text: "#1F1A14",
     textMuted: "#776C5C",
-    accent: "#EA580C",
+    accent: "#A16207",
     onAccent: "#FFFFFF",
   },
   {
@@ -448,9 +461,9 @@ function hash32(s: string): number {
  * It used to choose, from a seeded slice of the menu, and the result was that
  * every image came out green. Three reasons, all of them measured:
  *
- *  1. The carousel and code-render paths called themeMenuBlock() with NO seed,
- *     and seededSlice() returns the whole list unrotated when the seed is
- *     missing - so those paths saw the same ten options in the same order on
+ *  1. The carousel and code-render paths called themeMenuBlock() with NO seed
+ *     (both since removed), and seededSlice() returned the whole list
+ *     unrotated when the seed was missing - so those paths saw the same ten options in the same order on
  *     every post, for every user, and never had any variety mechanism at all.
  *  2. Even where the seed WAS passed, the slice keeps 6 of 10 and the three
  *     green-ish palettes sit at indices 3, 6 and 8 - so all ten rotations
@@ -490,6 +503,38 @@ export function assignThemeFrom(
   return list[(hash32(seed || "") + offset) % list.length];
 }
 
+/**
+ * A SHORT palette menu for the image-spec model: `size` consecutive palettes
+ * from the same family pool assignThemeFrom() draws from.
+ *
+ * Why a window and not the whole list: the model choosing from all twenty is
+ * what made every image green (see assignThemeFrom). Three neighbours from the
+ * style's own pool let the model pick on mood while the seed + offset still
+ * decide which three.
+ *
+ * The window STRIDES by its own size: offset k starts at hash + k * size, so
+ * consecutive offsets get disjoint windows (until the 8-palette pool wraps).
+ * A step of 1 overlapped by two palettes, so a regenerate (offset + 1) could
+ * hand the model the very palette it just chose and come back the same colour,
+ * and neighbours in a bulk run (shared seed + index) shared most of a menu.
+ * Offset 0 still starts where assignThemeFrom(families, seed, 0) lands; other
+ * offsets do not, and menu[0] is simply this window's fallback.
+ */
+export function themeMenuFrom(
+  families: readonly ThemeFamily[] | undefined,
+  seed: string,
+  offset = 0,
+  size = 3
+): ImageTheme[] {
+  const pool = families?.length
+    ? IMAGE_THEMES.filter((t) => families.includes(t.family))
+    : [];
+  const list = pool.length > 0 ? pool : IMAGE_THEMES;
+  const n = Math.min(size, list.length);
+  const start = (hash32(seed || "") + offset * n) % list.length;
+  return Array.from({ length: n }, (_, i) => list[(start + i) % list.length]);
+}
+
 export function assignTheme(seed: string, offset = 0): ImageTheme {
   const i = (hash32(seed || "") + offset) % IMAGE_THEMES.length;
   return IMAGE_THEMES[i];
@@ -512,50 +557,4 @@ export function withAlpha(hex: string, alpha: number): string {
   const g = (n >> 8) & 255;
   const b = n & 255;
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
-}
-
-/** The menu, formatted for the brief prompt. */
-
-/**
- * A stable number from a string, so the same post always gets the same slice
- * and a regenerate does not reshuffle the look.
- */
-function seedHash(seed: string): number {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;
-  return Math.abs(h);
-}
-
-/**
- * Rotate the list by the seed and drop a slice of it.
- *
- * Rotating alone is not enough - the model reads the whole menu, so order
- * barely moves its choice. Removing options does. `keep` stays generous so
- * there is always a sensible fit for any subject; it only stops one option
- * winning on every post.
- */
-function seededSlice<T>(items: readonly T[], seed: string | undefined, keepRatio: number): readonly T[] {
-  if (!seed || items.length < 4) return items;
-  const h = seedHash(seed);
-  const rotated = [...items.slice(h % items.length), ...items.slice(0, h % items.length)];
-  const keep = Math.max(3, Math.round(items.length * keepRatio));
-  return rotated.slice(0, keep);
-}
-
-/**
- * The palette menu for the brief prompt.
- *
- * Seeded the same way the style menu is, and for the same reason: every image
- * was arriving in the same dark blue because the model, seeing one post at a
- * time, had no way to know it had already used that palette.
- */
-export function themeMenuBlock(seed?: string): string {
-  return seededSlice(IMAGE_THEMES, seed, 0.6)
-    .map((t) => `- "${t.id}" (${t.name}, ${t.mode}): ${t.when}`)
-    .join("\n");
-}
-
-/** The ids on offer for this seed - must match what the menu shows. */
-export function themeIdsFor(seed?: string): string[] {
-  return seededSlice(IMAGE_THEMES, seed, 0.6).map((t) => t.id);
 }

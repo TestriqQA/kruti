@@ -87,12 +87,12 @@ export const VISUAL_STYLES: VisualStyle[] = [
       "A candid documentary photograph caught mid-MOMENT, not a picture of an office. Something is happening in the frame: a decision landing, someone leaning back from a screen, two people disagreeing over a diagram, a hand frozen mid-gesture, a room reacting. Shoot it like a photojournalist - a deliberate angle rather than eye-level centre: low from the desk, high looking down, through a doorway, past a foreground object, caught in a reflection. Hard directional light, deep shadow, real texture, shallow depth of field. Turn every monitor away from camera or catch it at a steep angle so it reads as glow and colour, never as an interface. No posed smiles, no flat overhead fluorescent, no stock-photo calm.",
   },
   {
-    id: "pixar-character",
-    name: "Pixar-style 3D character",
+    id: "3d-animated-character",
+    name: "3D animated character",
     when: "relatable, funny or human moments from working life",
     textLoad: "medium",
     direction:
-      "A warm Pixar-style 3D character illustration - an expressive animal or person in a believable, detailed workplace, big friendly eyes, soft rounded forms, cinematic lighting and rich colour. Charming and funny rather than corporate, with small storytelling props in the scene.",
+      "A warm 3D animated-film character illustration - an expressive animal or person in a believable, detailed workplace, big friendly eyes, soft rounded forms, cinematic lighting and rich colour. Charming and funny rather than corporate, with small storytelling props in the scene.",
   },
   {
     id: "flat-cartoon",
@@ -111,12 +111,12 @@ export const VISUAL_STYLES: VisualStyle[] = [
       "A loose hand-drawn illustration on warm off-white paper - ink linework with a light wash of one or two accent colours, slightly imperfect strokes, handwritten-feeling captions. Charming, personal, like a smart doodle from a notebook.",
   },
   {
-    id: "ghibli-illustration",
-    name: "Painterly Ghibli-style scene",
+    id: "painterly-anime",
+    name: "Painterly anime landscape",
     when: "a journey, a reflection, a quieter or more personal story",
     textLoad: "low",
     direction:
-      "A soft painterly anime-style illustration in the spirit of hand-painted Studio Ghibli backgrounds - lush detail, warm atmospheric light, gentle colour grading, a lone figure or small scene set in a larger landscape. Nostalgic and calm, painted rather than rendered.",
+      "A soft painterly anime-style illustration with hand-painted, watercolour-like backgrounds - lush detail, warm atmospheric light, gentle colour grading, a lone figure or small scene set in a larger landscape. Nostalgic and calm, painted rather than rendered.",
   },
   {
     id: "isometric-scene",

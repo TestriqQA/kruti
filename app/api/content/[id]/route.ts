@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { isImageCategoryId } from "@/lib/image-categories";
+import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions);
@@ -74,9 +75,25 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const updated = await prisma.post.update({
-    where: { id: params.id },
+  // A write that re-arms the post (status or time) must not land while a
+  // publish holds it - see lib/publish-lock.ts. Autosave (title/body/signature)
+  // and media edits are not re-arming and stay open.
+  const rearms = "status" in body || "scheduledAt" in body;
+  //
+  // The publish lock's age is read from updatedAt. An edit to a post that is
+  // "publishing" keeps the old value (freeze), so autosave cannot keep a lock
+  // that a killed run abandoned alive indefinitely. The freeze only applies if
+  // the row is still exactly what was read: if a publish took the lock (or
+  // released it) in between, the write fails and is made again as a normal
+  // write, so a LIVE lock's fresh updatedAt is never turned back.
+  const write = (freeze: boolean) => prisma.post.update({
+    where: {
+      id: params.id,
+      ...(rearms ? notPublishingNow() : {}),
+      ...(freeze ? { status: "publishing", updatedAt: existing.updatedAt } : {}),
+    },
     data: {
+      ...(freeze && { updatedAt: existing.updatedAt }),
       ...("title" in body && { title: body.title }),
       ...("body" in body && { body: body.body }),
       ...("hashtags" in body && {
@@ -86,6 +103,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       ...("scheduledAt" in body && {
         scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : null,
       }),
+      // Re-arming a post (status or time set by the user) starts it fresh:
+      // the old publish error goes, and with it the cron's retry backoff -
+      // otherwise a post the user just fixed and rescheduled would wait out
+      // the backoff of a failure that no longer applies. Autosave sends only
+      // title/body/signature, so it never clears this.
+      ...(("status" in body || "scheduledAt" in body) && { postError: null }),
       ...("imageUrl" in body && { imageUrl: body.imageUrl }),
       ...("carouselImages" in body && {
         carouselImages: Array.isArray(body.carouselImages)
@@ -100,6 +123,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       ...("imageStyle" in body && { imageStyle: body.imageStyle ?? null }),
     },
   });
+  const heldByPublish = (err: { code?: string }) => {
+    if (rearms && err?.code === "P2025") return null; // held by a live publish
+    throw err;
+  };
+  const freeze = existing.status === "publishing";
+  const updated = await write(freeze).catch((err: { code?: string }) =>
+    freeze && err?.code === "P2025" ? write(false).catch(heldByPublish) : heldByPublish(err)
+  );
+  if (!updated) {
+    return NextResponse.json({ error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true }, { status: 409 });
+  }
 
   return NextResponse.json(updated);
 }

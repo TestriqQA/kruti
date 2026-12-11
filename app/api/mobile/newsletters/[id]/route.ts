@@ -12,6 +12,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import {
+  applyNewsletterPatch,
+  isClientSettableStatus,
+  isSendInFlight,
+  newsletterScheduleTime,
+} from "@/lib/newsletter-send";
+import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProfileReady } from "@/lib/profile-guard";
 
 export async function PATCH(
   req: NextRequest,
@@ -21,6 +29,16 @@ export async function PATCH(
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  // Same entitlement gate as the website route. Without it a lapsed account
+  // could keep using the app to do what the web paywall already refuses.
+  const sub = await checkActiveSubscription(userId);
+  if (!sub.allowed) {
+    return NextResponse.json(
+      { error: sub.reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
+
   const newsletter = await prisma.newsletter.findUnique({
     where: { id: params.id },
   });
@@ -28,13 +46,41 @@ export async function PATCH(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // A send (cron or "Send now") has claimed this row and is emailing it. Any
+  // write now would bump updatedAt and re-arm its lock, or put it back in the
+  // queue mid-send; refuse, same as the send route does.
+  if (isSendInFlight(newsletter)) {
+    return NextResponse.json(
+      { error: "This newsletter is being sent right now" },
+      { status: 409 },
+    );
+  }
+
   const body = await req.json();
   const updateData: Record<string, unknown> = {};
 
+  if ("status" in body && !isClientSettableStatus(body.status, newsletter.status)) {
+    return NextResponse.json(
+      { error: "status must be draft or scheduled" },
+      { status: 400 },
+    );
+  }
+
+  // Scheduling gate, same rule as the website: a newsletter can still be
+  // edited and saved, but not handed to the send cron while the profile is
+  // incomplete.
+  if (body.scheduledAt || body.status === "scheduled") {
+    const profile = await checkProfileReady(userId);
+    if (!profile.ready) {
+      return NextResponse.json(
+        { error: profile.message, profileIncomplete: true, gaps: profile.gaps },
+        { status: 403 },
+      );
+    }
+  }
+
   if ("scheduledAt" in body) {
-    updateData.scheduledAt = body.scheduledAt
-      ? new Date(body.scheduledAt)
-      : null;
+    updateData.scheduledAt = newsletterScheduleTime(body.scheduledAt);
     if (body.scheduledAt) {
       updateData.status = "scheduled";
     } else if (newsletter.status === "scheduled") {
@@ -63,12 +109,17 @@ export async function PATCH(
     }
   }
 
-  const updated = await prisma.newsletter.update({
-    where: { id: params.id },
-    data: updateData,
-  });
+  // Compare-and-set against the row read above, so a send that finished in
+  // between is not undone (see applyNewsletterPatch).
+  const result = await applyNewsletterPatch(newsletter, updateData);
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.error, conflict: true },
+      { status: result.status },
+    );
+  }
 
-  return NextResponse.json({ success: true, newsletter: updated });
+  return NextResponse.json({ success: true, newsletter: result.newsletter });
 }
 
 export async function DELETE(

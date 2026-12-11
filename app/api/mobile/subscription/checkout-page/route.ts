@@ -36,8 +36,11 @@ export async function GET(req: NextRequest) {
   }
 
   // Absolute URL to the Kruti logo (served from /public) — used both on this
-  // page and as the Razorpay checkout merchant logo.
-  const logoUrl = `${url.origin}/kruti-mark.png`;
+  // page and as the Razorpay checkout merchant logo. SITE_URL first: on the
+  // AWS box req.url carries the server's bind address (http://0.0.0.0:3000),
+  // not the public host, so url.origin would point the logo nowhere.
+  const siteOrigin = (process.env.NEXT_PUBLIC_SITE_URL || url.origin).replace(/\/+$/, "");
+  const logoUrl = `${siteOrigin}/kruti-mark.png`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">

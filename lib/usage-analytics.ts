@@ -101,15 +101,34 @@ export function istDayEndMs(dayKey: string): number {
 /**
  * Extract the epoch-ms timestamp embedded in a generated blob filename. Vercel Blob
  * appends a random suffix (post-<id>-<ts>-<random>.ext), so the timestamp is not
- * necessarily right before the extension - match the 13-digit epoch run anywhere in
- * the basename (postId/cuid and the random suffix contain no 13-digit runs).
+ * necessarily right before the extension.
+ *
+ * Preferred: a 13-digit run that is its own hyphen-delimited token (-<ts>- or
+ * -<ts>.) - every name we write puts the epoch there, after the optional -c<i>
+ * and -m<N> tags, and a cuid post id has no hyphens, so the id can never supply
+ * it. Fallback: any 13-digit run, for names written before that was true.
  */
 export function tsFromBlobUrl(url: string): number | null {
   const base = url.split("/").pop() ?? "";
-  const matches = base.match(/\d{13}/g);
+  const tokens = Array.from(base.matchAll(/-(\d{13})(?=[-.]|$)/g), (m) => m[1]);
+  const matches = tokens.length > 0 ? tokens : base.match(/\d{13}/g);
   if (!matches) return null;
   const ms = matches.map(Number).reduce((a, b) => Math.max(a, b), 0);
   return ms > 0 ? ms : null;
+}
+
+/**
+ * Paid Gemini image draws recorded in a blob filename by storeImageBuffer's
+ * -m<N> tag, or null for a name without one (every image stored before the tag
+ * existed). Anchored to the epoch that must follow it, so nothing inside the
+ * post id or the Blob random suffix can be read as a draw count.
+ */
+export function modelDrawsFromBlobUrl(url: string): number | null {
+  const base = url.split("/").pop() ?? "";
+  const m = /-m(\d{1,3})-\d{13}(?=[-.]|$)/.exec(base);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n > 0 ? n : null;
 }
 
 type ImageKind = "generated" | "rendered" | "cropped" | "uploaded" | "other";
@@ -138,7 +157,7 @@ export function classifyImageUrl(url: string): ImageKind {
  */
 function collectGeneratedImages(
   post: UsagePostInput
-): { url: string; ts: number; rendered: boolean }[] {
+): { url: string; ts: number; rendered: boolean; costInr: number }[] {
   const urls = new Set<string>();
   if (post.imageUrl) urls.add(post.imageUrl);
   if (post.carouselImages) {
@@ -151,16 +170,28 @@ function collectGeneratedImages(
   }
   for (const group of parseImageHistory(post.imageHistory)) for (const u of group) urls.add(u);
 
-  const out: { url: string; ts: number; rendered: boolean }[] = [];
+  const out: { url: string; ts: number; rendered: boolean; costInr: number }[] = [];
   for (const url of Array.from(urls)) {
     const kind = classifyImageUrl(url);
     // "rendered" counts as an image produced, but is costed separately below.
     if (kind !== "generated" && kind !== "cropped" && kind !== "rendered") continue;
     const ts = tsFromBlobUrl(url);
     if (ts === null) continue;
-    out.push({ url, ts, rendered: kind === "rendered" });
+    out.push({ url, ts, rendered: kind === "rendered", costInr: imageCostFor(url, kind) });
   }
   return out;
+}
+
+/**
+ * Estimated cost of ONE stored image. The -m<N> tag counts every paid draw
+ * behind it - a model image redrawn once is two draws, and a code card that
+ * stands in for a rejected AI image still paid for its draws. Without the tag
+ * (older blobs) a model image is one draw and a code card is free bar its spec.
+ */
+function imageCostFor(url: string, kind: ImageKind): number {
+  const draws = modelDrawsFromBlobUrl(url) ?? 0;
+  if (kind === "rendered") return RENDERED_IMAGE_COST_INR + draws * IMAGE_COST_INR;
+  return Math.max(1, draws) * IMAGE_COST_INR;
 }
 
 function emptyDaily(date: string): DailyRecord {
@@ -220,6 +251,9 @@ export function buildUsageReport(
         const rec = ensure(istDayKey(g.ts));
         rec.images += 1;
         if (g.rendered) rec.renderedImages += 1;
+        // Per image, not counts x price: the -m<N> draw tag makes each one's
+        // cost its own (see imageCostFor).
+        rec.imageCostInr += g.costInr;
         if (g.ts > latestTs) latestTs = g.ts;
       }
       // One row per post that generated images in range (even if no prompt was
@@ -276,10 +310,9 @@ export function buildUsageReport(
     days: daily.length,
   };
   for (const r of daily) {
-    // Code-rendered images cost only their small text brief; only the ones that
-    // actually hit the image model carry the per-image price.
-    r.imageCostInr =
-      (r.images - r.renderedImages) * IMAGE_COST_INR + r.renderedImages * RENDERED_IMAGE_COST_INR;
+    // r.imageCostInr was summed per image above (imageCostFor): code renders
+    // cost their text brief plus any paid draws they replaced, model images
+    // cost every draw they took.
     r.contentCostInr = r.content * CONTENT_COST_PER_POST_INR + r.strategies * STRATEGY_COST_INR;
     r.totalCostInr = r.imageCostInr + r.contentCostInr;
     totals.images += r.images;

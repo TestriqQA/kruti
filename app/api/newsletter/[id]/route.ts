@@ -4,6 +4,12 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
+import {
+  applyNewsletterPatch,
+  isClientSettableStatus,
+  isSendInFlight,
+  newsletterScheduleTime,
+} from "@/lib/newsletter-send";
 
 // PATCH /api/newsletter/:id - schedule or update status
 export async function PATCH(
@@ -30,8 +36,25 @@ export async function PATCH(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // A send (cron or "Send now") has claimed this row and is emailing it. Any
+  // write now would bump updatedAt and re-arm its lock, or put it back in the
+  // queue mid-send; refuse, same as the send route does.
+  if (isSendInFlight(newsletter)) {
+    return NextResponse.json({ error: "This newsletter is being sent right now" }, { status: 409 });
+  }
+
   const body = await req.json();
   const updateData: Record<string, unknown> = {};
+
+  // Same whitelist as the mobile route: a client may only move a newsletter
+  // between draft and scheduled. Writing "sent" faked a delivery, and
+  // "sending" wedged the row behind sendNewsletterNow's claim.
+  if ("status" in body && !isClientSettableStatus(body.status, newsletter.status)) {
+    return NextResponse.json(
+      { error: "status must be draft or scheduled" },
+      { status: 400 }
+    );
+  }
 
   // Scheduling gate, same rule as posts: a newsletter can still be edited and
   // saved, but not handed to the send cron while the profile is incomplete.
@@ -46,7 +69,7 @@ export async function PATCH(
   }
 
   if ("scheduledAt" in body) {
-    updateData.scheduledAt = body.scheduledAt ? new Date(body.scheduledAt) : null;
+    updateData.scheduledAt = newsletterScheduleTime(body.scheduledAt);
     // Update status based on whether we're scheduling or unscheduling
     if (body.scheduledAt) {
       updateData.status = "scheduled";
@@ -74,12 +97,14 @@ export async function PATCH(
     }
   }
 
-  const updated = await prisma.newsletter.update({
-    where: { id: params.id },
-    data: updateData,
-  });
+  // Compare-and-set against the row read above, so a send that finished in
+  // between is not undone (see applyNewsletterPatch).
+  const result = await applyNewsletterPatch(newsletter, updateData);
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error, conflict: true }, { status: result.status });
+  }
 
-  return NextResponse.json(updated);
+  return NextResponse.json(result.newsletter);
 }
 
 // DELETE /api/newsletter/:id

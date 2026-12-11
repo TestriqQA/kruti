@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { startOfCycle } from "@/lib/post-quota";
+import { checkCanStartWebCheckout } from "@/lib/billing";
 
 // Auto-detect dev mode: bypasses payment only when Razorpay keys are missing
 const DEV_MODE =
@@ -68,6 +69,15 @@ export async function POST(req: NextRequest) {
 
     if (!user) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    // A live one-time app plan, or a paid web subscription, must not be
+    // overwritten by an unpaid sub_ id (see checkCanStartWebCheckout). Checked
+    // before the customer lookup and every write, from the row loaded above -
+    // no extra query.
+    const gate = checkCanStartWebCheckout(user.subscription, user.timezone);
+    if (!gate.ok) {
+      return NextResponse.json(gate.body, { status: gate.status });
     }
 
     // Create or retrieve Razorpay Customer

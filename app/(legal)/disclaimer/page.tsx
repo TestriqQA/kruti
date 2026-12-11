@@ -17,7 +17,7 @@ export default function DisclaimerPage() {
           Disclaimer
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: March 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 10, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -41,7 +41,7 @@ export default function DisclaimerPage() {
 
       <LegalSection id="ai-content-accuracy" title="2. AI-Generated Content Accuracy">
         <p>
-          Kruti.io uses <strong>Google Gemini</strong> for both text and image generation &mdash; Gemini 2.5 Flash and Gemini 2.5 Pro for text, and Gemini 3.1 Flash Image for images. Regarding AI-generated content:
+          Kruti.io uses <strong>Google Gemini</strong> for text generation and for some images &mdash; Gemini 3.5 Flash-Lite for strategy, research, post and newsletter text, Gemini 2.5 Flash-Lite for planning images and carousels, and Gemini 3.1 Flash Image for some image styles (such as photos, comics and illustrations). The other image styles and all carousel slides are drawn by Kruti.io&rsquo;s own software on our servers, not by an AI image model. Regarding AI-generated content:
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>

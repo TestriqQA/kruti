@@ -8,10 +8,12 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { generateText, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { NEWSLETTER_SCHEMA } from "@/lib/text-schemas";
 import { buildNewsletterPrompt } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { getMobileUserId } from "@/lib/mobileAuth";
 
@@ -24,6 +26,18 @@ export async function POST(req: NextRequest) {
   if (!allowed) {
     return NextResponse.json(
       { error: reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
+
+  // Content-quality gate, same as the website's route. This route writes from
+  // buildProfileContext(), so a thin profile only produces generic output and
+  // burns Gemini spend; the web button already refuses it, and the app must
+  // not be a way around that block.
+  const profile = await checkProfileReady(userId);
+  if (!profile.ready) {
+    return NextResponse.json(
+      { error: profile.message, profileIncomplete: true, gaps: profile.gaps },
       { status: 403 },
     );
   }
@@ -70,8 +84,7 @@ export async function POST(req: NextRequest) {
   const prompt = buildNewsletterPrompt(profileContext, pillars, month, year);
 
   try {
-    const raw = await generateText(prompt);
-    const newsletter = parseJSON<{
+    const { data: newsletter } = await generateStructuredJson<{
       title: string;
       subject: string;
       intro: { hook: string; preview: string };
@@ -83,7 +96,7 @@ export async function POST(req: NextRequest) {
       featuredInsight: { quote: string; context: string };
       cta: { heading: string; text: string; action: string };
       signoff: string;
-    }>(raw);
+    }>(prompt, NEWSLETTER_SCHEMA);
 
     const created = await prisma.newsletter.create({
       data: {

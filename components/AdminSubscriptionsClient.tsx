@@ -4,6 +4,19 @@ import { useState, useCallback } from "react";
 import { CreditCard, Clock, AlertTriangle, XCircle, Filter, Plus } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { cn } from "@/lib/utils";
+import { displaySubscriptionStatus } from "@/lib/entitlement";
+
+// Admin sees the stored status (it is what the webhook wrote and what the
+// status actions change) plus an "expired" tag when the gate's rule says the
+// row is over - a one-time mobile order stays "active" after its month ends.
+function lapsedTag(sub: { status: string; trialEnd: string | Date | null; currentPeriodEnd: string | Date | null } | null | undefined) {
+  if (!sub || displaySubscriptionStatus(sub) !== "expired") return null;
+  return (
+    <span className="ml-1.5 text-xs px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400">
+      expired
+    </span>
+  );
+}
 
 interface SubUser {
   id: string;
@@ -212,7 +225,7 @@ export default function AdminSubscriptionsClient({
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3">{statusBadge(sub.status)}</td>
+                    <td className="px-4 py-3">{statusBadge(sub.status)}{lapsedTag(sub)}</td>
                     <td className="px-4 py-3">
                       <span className={cn("text-xs", isExpired(sub.trialEnd) ? "text-red-500" : "text-gray-500")}>
                         {formatDate(sub.trialEnd)}

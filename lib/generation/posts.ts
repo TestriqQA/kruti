@@ -1,14 +1,16 @@
 import { prisma } from "@/lib/prisma";
-import { generateText, parseJSON, generateGroundedText } from "@/lib/gemini";
-import { buildPostsPrompt, buildResearchPrompt, deriveAllowedPostTypes, parseSelectedStyles, assignPostStyles } from "@/lib/prompts";
+import { generateStructuredJson } from "@/lib/gemini";
+import { buildPostsPrompt, deriveAllowedPostTypes, parseSelectedStyles, assignPostStyles } from "@/lib/prompts";
+import { runResearch } from "@/lib/generation/research";
+import { postsResponseSchema } from "@/lib/text-schemas";
 import { buildProfileContext } from "@/lib/linkedin";
 import { getNextScheduledSlots, toZonedDayKey, utcToLocalTime } from "@/lib/timezone";
 import { parsePostingSchedule, POSTS_PER_BATCH } from "@/lib/posting-schedule";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { assessProfile, profileGapMessage } from "@/lib/profile-completeness";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
-import { formatPostBody, cleanInline } from "@/lib/format";
-import { IMAGE_CATEGORIES, imageStyleTaxonomyBlock, clampImageStyle } from "@/lib/image-categories";
+import { formatPostBody, cleanGeneratedTitle } from "@/lib/format";
+import { offeredImageStyleIds, imageStyleTaxonomyBlock, clampImageStyle } from "@/lib/image-categories";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
 import { promptField } from "@/lib/preview-tools";
@@ -31,6 +33,18 @@ import { postLimitFor } from "@/lib/post-quota";
 
 const SLOT_FORMAT = "EEE, MMM d - hh:mm a";
 
+// Time budget inside the routes' maxDuration = 60. Research is best-effort, so it
+// gets a hard cap and is dropped (posts written without a brief) when it runs over;
+// the write call gets whatever is left of the run budget, so a slow model fails
+// with an error event instead of the platform killing the function mid-stream.
+// The run budget stops short of 60s to leave room for the DB writes after it.
+const RESEARCH_BUDGET_MS = 20_000;
+const RUN_BUDGET_MS = 55_000;
+// Floor for the write's own timeout. Kept small on purpose: a larger floor could
+// run the call past maxDuration 60, where the platform kills the request with no
+// event at all; a short budget instead ends in the clean 504 "took too long".
+const MIN_WRITE_BUDGET_MS = 5_000;
+
 export async function runPostsGeneration(
   userId: string,
   planId: string | undefined,
@@ -38,6 +52,7 @@ export async function runPostsGeneration(
   /** The route's request.signal, so a user who cancels is not charged. */
   signal?: AbortSignal,
 ): Promise<void> {
+  const runStartedAt = Date.now();
   // The caller has already authenticated. Emitted so the website client still
   // sees its "auth" pipeline step complete.
   send({ type: "preflight", key: "auth", status: "done" });
@@ -199,28 +214,39 @@ export async function runPostsGeneration(
   // Best-effort - if grounding fails (quota, network, etc.) we write without a brief.
   let researchBrief = "";
   try {
-    const researchPrompt = buildResearchPrompt(
-      strategy.weekTheme ?? "",
-      strategy.weekFocus ?? "",
-      strategy.pillars ?? [],
-      user.industry || "business",
-      user.targetAudience || ""
-    );
     send({
       type: "research",
       status: "start",
       message: "Searching the web for current facts",
-      ...promptField(researchPrompt),
     });
     if (stopIfCancelled(signal, send)) return;
-    researchBrief = await generateGroundedText(researchPrompt);
+    const research = await runResearch(
+      {
+        weekTheme: strategy.weekTheme ?? "",
+        weekFocus: strategy.weekFocus ?? "",
+        pillars: strategy.pillars ?? [],
+        industry: user.industry || "business",
+        targetAudience: user.targetAudience || "",
+      },
+      { signal, timeoutMs: RESEARCH_BUDGET_MS }
+    );
+    researchBrief = research.brief;
+    console.log(
+      `[research] ${research.searches} web search(es), ${research.sourceNames.length} source site(s), ${researchBrief.length} chars`
+    );
     send({
       type: "research",
       status: "done",
       chars: researchBrief.length,
       excerpt: researchBrief.slice(0, 280),
+      // Searches the model actually ran. 0 means the brief came from model
+      // memory, not the live web - visible here instead of assumed.
+      searches: research.searches,
+      ...promptField(`${research.prompts.search}\n\n--- then, without search ---\n\n${research.prompts.brief}`),
     });
   } catch (err) {
+    // A cancelled request aborts the research call too; that is a stop, not a skip.
+    if (stopIfCancelled(signal, send)) return;
     console.error("Research step failed, writing without a brief:", (err as Error).message);
     researchBrief = "";
     send({
@@ -258,7 +284,7 @@ export async function runPostsGeneration(
     researchBrief,
     selectedStyles,
     imageStyleTaxonomyBlock(),
-    IMAGE_CATEGORIES.map((c) => c.id).join("|"),
+    offeredImageStyleIds().join("|"),
     postsInPlan
   );
 
@@ -273,27 +299,51 @@ export async function runPostsGeneration(
 
   // The big one: writing every post in the batch is a single long call.
   if (stopIfCancelled(signal, send)) return;
-  const raw = await generateText(prompt);
-  const posts = parseJSON<
-    Array<{
-      title: string;
-      body: string;
-      hashtags: string[];
-      postType: string;
-      imageStyle: string;
-      imagePrompt: string;
-      bestTimeToPost: string;
-      callToAction: string;
-    }>
+  // JSON-schema mode: the API guarantees a parseable array in this shape, so a
+  // stray quote or raw newline in a body no longer fails the whole batch.
+  const writeBudgetMs = Math.max(MIN_WRITE_BUDGET_MS, RUN_BUDGET_MS - (Date.now() - runStartedAt));
+  const writeTimeout = AbortSignal.timeout(writeBudgetMs);
+  let generatedPosts: Array<{
+    title: string;
+    body: string;
+    hashtags: string[];
+    postType: string;
+    imageStyle: string;
+    imagePrompt: string;
+    bestTimeToPost: string;
+    callToAction: string;
+  }>;
+  try {
     // The model is ASKED for postCount posts and usually obliges, but nothing
     // forces it to. A longer answer used to be created in full while the
     // allowance had only accounted for postCount of them.
-  >(raw).slice(0, postCount);
+    ({ data: generatedPosts } = await generateStructuredJson<typeof generatedPosts>(
+      prompt,
+      postsResponseSchema(allowedTypes, offeredImageStyleIds()),
+      { signal: signal ? AbortSignal.any([signal, writeTimeout]) : writeTimeout }
+    ));
+  } catch (err) {
+    // Aborted by the user: same terminal event as every other cancel point.
+    if (stopIfCancelled(signal, send)) return;
+    // Checked on the signal, not the error: the SDK does not promise an error name.
+    if (writeTimeout.aborted) {
+      console.error(`[generate/posts] write call timed out after ${writeBudgetMs}ms`);
+      send({
+        type: "write",
+        status: "error",
+        message: "Writing the posts took too long. Please try again.",
+      });
+      send({ type: "error", message: "Writing the posts took too long. Please try again.", status: 504 });
+      return;
+    }
+    throw err;
+  }
+  const posts = generatedPosts.slice(0, postCount);
   send({
     type: "write",
     status: "done",
     count: posts.length,
-    titles: posts.map((p) => cleanInline(p.title)),
+    titles: posts.map((p) => cleanGeneratedTitle(p.title)),
   });
 
   // Schedule on the chosen posting days (in the user timezone), starting from now,
@@ -363,6 +413,11 @@ export async function runPostsGeneration(
 
   send({ type: "save", status: "start", total: posts.length });
   const createdPosts = [];
+  // The allowance for every planned post is already claimed, so whatever this
+  // loop fails to create is handed back in the finally - including when an
+  // insert throws part way, which used to skip the refund entirely and charge
+  // the user for posts that were never saved.
+  try {
   for (let idx = 0; idx < posts.length; idx++) {
     const post = posts[idx];
     const scheduledAt: Date | undefined = postingSlots[idx];
@@ -370,7 +425,7 @@ export async function runPostsGeneration(
     const created = await prisma.post.create({
       data: {
         planId: plan.id,
-        title: cleanInline(post.title),
+        title: cleanGeneratedTitle(post.title),
         body: formatPostBody(post.body),
         hashtags: JSON.stringify(post.hashtags),
         // Enforce the onboarding selection: never save a post type the model
@@ -403,24 +458,34 @@ export async function runPostsGeneration(
       status: "done",
     });
   }
+  } finally {
+    // The allowance was claimed before the loop, so there is nothing to add
+    // here - only something to hand back, when the loop created fewer rows
+    // than it planned to.
+    const shortfall = Math.max(0, posts.length - createdPosts.length);
+    if (!isAdmin && subscription && shortfall > 0) {
+      try {
+        await prisma.subscription.update({
+          where: { id: subscription.id },
+          data: { postsGeneratedThisCycle: { decrement: shortfall } },
+        });
+      } catch (refundErr) {
+        console.error(
+          `[generate/posts] could not refund ${shortfall} post(s) to subscription ${subscription.id}:`,
+          refundErr
+        );
+      }
+    }
+  }
   send({ type: "save", status: "done", count: createdPosts.length });
 
-  // The allowance was claimed before the loop, so there is nothing to add here
-  // - only something to hand back, when the loop created fewer rows than it
-  // planned to. The remaining figure is read from the row rather than computed
-  // from the count this request started with, which another run may have moved
-  // on since.
+  // The remaining figure is read from the row rather than computed from the
+  // count this request started with, which another run may have moved on since.
   let postsRemaining = postLimit;
   if (!isAdmin && subscription) {
-    const shortfall = Math.max(0, posts.length - createdPosts.length);
     const row = await prisma.subscription.update({
       where: { id: subscription.id },
-      data: {
-        ...(shortfall > 0
-          ? { postsGeneratedThisCycle: { decrement: shortfall } }
-          : {}),
-        cyclePostsResetAt: subscription.cyclePostsResetAt ?? new Date(),
-      },
+      data: { cyclePostsResetAt: subscription.cyclePostsResetAt ?? new Date() },
       select: { postsGeneratedThisCycle: true },
     });
     postsRemaining = Math.max(0, postLimit - row.postsGeneratedThisCycle);

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { respondByAccept } from "@/lib/stream-mode";
 import { runCarouselGeneration } from "@/lib/generation/carousel";
+import { MOBILE_IMAGE_BUDGET_MS } from "@/lib/generation/image-pipeline";
 
 /**
  * POST /api/mobile/posts/[id]/generate-carousel
@@ -30,6 +31,9 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+  // Started at the request, not inside the pipeline: maxDuration counts from
+  // here, and the pipeline starts no step it cannot finish before this.
+  const deadline = Date.now() + MOBILE_IMAGE_BUDGET_MS;
   const userId = await getMobileUserId(req);
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -37,7 +41,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   return respondByAccept(
     req,
-    (send, signal) => runCarouselGeneration(userId, params.id, send, signal),
+    (send, signal) => runCarouselGeneration(userId, params.id, send, signal, deadline),
     (err) => (err as Error)?.message || "Carousel generation failed",
   );
 }

@@ -1,21 +1,17 @@
-import { generateProText, generateTextWithConfig, parseJSON } from "@/lib/gemini";
+import { generateTextWithConfig, parseJSON } from "@/lib/gemini";
 import {
-  buildImageBriefPrompt,
-  buildDesignBriefPrompt,
   buildArtBriefPrompt,
-  buildCarouselDesignPrompt,
   UserVisualProfile,
 } from "@/lib/prompts";
-import { usesCodeRender, type ImageCategory } from "@/lib/image-categories";
+import type { ImageCategory } from "@/lib/image-categories";
 import { IMAGE_THEME_IDS } from "@/lib/image-themes";
 import {
-  VISUAL_STYLE_IDS,
   visualStyleMenuBlock,
   visualStyleIdsFor,
   PAGE_LAYOUT_IDS,
   pageLayoutMenuBlock,
 } from "@/lib/image-styles";
-import { iconMenuBlock } from "@/lib/image-icons";
+import type { ChartPoint, ChartSpec } from "@/lib/render-card";
 
 /**
  * Content-aware image briefs.
@@ -50,6 +46,12 @@ export interface ImageBrief {
   icons?: string[];
   /** Code-rendered only: the icon concept representing the post as a whole. */
   heroIcon?: string;
+  /** Code-rendered only: one short explanation per node (infographic, flowchart). */
+  notes?: string[];
+  /** Code-rendered only: the post's own figures, drawn as a chart (data-chart). */
+  chart?: ChartSpec;
+  /** Code-rendered only: the two side labels of a comparison (before-after). */
+  sideLabels?: [string, string];
   /** Hybrid only: art direction for the TEXT-FREE picture behind the graphic. */
   backgroundScene?: string;
   /** Art-directed only: the full composition the model should draw. */
@@ -90,37 +92,6 @@ export interface ImageBrief {
   caption?: string;
 }
 
-export interface CarouselSlide {
-  headline: string;
-  subheadline?: string;
-  icons?: string[];
-  heroIcon?: string;
-  /** Hybrid only: art direction for the TEXT-FREE picture behind this slide. */
-  backgroundScene?: string;
-  /** Short labels carrying the slide's detail; [] on the hook and takeaway slides. */
-  nodes?: string[];
-
-  /** Photographic-era fields, unused by the code renderer. */
-  structure?: string;
-  visual?: string;
-  connectsFrom?: string;
-  connectsTo?: string;
-}
-
-export interface CarouselPlan {
-  /** The ONE palette id shared by every slide - what makes the set read as a set. */
-  themeId?: string;
-  slides: CarouselSlide[]; // exactly `count` entries, in carousel order (hook ... takeaway)
-
-  /** Photographic-era fields, unused by the code renderer. */
-  theme?: string;
-  style?: string;
-  palette?: string;
-}
-
-const DEFAULT_PALETTE =
-  "warm directional light on rich neutral tones, deep charcoal shadows, one confident accent colour drawn from the subject.";
-
 /** Collapse whitespace, strip wrapping quotes, hard-cap length. */
 /**
  * A supporting line, or nothing at all.
@@ -153,7 +124,25 @@ export function clampHeadline(raw: string, max = 40): string {
   // "Component Encapsul", the space is at 9, 9 > 10.8 is false, so the hard
   // cut went to the image model - which lettered it onto the graphic exactly
   // as given. A shorter label reads fine; half a word reads as a bug.
-  return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim();
+  return dropDanglingWords((lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim());
+}
+
+/**
+ * Words a cut line must not end on.
+ *
+ * Cutting at a word boundary is not enough: "Reduce client side JavaScript for
+ * smaller bundle sizes and" and "throughout your lifecycle from the" both
+ * shipped on real images. Ending on a connective reads as text that fell off
+ * the edge, so a truncated line is walked back past any of these.
+ */
+const DANGLING = new Set(
+  "a an the and or but nor so of to for from with by at in on into onto as than that which who whose while before after when where your our their its this these those is are was were be".split(" ")
+);
+
+function dropDanglingWords(s: string): string {
+  const words = s.split(" ");
+  while (words.length > 1 && DANGLING.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ""))) words.pop();
+  return words.join(" ").replace(/[,;:\-]+$/, "").trim();
 }
 
 /** Subheadline: one clean line, capped so it stays a supporting line. */
@@ -177,28 +166,6 @@ export function clampThemeId(raw: unknown): string | undefined {
 /** Hero body text for text-card formats (a quote, a big stat, a screenshot line). */
 export function clampBodyText(raw: unknown): string {
   return clampHeadline(String(raw ?? ""), 200);
-}
-
-/** The named aesthetic register. Falls back to a safe marketing-infographic look. */
-export function clampStyle(raw: unknown): string {
-  const s = String(raw ?? "")
-    .replace(/\s+/g, " ")
-    .replace(/^["'“”]+|["'“”]+$/g, "")
-    .trim()
-    .slice(0, 90)
-    .trim();
-  return s || "clean modern marketing infographic";
-}
-
-/** The information-design layout. Falls back to a safe, common structure. */
-export function clampStructure(raw: unknown): string {
-  const s = String(raw ?? "")
-    .replace(/\s+/g, " ")
-    .replace(/^["'“”]+|["'“”]+$/g, "")
-    .trim()
-    .slice(0, 90)
-    .trim();
-  return s || "a clean labeled diagram of connected nodes";
 }
 
 /**
@@ -227,6 +194,164 @@ export function clampLabels(raw: unknown, maxItems: number, maxLen: number): str
 }
 
 /**
+ * The nodes with their icons and notes, kept in step.
+ *
+ * nodes, icons and notes are three parallel arrays from the model, and index i
+ * of each belongs to the same card. Clamping them separately broke that: the
+ * label list dropped a repeated or blank entry and closed the gap, while icons
+ * (deduped too, though two steps may honestly share an icon) and notes did not,
+ * so every later card got its neighbour's icon and explanation. Here an entry
+ * is kept or dropped as a whole. A missing icon or note becomes "" in place;
+ * notes that are all empty become [] so the cards render without them.
+ */
+export function clampNodeSet(
+  rawNodes: unknown,
+  rawIcons: unknown,
+  rawNotes: unknown,
+  maxItems: number,
+  maxLen: number,
+  noteLen = 72
+): { nodes: string[]; icons: string[]; notes: string[] } {
+  const nodes: string[] = [];
+  const icons: string[] = [];
+  const notes: string[] = [];
+  if (!Array.isArray(rawNodes)) return { nodes, icons, notes };
+  const iconArr = Array.isArray(rawIcons) ? rawIcons : [];
+  const noteArr = Array.isArray(rawNotes) ? rawNotes : [];
+  const seen = new Set<string>();
+  rawNodes.forEach((raw, i) => {
+    if (nodes.length === maxItems) return;
+    const label = clampHeadline(String(raw ?? ""), maxLen);
+    const key = label.toLowerCase();
+    if (!label || seen.has(key)) return;
+    seen.add(key);
+    nodes.push(label);
+    icons.push(clampHeadline(String(iconArr[i] ?? ""), 24));
+    notes.push(clampHeadline(String(noteArr[i] ?? ""), noteLen));
+  });
+  return { nodes, icons, notes: notes.some(Boolean) ? notes : [] };
+}
+
+/**
+ * The two side labels of a comparison, or undefined for the BEFORE / AFTER
+ * default. Both or neither: a single custom label opposite a default one
+ * ("MYTH" vs "AFTER") is worse than the plain pair.
+ */
+export function clampSideLabels(raw: unknown): [string, string] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2) return undefined;
+  const a = clampHeadline(String(raw[0] ?? ""), 12);
+  const b = clampHeadline(String(raw[1] ?? ""), 12);
+  if (!a || !b || a.toLowerCase() === b.toLowerCase()) return undefined;
+  return [a, b];
+}
+
+/** The first plain number in a string: "$2.4M" -> 2.4, "1,200" -> 1200, "-12%" -> -12. */
+function firstNumber(s: string): number {
+  const m = s.replace(/[\u2212\u2013]/g, "-").match(/-?\d[\d,]*(?:\.\d+)?|-?\.\d+/);
+  return m ? Number(m[0].replace(/,/g, "")) : NaN;
+}
+
+/** 1234567 -> "1.2M": a figure that fits the 9-character label. */
+function compactNumber(v: number): string {
+  const units: Array<[number, string]> = [[1e9, "B"], [1e6, "M"], [1e3, "K"]];
+  for (const [n, u] of units) {
+    if (v >= n) return `${Number((v / n).toFixed(v / n >= 100 ? 0 : 2))}${u}`;
+  }
+  return String(Number(v.toFixed(2)));
+}
+
+/**
+ * The printed figure, at most 9 characters, never cut mid-number.
+ *
+ * clampHeadline cut a long display at a word boundary or, failing that, hard at
+ * 9 characters, so "$1.2 million" printed as "$1.2" and "1,250,000 users" as
+ * "1,250,000". Now an over-long display has its scale words shortened
+ * ("$1.2 million" -> "$1.2M", "₹3 crore" -> "₹3Cr") and its spaces dropped,
+ * and only if it still does not fit is it rebuilt from the value in compact
+ * form, keeping a leading currency sign and a trailing percent so the figure
+ * still means what the post said.
+ */
+const SCALE_WORDS: Array<[RegExp, string]> = [
+  [/\s*(billion|bn)\b/gi, "B"],
+  [/\s*(million|mn)\b/gi, "M"],
+  [/\s*thousand\b/gi, "K"],
+  [/\s*(lakhs?|lacs?)\b/gi, "L"],
+  [/\s*crores?\b/gi, "Cr"],
+];
+
+/** "Rs 1.5 lakh" / "INR 2 crore" / "USD 2.4M" -> the symbol, so the figure keeps its currency. */
+function currencyWords(s: string): string {
+  return s
+    .replace(/^(?:rs\.?|inr)\s*/i, "₹")
+    .replace(/^usd\s*/i, "$")
+    .replace(/^eur\s*/i, "€")
+    .replace(/^gbp\s*/i, "£");
+}
+
+function chartDisplay(raw: unknown, value: number): string {
+  const d = String(raw ?? "").replace(/\s+/g, " ").trim();
+  if (d && d.length <= 9) return d;
+  // Keep the figure itself and drop the words after it: "1,250,000 users"
+  // was cut to "1,250,000" by accident before; here it is "1,250,000" on purpose,
+  // and "₹3 crore ARR" becomes "₹3Cr", not "₹3CrARR".
+  // SCALE_WORDS glue real scale words onto the number ("1.2 million" ->
+  // "1.2M"), so the match below runs on the spaced text: a unit must touch the
+  // number, and anything after a space is the next word ("18 months later",
+  // "2.4x faster"), never a unit. Case-sensitive for the same reason.
+  const scaled = SCALE_WORDS.reduce((acc, [re, u]) => acc.replace(re, u), currencyWords(d));
+  const figure = (/^[$₹€£¥]? ?[\d.,]+(?:%|[xX](?![A-Za-z])|(?:K|M|B|L|Cr)(?![a-z]))?\+?/.exec(scaled)?.[0] ?? "").replace(/ /g, "");
+  if (figure && figure.length <= 9) return figure;
+  const currency = /^[$₹€£¥]/.exec(currencyWords(d))?.[0] ?? "";
+  const pct = d.includes("%") ? "%" : "";
+  return `${currency}${compactNumber(value)}${pct}`.slice(0, 9);
+}
+
+/**
+ * The chart, or undefined when the post does not give one honestly.
+ *
+ * The model chooses the kind; code decides whether that kind is truthful for
+ * these numbers. A donut is a share of one whole, so it needs percentages that
+ * fit inside 100. A single figure only makes a chart as a donut - one bar or one
+ * point on a line is a chart in name only, and StatHero shows it better.
+ */
+export function clampChart(raw: unknown): ChartSpec | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as { kind?: unknown; points?: unknown; note?: unknown };
+  if (!Array.isArray(r.points)) return undefined;
+
+  const points: ChartPoint[] = [];
+  const seen = new Set<string>();
+  for (const p of r.points) {
+    if (!p || typeof p !== "object") continue;
+    const q = p as { label?: unknown; value?: unknown; display?: unknown };
+    // Stripping every non-digit turned "-12%" into 12 and "10-20" into 1020.
+    // Take the first real number instead; a negative figure (from the value or
+    // a display like "-12%") has no honest bar, line or donut slice here, so
+    // that point is dropped rather than drawn as a gain.
+    const value = typeof q.value === "number" ? q.value : firstNumber(String(q.value ?? ""));
+    const negativeDisplay = /^\s*[-\u2212\u2013]\s*\d/.test(String(q.display ?? ""));
+    const label = clampHeadline(String(q.label ?? ""), 18);
+    if (!label || !Number.isFinite(value) || value < 0 || negativeDisplay || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    const display = chartDisplay(q.display, value);
+    points.push({ label, value, display });
+    if (points.length === 6) break;
+  }
+  if (points.length === 0 || points.every((p) => p.value === 0)) return undefined;
+
+  const sum = points.reduce((a, p) => a + p.value, 0);
+  const donutOk = points.length <= 4 && points.every((p) => p.display.includes("%") && p.value <= 100) && sum <= 100.5;
+  let kind: ChartSpec["kind"] = r.kind === "line" ? "line" : r.kind === "donut" ? "donut" : "bar";
+  if (kind === "donut" && !donutOk) kind = "bar";
+  if (points.length === 1) {
+    if (!donutOk) return undefined;
+    kind = "donut";
+  }
+  const note = clampSubhead(r.note);
+  return { kind, points, ...(note ? { note } : {}) };
+}
+
+/**
  * What gets stored in Post.imagePrompt for a code-rendered image.
  *
  * Deliberately the CONTENT, not a prompt: there is no prompt any more. Admin
@@ -240,230 +365,25 @@ export function describeDesignBrief(category: ImageCategory, brief: ImageBrief):
   if (brief.bodyText) parts.push(`| hero: ${brief.bodyText}`);
   if (brief.nodes.length > 0) parts.push(`| labels: ${brief.nodes.join(" / ")}`);
   if (brief.cards.length > 0) parts.push(`| chips: ${brief.cards.join(", ")}`);
+  if (brief.sideLabels) parts.push(`| sides: ${brief.sideLabels.join(" vs ")}`);
+  if (brief.chart) parts.push(`| ${brief.chart.kind} chart: ${brief.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);
   parts.push(`| theme: ${brief.themeId ?? "auto"}`);
   return parts.join(" ");
 }
 
 /** A 2-6 word headline derived from the post title, used when the model fails. */
-function headlineFromTitle(title: string): string {
+export function headlineFromTitle(title: string): string {
   const words = (title || "Key insight").trim().split(/\s+/).slice(0, 6).join(" ");
   return clampHeadline(words, 34) || "Key insight";
 }
 
-/** Content-only fallback for a code-rendered format, when the model is down. */
-function fallbackDesignBrief(
-  post: { title: string; postType: string },
-  category: ImageCategory
-): ImageBrief {
-  return {
-    headline: headlineFromTitle(post.title),
-    subheadline: "",
-    nodes: [],
-    cards: [],
-    bodyText: category.genApproach === "text-card" ? clampBodyText(post.title) : "",
-    // Left undefined on purpose: resolveTheme() then picks deterministically
-    // from the post id, so a fallback image still gets a real palette and two
-    // different posts do not both come out in the default one.
-    themeId: undefined,
-  };
-}
-
-/** Scene brief for the photographic formats, when the model is down. */
-function fallbackSceneBrief(
-  post: { title: string; postType: string },
-  category: ImageCategory,
-  headline?: string
-): ImageBrief {
-  const role = (headline || "").trim() || "professional";
-  const isMeme = category.genApproach === "meme";
-  return {
-    style: "editorial photoreal, natural light",
-    structure: "",
-    headline: isMeme ? headlineFromTitle(post.title) : "",
-    subheadline: "",
-    visual: `A tasteful, realistic editorial scene representing "${post.title}" for the world of a ${role} - believable real objects and natural light; ${category.briefGuidance}`,
-    nodes: [],
-    cards: [],
-    palette: "natural daylight, real materials, soft true-to-life colour.",
-    caption: isMeme ? headlineFromTitle(post.title) : "",
-  };
-}
-
-/**
- * Brief for a CODE-RENDERED format: the words on the graphic, plus a theme id.
- *
- * Uses the flash model, not the pro planner. The pro tier was there to write a
- * rich art-direction paragraph for a diffusion model; this asks for a headline,
- * a supporting line and a handful of labels drawn from the post, which flash
- * does just as well for a fraction of the cost. The temperature is kept up so
- * two similar posts still choose different themes.
- */
-async function getDesignBrief(
+/** The art-directed brief, for dev tooling only (/api/dev/art-prompt, bake-off). */
+export async function getArtImageBrief(
   post: { title: string; body: string; postType: string },
   category: ImageCategory,
   userProfile?: UserVisualProfile
 ): Promise<ImageBrief> {
-  const prompt = buildDesignBriefPrompt(
-    post.title,
-    post.body,
-    post.postType,
-    category,
-    iconMenuBlock(),
-    userProfile
-  );
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const raw = await generateTextWithConfig(prompt, { temperature: 1.1 });
-      const parsed = parseJSON<Partial<ImageBrief>>(raw);
-      const headline = clampHeadline(parsed.headline || "", 34);
-      // A headline is the only hard requirement - every layout is built to
-      // degrade gracefully when nodes, cards or bodyText are missing.
-      if (headline) {
-        return {
-          headline,
-          subheadline: clampSubhead(parsed.subheadline),
-          nodes: clampLabels(parsed.nodes, 5, 28),
-          cards: clampLabels(parsed.cards, 4, 22),
-          bodyText: clampBodyText(parsed.bodyText),
-          themeId: clampThemeId(parsed.themeId),
-          icons: clampLabels(parsed.icons, 5, 24),
-          heroIcon: clampHeadline(String(parsed.heroIcon ?? ""), 24),
-          backgroundScene: clampHeadline(String(parsed.backgroundScene ?? ""), 400),
-        };
-      }
-    } catch (err) {
-      console.error(`[DesignBrief] attempt ${attempt + 1} failed:`, (err as Error).message);
-    }
-  }
-  return fallbackDesignBrief(post, category);
-}
-
-/** Brief for a PHOTOGRAPHIC format: an art direction the image model consumes. */
-async function getSceneBrief(
-  post: { title: string; body: string; postType: string },
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): Promise<ImageBrief> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      // Pro-tier planner here: a believable scene brief genuinely benefits from
-      // it, and these are now a minority of images.
-      const { text: raw } = await generateProText(
-        buildImageBriefPrompt(post.title, post.body, post.postType, category, userProfile),
-        { temperature: 1.1, topP: 0.95 }
-      );
-      const parsed = parseJSON<Partial<ImageBrief>>(raw);
-      if (parsed.visual) {
-        return {
-          style: clampStyle(parsed.style),
-          structure: clampStructure(parsed.structure),
-          headline: clampHeadline(parsed.headline || "", 34),
-          subheadline: clampSubhead(parsed.subheadline),
-          visual: String(parsed.visual),
-          nodes: clampLabels(parsed.nodes, 5, 28),
-          cards: clampLabels(parsed.cards, 4, 22),
-          palette: parsed.palette ? String(parsed.palette) : DEFAULT_PALETTE,
-          theme: clampHeadline(String(parsed.theme ?? ""), 120),
-          bodyText: clampBodyText(parsed.bodyText),
-          caption: clampHeadline(String(parsed.caption ?? ""), 120),
-        };
-      }
-    } catch (err) {
-      console.error(`[SceneBrief] attempt ${attempt + 1} failed:`, (err as Error).message);
-    }
-  }
-  return fallbackSceneBrief(post, category, userProfile?.headline ?? undefined);
-}
-
-/**
- * Build a content-aware brief for one image, routed by how that format is
- * produced. Never returns null - both paths fall back to a title-derived brief
- * so the image stays related to the post even when the model call fails.
- */
-export async function getImageBrief(
-  post: { title: string; body: string; postType: string },
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): Promise<ImageBrief> {
-  // Every category is art-directed now. getDesignBrief / getSceneBrief remain
-  // for the code-render fallback path and are no longer the primary route.
   return getArtBrief(post, category, userProfile);
-}
-
-/**
- * Last-resort carousel: a hook slide from the title and a close.
- *
- * Thin, but legible and free - which is the right trade when the planner is
- * down. The previous fallback fired four abstract diffusion images carrying no
- * text at all, which cost real money to say nothing.
- */
-function fallbackCarouselPlan(post: { title: string }, count: number): CarouselPlan {
-  const slides: CarouselSlide[] = [
-    { headline: headlineFromTitle(post.title), subheadline: "", nodes: [] },
-  ];
-  while (slides.length < Math.max(2, count - 1)) {
-    slides.push({ headline: `Point ${slides.length}`, subheadline: "", nodes: [] });
-  }
-  slides.push({ headline: "The Takeaway", subheadline: "", nodes: [] });
-  return { themeId: undefined, slides: slides.slice(0, count) };
-}
-
-/**
- * Plan a cohesive multi-slide carousel from a post.
- *
- * Always returns a plan. It used to return null so the route could fall back to
- * the legacy diffusion carousel; there is no diffusion carousel any more - every
- * slide was always specified as a designed infographic - so a failed plan now
- * degrades to a thin code-rendered one instead of an expensive wordless one.
- *
- * Flash rather than the pro planner: the job is a narrative arc in short
- * strings, not a four-part art direction.
- */
-export async function getCarouselPlan(
-  post: { title: string; body: string; postType: string },
-  count: number,
-  category: ImageCategory,
-  userProfile?: UserVisualProfile
-): Promise<CarouselPlan> {
-  const prompt = buildCarouselDesignPrompt(
-    post.title,
-    post.body,
-    post.postType,
-    count,
-    category.briefGuidance,
-    iconMenuBlock(),
-    userProfile
-  );
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      // A deliberate temperature so two similar-tone posts diverge; two retries
-      // plus clamping absorb the occasional off sample.
-      const raw = await generateTextWithConfig(prompt, { temperature: 1.1 });
-      const parsed = parseJSON<Partial<CarouselPlan>>(raw);
-      const slides = Array.isArray(parsed.slides)
-        ? parsed.slides
-            .filter((s): s is CarouselSlide => !!s && !!s.headline)
-            .map((s) => ({
-              headline: clampHeadline(s.headline, 34),
-              subheadline: clampSubhead((s as { subheadline?: unknown }).subheadline),
-              nodes: clampLabels((s as { nodes?: unknown }).nodes, 4, 28),
-              icons: clampLabels((s as { icons?: unknown }).icons, 4, 24),
-              heroIcon: clampHeadline(String((s as { heroIcon?: unknown }).heroIcon ?? ""), 24),
-              backgroundScene: clampHeadline(String((s as { backgroundScene?: unknown }).backgroundScene ?? ""), 400),
-            }))
-            .filter((s) => !!s.headline)
-            .slice(0, count)
-        : [];
-      if (slides.length >= 2) {
-        return { themeId: clampThemeId(parsed.themeId), slides };
-      }
-    } catch (err) {
-      console.error(`[CarouselPlan] attempt ${attempt + 1} failed:`, (err as Error).message);
-    }
-  }
-  return fallbackCarouselPlan(post, count);
 }
 
 /**

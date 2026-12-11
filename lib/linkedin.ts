@@ -1,6 +1,19 @@
 import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/utils";
-import { resolveToneKey } from "@/lib/profile-completeness";
+import {
+  readTonePrefs,
+  MAX_AUDIENCE_CHARS,
+  MAX_HEADLINE_CHARS,
+  MAX_INDUSTRY_CHARS,
+  MAX_LIST_ITEMS,
+  MAX_LIST_ITEM_CHARS,
+  MAX_NAME_CHARS,
+  MAX_POSITIONING_CHARS,
+  MAX_SKILLS,
+  MAX_SKILL_CHARS,
+  MAX_SUMMARY_CHARS,
+  MAX_VOICE_DESCRIPTION_CHARS,
+} from "@/lib/profile-completeness";
 
 export interface LinkedInProfile {
   sub: string;
@@ -100,27 +113,16 @@ const TONE_DIRECTION: Record<string, string> = {
 };
 
 /**
- * Resolves tonePrefs (a JSON string of either a bare string or an object) into a
- * readable tone label plus concrete voice direction. Safe against bad data and
- * double-encoded rows (e.g. a value that parses to a still-quoted string).
+ * Resolves tonePrefs into a readable tone label plus concrete voice direction.
+ * Every stored shape (bare key, label, `{ tone, voice }`, the old app's array,
+ * double-encoded rows) is read by readTonePrefs() in lib/profile-completeness.ts,
+ * so the prompt and the completeness gate agree on what counts as a set tone.
  */
 function resolveTone(tonePrefs: string | null | undefined): { label: string; direction: string } {
-  // Key normalisation (bare string, object, double-encoded) lives in
-  // lib/profile-completeness.ts so the completeness check and the prompt agree
-  // on what counts as a set tone.
-  const key = resolveToneKey(tonePrefs);
-
-  // A tone stored as an object may also carry free-text voice notes. Those are
-  // not a known key but are still real user direction, so they stand in as the
-  // voice guidance when no key matches.
-  let extra = "";
-  const parsed = safeJsonParse<unknown>(tonePrefs, tonePrefs ?? null);
-  if (parsed && typeof parsed === "object") {
-    const obj = parsed as Record<string, unknown>;
-    const notes = [obj.voice, obj.style, obj.notes, obj.description]
-      .filter((v): v is string => typeof v === "string" && v.trim().length > 0);
-    if (notes.length > 0) extra = notes.join("; ");
-  }
+  // Free-text voice notes are not a known key but are still real user
+  // direction, so they stand in as the voice guidance when no key matches.
+  const { key, voice } = readTonePrefs(tonePrefs);
+  const extra = voice.slice(0, MAX_VOICE_DESCRIPTION_CHARS);
 
   const direction =
     (key ? TONE_DIRECTION[key] : "") ||
@@ -160,9 +162,33 @@ export function buildProfileContext(user: {
   contentStyles?: string | null;
   targetAudience?: string | null;
 }): string {
-  const skills = safeJsonParse<string[]>(user.skills, []);
-  const goals = safeJsonParse<string[]>(user.contentGoals, []);
-  const styles = safeJsonParse<string[]>(user.contentStyles, []);
+  // ── Every field capped to its write-time limit ───────────────────────────
+  //
+  // Defence in depth. The profile routes cap on write (lib/profile-update.ts),
+  // but rows written before the app's route did - or by any future writer that
+  // forgets - could hold far more, and this context is prepended to EVERY
+  // generation call. Capping here bounds the prompt whatever is stored. Values
+  // inside the limits pass through untouched, so normal profiles read exactly
+  // as before.
+  const cap = (v: string | null | undefined, max: number) => (v ?? "").slice(0, max);
+  const capList = (v: unknown, maxItems: number, maxChars: number): string[] =>
+    (Array.isArray(v) ? v : [])
+      .filter((item): item is string => typeof item === "string")
+      .slice(0, maxItems)
+      .map((item) => item.slice(0, maxChars));
+  user = {
+    ...user,
+    name: cap(user.name, MAX_NAME_CHARS),
+    headline: cap(user.headline, MAX_HEADLINE_CHARS),
+    summary: cap(user.summary, MAX_SUMMARY_CHARS),
+    industry: cap(user.industry, MAX_INDUSTRY_CHARS),
+    positioning: cap(user.positioning, MAX_POSITIONING_CHARS),
+    targetAudience: cap(user.targetAudience, MAX_AUDIENCE_CHARS),
+  };
+
+  const skills = capList(safeJsonParse<unknown>(user.skills, []), MAX_SKILLS, MAX_SKILL_CHARS);
+  const goals = capList(safeJsonParse<unknown>(user.contentGoals, []), MAX_LIST_ITEMS, MAX_LIST_ITEM_CHARS);
+  const styles = capList(safeJsonParse<unknown>(user.contentStyles, []), MAX_LIST_ITEMS, MAX_LIST_ITEM_CHARS);
   const tone = resolveTone(user.tonePrefs);
   const posKey = (user.positioning || "").trim().toLowerCase();
   const posStance = POSITIONING_VOICE[posKey] || "";

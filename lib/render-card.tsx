@@ -1,4 +1,4 @@
-import satori from "satori";
+import satori, { type SatoriNode } from "satori";
 import sharp from "sharp";
 import type { ImageCategory } from "@/lib/image-categories";
 import { assignTheme, withAlpha, type ImageTheme } from "@/lib/image-themes";
@@ -48,9 +48,11 @@ import { resolveIcon } from "@/lib/image-icons";
  * font references at all and rasterises identically everywhere.
  *
  * ── Satori constraints, for anyone editing a layout ──
- * Flexbox only (no grid, no float). Any element with more than one child needs
- * an explicit `display: flex`. Only the loaded font weights (400/600/800) exist.
- * Keep to these and the output is deterministic.
+ * Satori 0.64. Layouts are flexbox; grid, boxShadow and lineClamp also work
+ * (lineClamp only on a `display: block` leaf). Any element with more than one
+ * child needs an explicit `display: flex`. Inter has only the loaded weights
+ * (400/600/800). Text inside an <svg> is not drawn. Keep to these and the
+ * output is deterministic.
  */
 
 export const IMAGE_SIZE = 1080;
@@ -70,6 +72,36 @@ export interface DesignBrief {
   heroIcon?: string;
   /** Art direction for the picture behind the graphic (hybrid mode). */
   backgroundScene?: string;
+  /** One short explanation per node, same order. Infographic and flowchart cards. */
+  notes?: string[];
+  /** The figures for a data chart, every one taken from the post. */
+  chart?: ChartSpec;
+  /**
+   * The two side labels of a comparison, as the post frames them ("MYTH" /
+   * "FACT", "OLD WAY" / "NEW WAY"). BEFORE / AFTER when absent.
+   */
+  sideLabels?: [string, string];
+}
+
+/** One figure on a chart. `value` sets the scale, `display` is what is printed. */
+export interface ChartPoint {
+  label: string;
+  value: number;
+  display: string;
+}
+
+/**
+ * A chart drawn to scale from the post's own numbers.
+ *
+ * Validated in lib/image-brief.ts (clampChart) before it gets here: a donut
+ * always holds percentages of one whole, bars and lines always have two or
+ * more points. The renderer can trust the shape and just draw.
+ */
+export interface ChartSpec {
+  kind: "bar" | "line" | "donut";
+  points: ChartPoint[];
+  /** Context or source line, as the post states it. */
+  note?: string;
 }
 
 export interface RenderOptions {
@@ -97,6 +129,32 @@ export interface RenderOptions {
    * solid themed field instead.
    */
   background?: Buffer;
+  /**
+   * Called once per laid-out element, with its final box in frame pixels.
+   *
+   * This is how lib/image-verify.ts checks a render against its spec without
+   * OCR: Satori already knows where every word landed and what it says, so the
+   * verifier reads the layout instead of re-reading the pixels. Omit it and the
+   * render is exactly what it was before - Satori skips the callback entirely.
+   */
+  onNode?: (node: RenderedNode) => void;
+}
+
+/**
+ * One element as Satori laid it out: absolute box (left/top/width/height, in
+ * frame pixels), its tag, its own props (style included, children excluded),
+ * and `textContent` when its only child is a string. For a text element the box
+ * is the tight bounds of the wrapped lines, not the layout box.
+ */
+export type RenderedNode = SatoriNode;
+
+/**
+ * The palette a render will use. Exposed so the verifier resolves exactly the
+ * same theme the pixels were painted with (the page background it falls back
+ * to when no ancestor paints one).
+ */
+export function renderThemeFor(opts: Pick<RenderOptions, "theme" | "seed">): ImageTheme {
+  return opts.theme ?? assignTheme(opts.seed);
 }
 
 // ─── Type scale ──────────────────────────────────────────────────────────────
@@ -146,6 +204,30 @@ function AccentRule({ t }: { t: ImageTheme }) {
   );
 }
 
+/**
+ * Soft depth under a card, so a panel lifts off the page instead of sitting on
+ * it as a flat outline. Tinted with the theme's own text colour, never grey,
+ * so a warm palette gets a warm shadow. Dark palettes get a plain deep shadow:
+ * a tinted one on a near-black field is invisible.
+ */
+function elevation(t: ImageTheme, strength: 1 | 2 = 1): { boxShadow: string } {
+  if (t.mode === "dark") {
+    return { boxShadow: `0 ${10 * strength}px ${26 * strength}px rgba(0,0,0,${0.28 + 0.1 * strength})` };
+  }
+  return {
+    boxShadow: `0 ${8 * strength}px ${24 * strength}px ${withAlpha(t.text, 0.07 * strength)}, 0 2px 5px ${withAlpha(t.text, 0.05)}`,
+  };
+}
+
+/** Cut to whole words, for fields the brief does not clamp (author headline). */
+function cutWords(s: string, max: number): string {
+  const v = s.replace(/\s+/g, " ").trim();
+  if (v.length <= max) return v;
+  const cut = v.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > 0 ? cut.slice(0, sp) : cut).replace(/[,;:|\-]+$/, "").trim();
+}
+
 function Headline({ text, t, align = "left", compact = false }: { text: string; t: ImageTheme; align?: "left" | "center"; compact?: boolean }) {
   return (
     <div
@@ -188,7 +270,8 @@ function Subhead({ text, t, align = "left" }: { text: string; t: ImageTheme; ali
 function CardChips({ cards, t }: { cards: string[]; t: ImageTheme }) {
   if (cards.length === 0) return null;
   return (
-    <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
+    // marginTop + flexShrink 0: a full grid above must never sit flush on the chips.
+    <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 14, marginTop: 22, flexShrink: 0 }}>
       {cards.map((c) => (
         <div
           key={c}
@@ -365,12 +448,649 @@ function Statement({ brief, t, align = "left" }: { brief: DesignBrief; t: ImageT
 
 // ─── Layouts ─────────────────────────────────────────────────────────────────
 
+/** Width of the content box every layout is laid out in. */
+const CONTENT_W = IMAGE_SIZE - PAD * 2;
+
+/** Headline on the left, the post's hero icon on the right. */
+function IconHeader({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 28, flexShrink: 0 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 18, flexGrow: 1, flexShrink: 1 }}>
+        <AccentRule t={t} />
+        <Headline text={brief.headline} t={t} compact />
+        <Subhead text={brief.subheadline ?? ""} t={t} />
+      </div>
+      <HeroIcon concept={brief.heroIcon} seed={brief.headline} t={t} size={112} />
+    </div>
+  );
+}
+
+/**
+ * One section of the infographic grid: number, icon, title and a line of
+ * explanation. The explanation is what makes it teach rather than list - the
+ * earlier layout was a column of bare labels, which read as a table of contents.
+ */
+function InfoCard({
+  label,
+  note,
+  icon,
+  index,
+  t,
+  outer,
+  dense,
+  wide,
+}: {
+  label: string;
+  note?: string;
+  icon?: string;
+  index: number;
+  t: ImageTheme;
+  /** Outer width in px; padding and border come out of it (satori is content-box). */
+  outer: number;
+  dense: boolean;
+  /** A lone last card spanning the row, laid out horizontally. */
+  wide?: boolean;
+}) {
+  const pad = wide ? 24 : dense ? 20 : 26;
+  const border = 2;
+  const number = String(index + 1).padStart(2, "0");
+  const title = (
+    <div style={{ display: "flex", fontSize: wide ? 34 : dense ? 31 : 33, fontWeight: 800, color: t.text, lineHeight: 1.15 }}>
+      {label}
+    </div>
+  );
+  // Block + lineClamp: a note the model overwrote still ends in an ellipsis on
+  // its second line instead of pushing the grid into the chips below.
+  const body = note ? (
+    <div style={{ display: "block", fontSize: wide ? 24 : 23, fontWeight: 400, color: t.textMuted, lineHeight: 1.32, lineClamp: 2 }}>
+      {note}
+    </div>
+  ) : null;
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: wide ? "row" : "column",
+        alignItems: wide ? "center" : "stretch",
+        gap: wide ? 24 : dense ? 10 : 14,
+        width: outer - pad * 2 - border * 2,
+        flexShrink: 0,
+        backgroundColor: t.surface,
+        border: `${border}px solid ${t.border}`,
+        borderRadius: 24,
+        padding: pad,
+        ...elevation(t),
+      }}
+    >
+      {wide ? (
+        <IconTile concept={icon} seed={label} t={t} size={68} radius={20} />
+      ) : (
+        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+          <IconTile concept={icon} seed={label} t={t} size={dense ? 54 : 60} />
+          <div style={{ display: "flex", fontSize: dense ? 36 : 40, fontWeight: 800, color: withAlpha(t.accent, 0.45) }}>
+            {number}
+          </div>
+        </div>
+      )}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, flexGrow: 1, flexShrink: 1 }}>
+        {title}
+        {body}
+      </div>
+      {wide && (
+        <div style={{ display: "flex", fontSize: 44, fontWeight: 800, color: withAlpha(t.accent, 0.45), flexShrink: 0 }}>
+          {number}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Split n items into grid rows. Up to three stack as full-width rows (big type,
+ * no dead band under a short grid); four and five go two to a row.
+ */
+function gridRows<T>(items: T[]): T[][] {
+  const cols = items.length <= 3 ? 1 : 2;
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += cols) rows.push(items.slice(i, i + cols));
+  return rows;
+}
+
 /** designed-infographic, and the fallback for anything unmapped. */
 function Infographic({ brief, t, compact }: { brief: DesignBrief; t: ImageTheme; compact?: boolean }) {
   const nodes = brief.nodes ?? [];
   const icons = brief.icons ?? [];
+  const notes = brief.notes ?? [];
   if (nodes.length === 0) return <Statement brief={brief} t={t} />;
+  // A hybrid split (no longer produced) keeps the old list, which fits a short band.
+  if (compact) return <InfoList brief={brief} t={t} compact />;
 
+  const gap = 20;
+  const dense = nodes.length >= 4;
+  const items = nodes.map((label, i) => ({ label, note: notes[i], icon: icons[i], index: i }));
+  const rows = gridRows(items);
+
+  return (
+    <>
+      <IconHeader brief={brief} t={t} />
+      <div style={{ display: "flex", height: 26, flexShrink: 0 }} />
+      <Body gap={gap}>
+        {rows.map((row, r) => {
+          const lone = row.length === 1;
+          const outer = lone ? CONTENT_W : Math.floor((CONTENT_W - gap * (row.length - 1)) / row.length);
+          return (
+            <div key={r} style={{ display: "flex", flexDirection: "row", gap, alignItems: "stretch" }}>
+              {row.map((it) => (
+                <InfoCard key={it.label} {...it} t={t} outer={outer} dense={dense} wide={lone} />
+              ))}
+            </div>
+          );
+        })}
+      </Body>
+      <CardChips cards={brief.cards ?? []} t={t} />
+    </>
+  );
+}
+
+// ─── Flowchart ───────────────────────────────────────────────────────────────
+
+/** A real arrow: shaft plus head, in the accent colour. */
+function Arrow({ dir, t, length }: { dir: "right" | "left" | "down"; t: ImageTheme; length: number }) {
+  const thick = 34;
+  const head = 18;
+  if (dir === "down") {
+    const c = thick / 2;
+    return (
+      <svg width={thick} height={length} viewBox={`0 0 ${thick} ${length}`}>
+        <path d={`M${c} 2 L${c} ${length - head}`} stroke={t.accent} strokeWidth="5" strokeLinecap="round" />
+        <path d={`M${c - 13} ${length - head - 2} L${c} ${length - 2} L${c + 13} ${length - head - 2} Z`} fill={t.accent} />
+      </svg>
+    );
+  }
+  const c = thick / 2;
+  const shaft =
+    dir === "right" ? `M2 ${c} L${length - head} ${c}` : `M${length - 2} ${c} L${head} ${c}`;
+  const tip =
+    dir === "right"
+      ? `M${length - head - 2} ${c - 13} L${length - 2} ${c} L${length - head - 2} ${c + 13} Z`
+      : `M${head + 2} ${c - 13} L2 ${c} L${head + 2} ${c + 13} Z`;
+  return (
+    <svg width={length} height={thick} viewBox={`0 0 ${length} ${thick}`}>
+      <path d={shaft} stroke={t.accent} strokeWidth="5" strokeLinecap="round" />
+      <path d={tip} fill={t.accent} />
+    </svg>
+  );
+}
+
+/** One step box. The first is marked START, the last is filled as the RESULT. */
+function FlowBox({
+  label,
+  note,
+  icon,
+  index,
+  role,
+  t,
+  outer,
+  dense,
+}: {
+  label: string;
+  note?: string;
+  icon?: string;
+  index: number;
+  role: "start" | "step" | "end";
+  t: ImageTheme;
+  outer: number;
+  dense: boolean;
+}) {
+  const end = role === "end";
+  const pad = dense ? 18 : 22;
+  const border = 3;
+  const fg = end ? t.onAccent : t.text;
+  const muted = end ? withAlpha(t.onAccent, 0.82) : t.textMuted;
+  const tag = role === "start" ? "START" : end ? "RESULT" : `STEP ${index + 1}`;
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: dense ? 8 : 10,
+        width: outer - pad * 2 - border * 2,
+        flexShrink: 0,
+        backgroundColor: end ? t.accent : t.surface,
+        border: `${border}px solid ${role === "step" ? t.border : t.accent}`,
+        borderRadius: 22,
+        padding: pad,
+        ...elevation(t),
+      }}
+    >
+      <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <div
+          style={{
+            display: "flex",
+            width: 44,
+            height: 44,
+            borderRadius: 999,
+            backgroundColor: end ? t.onAccent : t.accent,
+            color: end ? t.accent : t.onAccent,
+            fontSize: 22,
+            fontWeight: 800,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          {index + 1}
+        </div>
+        <div style={{ display: "flex", fontSize: 17, fontWeight: 800, letterSpacing: 2, color: muted }}>{tag}</div>
+        <div style={{ display: "flex", flexGrow: 1 }} />
+        {(() => {
+          const Icon = resolveIcon(icon, label);
+          return <Icon size={dense ? 34 : 40} color={end ? t.onAccent : t.accent} strokeWidth={2.3} />;
+        })()}
+      </div>
+      <div style={{ display: "flex", fontSize: dense ? 28 : 31, fontWeight: 800, color: fg, lineHeight: 1.15 }}>{label}</div>
+      {note && (
+        // Full onAccent on the filled RESULT box, not `muted`: 82% onAccent on
+        // the accent fell under 4.5:1 on 11 of the 20 palettes, so the code
+        // verifier rejected every flowchart whose last step carried a note.
+        // The faded tone stays on the decorative tag above, which is not text
+        // the reader needs.
+        <div style={{ display: "flex", fontSize: dense ? 20 : 22, color: end ? t.onAccent : t.textMuted, lineHeight: 1.3 }}>{note}</div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * flowchart-framework - boxes joined by real arrows, START to RESULT.
+ *
+ * Up to three steps run in one row. Four and five snake: left to right, down,
+ * right to left, down - the standard way to fit a process into a square without
+ * shrinking the boxes to unreadable strips. The fifth step spans the bottom row
+ * as the result.
+ */
+function Flowchart({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
+  const nodes = (brief.nodes ?? []).slice(0, 5);
+  const icons = brief.icons ?? [];
+  const notes = brief.notes ?? [];
+  if (nodes.length === 0) return <Statement brief={brief} t={t} />;
+  if (nodes.length === 1) return <Infographic brief={brief} t={t} />;
+
+  const n = nodes.length;
+  const dense = n >= 5;
+  const arrowLen = 52;
+  const box = (i: number, outer: number) => (
+    <FlowBox
+      key={i}
+      label={nodes[i]}
+      note={notes[i]}
+      icon={icons[i]}
+      index={i}
+      role={i === 0 ? "start" : i === n - 1 ? "end" : "step"}
+      t={t}
+      outer={outer}
+      dense={dense}
+    />
+  );
+  // stretch, so every box in a row is as tall as the tallest; the arrows centre
+  // themselves in their own wrapper.
+  const row = (children: React.ReactNode) => (
+    <div style={{ display: "flex", flexDirection: "row", alignItems: "stretch" }}>{children}</div>
+  );
+  const across = (dir: "right" | "left") => (
+    <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+      <Arrow dir={dir} t={t} length={arrowLen} />
+    </div>
+  );
+
+  let chart: React.ReactNode;
+  if (n <= 3) {
+    const outer = Math.floor((CONTENT_W - arrowLen * (n - 1)) / n);
+    chart = row(
+      nodes.map((_, i) => (
+        <div key={i} style={{ display: "flex", flexDirection: "row", alignItems: "stretch" }}>
+          {i > 0 && across("right")}
+          {box(i, outer)}
+        </div>
+      ))
+    );
+  } else {
+    const outer = Math.floor((CONTENT_W - arrowLen) / 2);
+    const down = (side: "left" | "right") => (
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          justifyContent: side === "right" ? "flex-end" : "flex-start",
+        }}
+      >
+        <div style={{ display: "flex", width: outer, justifyContent: "center" }}>
+          <Arrow dir="down" t={t} length={40} />
+        </div>
+      </div>
+    );
+    chart = (
+      <div style={{ display: "flex", flexDirection: "column" }}>
+        {row(
+          <>
+            {box(0, outer)}
+            {across("right")}
+            {box(1, outer)}
+          </>
+        )}
+        {down("right")}
+        {row(
+          <>
+            {box(3, outer)}
+            {across("left")}
+            {box(2, outer)}
+          </>
+        )}
+        {n === 5 && down("left")}
+        {n === 5 && <div style={{ display: "flex", flexDirection: "row" }}>{box(4, CONTENT_W)}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <IconHeader brief={brief} t={t} />
+      <Body gap={0}>{chart}</Body>
+      <CardChips cards={brief.cards ?? []} t={t} />
+    </>
+  );
+}
+
+// ─── Data charts ─────────────────────────────────────────────────────────────
+//
+// Text in an <svg> is not rendered by satori, so every chart is drawn in two
+// layers: the shapes in SVG, the numbers and labels as positioned divs over a
+// box of known size. Scale always starts at zero - a truncated axis is how a
+// 3% difference gets drawn as a cliff.
+
+const PLOT_H = 400;
+/** Room above the tallest bar or point for its value label. */
+const LABEL_ROOM = 62;
+
+function AxisLabels({ points, t, colW }: { points: ChartPoint[]; t: ImageTheme; colW: number }) {
+  const size = points.length >= 5 ? 20 : 24;
+  return (
+    <div style={{ display: "flex", flexDirection: "row", marginTop: 14 }}>
+      {points.map((p) => (
+        <div
+          key={p.label}
+          style={{
+            display: "flex",
+            width: colW,
+            justifyContent: "center",
+            textAlign: "center",
+            fontSize: size,
+            fontWeight: 600,
+            color: t.textMuted,
+            lineHeight: 1.2,
+          }}
+        >
+          {p.label}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Gridlines({ t, height }: { t: ImageTheme; height: number }) {
+  const plot = height - LABEL_ROOM;
+  return (
+    <>
+      {[0, 1, 2, 3].map((k) => (
+        <div
+          key={k}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: LABEL_ROOM + (plot * k) / 4,
+            width: CONTENT_W,
+            height: 2,
+            display: "flex",
+            backgroundColor: withAlpha(t.text, 0.08),
+          }}
+        />
+      ))}
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          top: height - 4,
+          width: CONTENT_W,
+          height: 4,
+          display: "flex",
+          backgroundColor: withAlpha(t.text, 0.35),
+        }}
+      />
+    </>
+  );
+}
+
+function BarChart({ points, t }: { points: ChartPoint[]; t: ImageTheme }) {
+  const max = Math.max(...points.map((p) => p.value));
+  const colW = Math.floor(CONTENT_W / points.length);
+  const barW = Math.min(150, Math.round(colW * 0.6));
+  const plot = PLOT_H - LABEL_ROOM;
+  const valueSize = points.length >= 5 ? 28 : 36;
+  return (
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", position: "relative", width: CONTENT_W, height: PLOT_H }}>
+        <Gridlines t={t} height={PLOT_H} />
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: CONTENT_W,
+            height: PLOT_H - 4,
+            display: "flex",
+            flexDirection: "row",
+            alignItems: "flex-end",
+          }}
+        >
+          {points.map((p) => {
+            const h = Math.max(10, Math.round((p.value / max) * plot));
+            const top = p.value === max;
+            return (
+              <div
+                key={p.label}
+                style={{ display: "flex", flexDirection: "column", alignItems: "center", width: colW, gap: 10 }}
+              >
+                <div style={{ display: "flex", fontSize: valueSize, fontWeight: 800, color: top ? t.accent : t.text }}>
+                  {p.display}
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    width: barW,
+                    height: h,
+                    backgroundColor: top ? t.accent : withAlpha(t.accent, 0.38),
+                    borderTopLeftRadius: 14,
+                    borderTopRightRadius: 14,
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <AxisLabels points={points} t={t} colW={colW} />
+    </div>
+  );
+}
+
+function LineChart({ points, t }: { points: ChartPoint[]; t: ImageTheme }) {
+  const max = Math.max(...points.map((p) => p.value));
+  const colW = CONTENT_W / points.length;
+  const plot = PLOT_H - LABEL_ROOM - 4;
+  const xy = points.map((p, i) => ({
+    x: Math.round(colW * (i + 0.5)),
+    y: Math.round(LABEL_ROOM + plot - (p.value / max) * plot),
+  }));
+  const base = PLOT_H - 4;
+  const line = xy.map((p, i) => `${i === 0 ? "M" : "L"}${p.x} ${p.y}`).join(" ");
+  const area = `${line} L${xy[xy.length - 1].x} ${base} L${xy[0].x} ${base} Z`;
+  const valueSize = points.length >= 5 ? 26 : 32;
+  return (
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", position: "relative", width: CONTENT_W, height: PLOT_H }}>
+        <Gridlines t={t} height={PLOT_H} />
+        <svg
+          width={CONTENT_W}
+          height={PLOT_H}
+          viewBox={`0 0 ${CONTENT_W} ${PLOT_H}`}
+          style={{ position: "absolute", left: 0, top: 0 }}
+        >
+          <path d={area} fill={t.accent} fillOpacity="0.16" />
+          <path d={line} fill="none" stroke={t.accent} strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+          {xy.map((p, i) => {
+            const last = i === xy.length - 1;
+            return (
+              <circle
+                key={i}
+                cx={p.x}
+                cy={p.y}
+                r={last ? 15 : 11}
+                fill={last ? t.accent : t.bg}
+                stroke={t.accent}
+                strokeWidth="6"
+              />
+            );
+          })}
+        </svg>
+        {xy.map((p, i) => (
+          <div
+            key={i}
+            style={{
+              position: "absolute",
+              left: p.x - 90,
+              top: p.y - 58,
+              width: 180,
+              display: "flex",
+              justifyContent: "center",
+              fontSize: valueSize,
+              fontWeight: 800,
+              color: i === xy.length - 1 ? t.accent : t.text,
+            }}
+          >
+            {points[i].display}
+          </div>
+        ))}
+      </div>
+      <AxisLabels points={points} t={t} colW={Math.floor(colW)} />
+    </div>
+  );
+}
+
+/** Opacity steps that keep donut segments in the one accent. */
+const SEGMENT_ALPHA = [1, 0.62, 0.38, 0.22];
+
+function DonutChart({ points, t }: { points: ChartPoint[]; t: ImageTheme }) {
+  const size = 420;
+  const stroke = 64;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  const segs = points.slice(0, 4).map((p, i) => {
+    const len = (p.value / 100) * c;
+    const seg = { len, offset, alpha: SEGMENT_ALPHA[i] };
+    offset += len;
+    return seg;
+  });
+  const lead = points[0];
+  return (
+    <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 52 }}>
+      <div style={{ display: "flex", position: "relative", width: size, height: size, flexShrink: 0 }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={t.border} strokeWidth={stroke} />
+          {segs.map((s, i) => (
+            <circle
+              key={i}
+              cx={size / 2}
+              cy={size / 2}
+              r={r}
+              fill="none"
+              stroke={t.accent}
+              strokeOpacity={s.alpha}
+              strokeWidth={stroke}
+              strokeDasharray={`${s.len} ${c - s.len}`}
+              strokeDashoffset={-s.offset}
+              transform={`rotate(-90 ${size / 2} ${size / 2})`}
+            />
+          ))}
+        </svg>
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: size,
+            height: size,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <div style={{ display: "flex", fontSize: lead.display.length <= 4 ? 96 : 72, fontWeight: 800, color: t.text, letterSpacing: -3 }}>
+            {lead.display}
+          </div>
+        </div>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 26, flexGrow: 1, flexShrink: 1 }}>
+        {points.slice(0, 4).map((p, i) => (
+          <div key={p.label} style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 16 }}>
+            <div
+              style={{
+                display: "flex",
+                width: 26,
+                height: 26,
+                marginTop: 6,
+                borderRadius: 8,
+                backgroundColor: withAlpha(t.accent, SEGMENT_ALPHA[i]),
+                flexShrink: 0,
+              }}
+            />
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={{ display: "flex", fontSize: 40, fontWeight: 800, color: t.text }}>{p.display}</div>
+              <div style={{ display: "flex", fontSize: 25, fontWeight: 600, color: t.textMuted, lineHeight: 1.2 }}>{p.label}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** data-chart - a real chart from the post's numbers, or the big stat when it has just one. */
+function DataChart({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
+  const chart = brief.chart;
+  if (!chart || chart.points.length === 0) return <StatHero brief={brief} t={t} />;
+  const Chart = chart.kind === "line" ? LineChart : chart.kind === "donut" ? DonutChart : BarChart;
+  return (
+    <>
+      <IconHeader brief={brief} t={t} />
+      <Body gap={0}>
+        <Chart points={chart.points} t={t} />
+      </Body>
+      {chart.note && (
+        <div style={{ display: "flex", fontSize: 22, fontWeight: 400, color: t.textMuted, flexShrink: 0 }}>
+          {chart.note}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The original single-column list, still used inside a hybrid split. */
+function InfoList({ brief, t, compact }: { brief: DesignBrief; t: ImageTheme; compact?: boolean }) {
+  const nodes = brief.nodes ?? [];
+  const icons = brief.icons ?? [];
   const size = nodeSize(nodes.length);
   const tile = nodes.length >= 5 ? 56 : 64;
   return (
@@ -455,11 +1175,227 @@ function Diagram({ brief, t, compact }: { brief: DesignBrief; t: ImageTheme; com
                       paddingBottom: 18,
                       paddingLeft: 24,
                       paddingRight: 28,
+                      ...elevation(t),
                     }}
                   >
                     <IconComposed concept={icons[i]} seed={n} t={t} />
                     <div style={{ display: "flex", fontSize: size, fontWeight: 600, color: t.text }}>{n}</div>
                   </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Body>
+      <CardChips cards={brief.cards ?? []} t={t} />
+    </>
+  );
+}
+
+// ─── Mind map ────────────────────────────────────────────────────────────────
+
+const BRANCH_W = 320;
+const BRANCH_H = 112;
+
+/**
+ * Where each branch card sits, as card centres in the map box, for 2 to 5
+ * branches. Hand-placed rather than computed on a circle: a square frame with
+ * wide cards has room in the corners and the top/bottom centre, not on an even
+ * ring, and a ring of five put two cards over the hub. Odd counts open at the
+ * top centre so the map reads clockwise from twelve o'clock.
+ */
+function branchSlots(n: number, h: number): Array<[number, number]> {
+  const L = BRANCH_W / 2;
+  const R = CONTENT_W - BRANCH_W / 2;
+  const C = CONTENT_W / 2;
+  const T = BRANCH_H / 2;
+  const B = h - BRANCH_H / 2;
+  const M = h / 2;
+  switch (n) {
+    case 2:
+      return [[L, M], [R, M]];
+    case 3:
+      return [[C, T], [R, B], [L, B]];
+    case 4:
+      return [[L, T], [R, T], [R, B], [L, B]];
+    default:
+      // A pentagon: the upper side cards drop well below the top one, so the
+      // three upper cards read as a fan rather than a ragged row.
+      return [[C, T], [R, T + 0.36 * (B - T)], [R, B], [L, B], [L, T + 0.36 * (B - T)]];
+  }
+}
+
+/**
+ * Height left for the map once the header and chips have taken theirs.
+ *
+ * The map is absolutely positioned, so unlike every flex layout it cannot
+ * shrink to fit: a two-line headline plus a subheadline plus a chip row pushed
+ * a fixed 520px map flush against the subheadline and the chips off the frame.
+ * The header is estimated from the same type scale Headline uses (Inter at
+ * ~0.55em average advance), with a margin, and the map takes what is left.
+ */
+/**
+ * Height of the CardChips block, wrap included. Four 22-character chips do not
+ * fit one 928px row, and budgeting one row ran the second into the margin.
+ * Widths mirror CardChips: 27px text, 26px side padding, 2px border, 14px gap.
+ */
+function chipRowsHeight(cards: string[]): number {
+  if (cards.length === 0) return 0;
+  let rows = 1;
+  let x = 0;
+  for (const c of cards) {
+    const w = c.length * 27 * 0.6 + 26 * 2 + 4;
+    if (x > 0 && x + 14 + w > CONTENT_W) {
+      rows++;
+      x = w;
+    } else {
+      x += (x > 0 ? 14 : 0) + w;
+    }
+  }
+  return 22 + rows * 64 + (rows - 1) * 14;
+}
+
+function mindMapHeight(brief: DesignBrief): number {
+  // 0.6em: Inter 800 runs wider than its 0.55em average, and an estimate
+  // that is short by one line pushes the chips off the frame.
+  const lines = (text: string, size: number) =>
+    Math.max(1, Math.ceil((text.trim().length * size * 0.6) / CONTENT_W));
+  const hs = headlineSize(brief.headline);
+  let header = 10 + 22 + lines(brief.headline, hs) * hs * 1.04;
+  const sub = (brief.subheadline ?? "").trim();
+  if (sub) header += 22 + lines(sub, 34) * 34 * 1.35;
+  const chips = chipRowsHeight(brief.cards ?? []);
+  const gap = 40;
+  const room = IMAGE_SIZE - PAD * 2 - header - chips - gap;
+  return Math.round(Math.max(400, Math.min(560, room)));
+}
+
+/**
+ * mind-map - one central idea with branches radiating out.
+ *
+ * This used to fall through to Diagram, a numbered vertical list: the exact
+ * opposite of the style's own guidance ("the branching itself is the message,
+ * not a sequence"). Now the post's hero icon is the hub, every node is a branch
+ * card around it, and curved connectors run from the hub to each card. The
+ * connectors are drawn first, in one SVG under the cards, so each line simply
+ * disappears behind its card rather than needing to be trimmed to the edge.
+ */
+function MindMap({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
+  const nodes = (brief.nodes ?? []).slice(0, 5);
+  const icons = brief.icons ?? [];
+  // One branch is not a map; the list layout says it better.
+  if (nodes.length < 2) return <Diagram brief={brief} t={t} />;
+
+  const mapH = mindMapHeight(brief);
+  const slots = branchSlots(nodes.length, mapH);
+  const cx = CONTENT_W / 2;
+  const cy = mapH / 2;
+  // The hub shrinks with a short map so its halo never touches the top card.
+  const HUB = Math.min(176, Math.round(mapH * 0.34));
+
+  return (
+    <>
+      <Header brief={brief} t={t} />
+      <div style={{ display: "flex", height: 24, flexShrink: 0 }} />
+      <Body gap={0}>
+        <div style={{ display: "flex", position: "relative", width: CONTENT_W, height: mapH, flexShrink: 0 }}>
+          <svg
+            width={CONTENT_W}
+            height={mapH}
+            viewBox={`0 0 ${CONTENT_W} ${mapH}`}
+            style={{ position: "absolute", top: 0, left: 0 }}
+          >
+            {slots.map(([x, y], i) => {
+              // A gentle S-curve: leave the hub horizontally, arrive vertically.
+              // Straight spokes read as a wiring diagram; this reads as growth.
+              const mx = (cx + x) / 2;
+              return (
+                <path
+                  key={i}
+                  d={`M ${cx} ${cy} C ${mx} ${cy}, ${mx} ${y}, ${x} ${y}`}
+                  stroke={withAlpha(t.accent, 0.55)}
+                  strokeWidth={5}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              );
+            })}
+          </svg>
+
+          {/* Hub: a soft halo ring, then the solid accent disc with the post's icon. */}
+          <div
+            style={{
+              display: "flex",
+              position: "absolute",
+              left: cx - HUB / 2 - 18,
+              top: cy - HUB / 2 - 18,
+              width: HUB + 36,
+              height: HUB + 36,
+              borderRadius: 999,
+              backgroundColor: withAlpha(t.accent, 0.16),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                width: HUB,
+                height: HUB,
+                borderRadius: 999,
+                backgroundColor: t.accent,
+                alignItems: "center",
+                justifyContent: "center",
+                ...elevation(t, 2),
+              }}
+            >
+              {(() => {
+                const Icon = resolveIcon(brief.heroIcon, brief.headline);
+                return <Icon size={Math.round(HUB * 0.46)} color={t.onAccent} strokeWidth={2.2} />;
+              })()}
+            </div>
+          </div>
+
+          {nodes.map((n, i) => {
+            const [x, y] = slots[i];
+            const pad = 18;
+            const border = 2;
+            return (
+              <div
+                key={n}
+                style={{
+                  display: "flex",
+                  position: "absolute",
+                  left: x - BRANCH_W / 2,
+                  top: y - BRANCH_H / 2,
+                  // content-box: the outer box is exactly BRANCH_W x BRANCH_H.
+                  width: BRANCH_W - pad * 2 - border * 2,
+                  height: BRANCH_H - pad * 2 - border * 2,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 16,
+                  padding: pad,
+                  backgroundColor: t.surface,
+                  border: `${border}px solid ${t.border}`,
+                  borderRadius: 24,
+                  ...elevation(t),
+                }}
+              >
+                <IconTile concept={icons[i]} seed={n} t={t} size={56} radius={16} />
+                <div
+                  style={{
+                    display: "block",
+                    flexShrink: 1,
+                    // Stepped so a 28-character label (the brief's cap) fits in
+                    // two lines of the ~208px label column without an ellipsis.
+                    fontSize: n.length > 20 ? 23 : n.length > 14 ? 25 : 28,
+                    fontWeight: 800,
+                    lineHeight: 1.15,
+                    color: t.text,
+                    lineClamp: 2,
+                  }}
+                >
+                  {n}
                 </div>
               </div>
             );
@@ -485,10 +1421,11 @@ function IconComposed({ concept, seed, t }: { concept?: string; seed?: string; t
 function Comparison({ brief, t, category, compact }: { brief: DesignBrief; t: ImageTheme; category: ImageCategory; compact?: boolean }) {
   const nodes = brief.nodes ?? [];
   const icons = brief.icons ?? [];
-  // myth-vs-fact was folded into before-after when the taxonomy moved to the
-  // 16 styles, so there is one pair of labels left rather than two.
-  const leftLabel = "BEFORE";
-  const rightLabel = "AFTER";
+  // The post decides how its two sides are named: a myth is not a "before",
+  // and a problem/fix post labelled BEFORE/AFTER read as the wrong story.
+  // clampSideLabels (lib/image-brief.ts) guarantees two short, distinct labels
+  // or none at all, so BEFORE / AFTER is only the fallback.
+  const [leftLabel, rightLabel] = (brief.sideLabels ?? ["Before", "After"]).map((l) => l.toUpperCase());
 
   // Even-index nodes argue the left side, odd-index the right. With the usual two
   // nodes that is exactly one line each, and more nodes stack without breaking.
@@ -520,6 +1457,7 @@ function Comparison({ brief, t, category, compact }: { brief: DesignBrief; t: Im
         border: `3px solid ${accent ? t.accent : t.border}`,
         borderRadius: 30,
         padding: 34,
+        ...elevation(t, accent ? 2 : 1),
       }}
     >
       <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 16 }}>
@@ -561,6 +1499,9 @@ function Comparison({ brief, t, category, compact }: { brief: DesignBrief; t: Im
   return (
     <>
       <Header brief={brief} t={t} compact={compact} />
+      {/* The panels fill the frame, so without this they sat flush under the
+          subheadline. */}
+      <div style={{ display: "flex", height: 26, flexShrink: 0 }} />
       <Body gap={24}>
         {/* flexGrow so the two panels fill the middle of the frame. Sized to
             their text alone they sat as two short boxes with dead space above
@@ -620,6 +1561,10 @@ function StatHero({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
 function QuoteCard({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
   const quote = (brief.bodyText || brief.headline).trim();
   const attribution = (brief.subheadline ?? "").trim();
+  // When the quote is the bodyText, the headline used to vanish: the brief
+  // wrote a title for the graphic and nothing printed it. It now sits beside
+  // the quote mark as the card's topic line.
+  const topic = quote !== brief.headline.trim() ? brief.headline.trim() : "";
   return (
     <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, justifyContent: "center", gap: 40 }}>
       <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 28 }}>
@@ -627,6 +1572,21 @@ function QuoteCard({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
         <div style={{ display: "flex", fontSize: 130, fontWeight: 800, lineHeight: 0.62, color: t.accent }}>
           &ldquo;
         </div>
+        {topic && (
+          <div
+            style={{
+              display: "flex",
+              flexShrink: 1,
+              fontSize: 30,
+              fontWeight: 800,
+              letterSpacing: 2,
+              color: t.accent,
+              lineHeight: 1.2,
+            }}
+          >
+            {topic.toUpperCase()}
+          </div>
+        )}
       </div>
       <div
         style={{
@@ -675,6 +1635,7 @@ function Checklist({ brief, t, compact }: { brief: DesignBrief; t: ImageTheme; c
               paddingBottom: 18,
               paddingLeft: 22,
               paddingRight: 28,
+              ...elevation(t),
             }}
           >
             <div
@@ -735,6 +1696,7 @@ function SocialCard({
           border: `2px solid ${t.border}`,
           borderRadius: 36,
           padding: 46,
+          ...elevation(t, 2),
         }}
       >
         <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 24 }}>
@@ -756,7 +1718,7 @@ function SocialCard({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", fontSize: 38, fontWeight: 800, color: t.text }}>{name}</div>
-            {sub && <div style={{ display: "flex", fontSize: 26, fontWeight: 400, color: t.textMuted }}>{sub.slice(0, 54)}</div>}
+            {sub && <div style={{ display: "flex", fontSize: 26, fontWeight: 400, color: t.textMuted }}>{cutWords(sub, 54)}</div>}
           </div>
         </div>
 
@@ -819,7 +1781,12 @@ function Banner({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
               }}
             >
               <IconComposed concept={icons[i]} seed={d} t={t} />
-              {d}
+              {/* Own element, not a bare string beside the icon: Satori only
+                  reports text for an element whose sole child is the string,
+                  and the verifier (onNode) reads text from those reports.
+                  Lays out identically - a bare string is already its own
+                  flex item. */}
+              <div style={{ display: "flex" }}>{d}</div>
             </div>
           ))}
         </div>
@@ -853,6 +1820,8 @@ function Banner({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
 function Layout({ category, brief, t, author, compact }: RenderOptions & { t: ImageTheme; compact?: boolean }) {
   switch (category.genApproach) {
     case "diagram":
+      if (category.id === "flowchart-framework" && !compact) return <Flowchart brief={brief} t={t} />;
+      if (category.id === "mind-map" && !compact) return <MindMap brief={brief} t={t} />;
       return <Diagram brief={brief} t={t} compact={compact} />;
     case "comparison":
       return <Comparison brief={brief} t={t} category={category} compact={compact} />;
@@ -861,7 +1830,7 @@ function Layout({ category, brief, t, author, compact }: RenderOptions & { t: Im
     case "text-card":
       // The four text-card categories want genuinely different shapes, so they
       // branch on id rather than sharing one generic card.
-      if (category.id === "data-chart") return <StatHero brief={brief} t={t} />;
+      if (category.id === "data-chart") return <DataChart brief={brief} t={t} />;
       if (category.id === "quote-card") return <QuoteCard brief={brief} t={t} />;
       if (category.id === "social-screenshot") return <SocialCard brief={brief} t={t} author={author} />;
       return <Checklist brief={brief} t={t} compact={compact} />;
@@ -938,7 +1907,7 @@ function imageBandHeight(nodeCount: number): number {
  * carousel look like one set.
  */
 export async function renderDesignedImage(opts: RenderOptions): Promise<Buffer> {
-  const t = opts.theme ?? assignTheme(opts.seed);
+  const t = renderThemeFor(opts);
   const composition = compositionFor(opts);
 
   // Reserve a strip at the bottom when the carousel indicator is present, so it
@@ -1076,10 +2045,14 @@ export async function renderDesignedImage(opts: RenderOptions): Promise<Buffer> 
     {
       width: IMAGE_SIZE,
       height: IMAGE_SIZE,
+      // Inter, then Hindi and emoji fallbacks (see lib/og-fonts.ts for why they
+      // are not loaded lazily through loadAdditionalAsset).
       fonts: getRenderFonts(),
       // Glyphs become <path> data, so the SVG below needs no font support from
       // the rasteriser and renders identically on every platform.
       embedFont: true,
+      // Undefined unless a verifier asked for the layout; Satori then skips it.
+      onNodeDetected: opts.onNode,
     }
   );
 

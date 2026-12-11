@@ -17,7 +17,7 @@ export default function TermsOfUsePage() {
           Terms of Use
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: March 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 10, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -49,7 +49,7 @@ export default function TermsOfUsePage() {
         </p>
         <ul className="list-disc pl-5 space-y-1">
           <li>AI-generated content strategies and weekly content plans</li>
-          <li>Post generation using Google Gemini (Gemini 2.5 Flash and 2.5 Pro for text, Gemini 3.1 Flash Image for images)</li>
+          <li>Post generation using Google Gemini (Gemini 3.5 Flash-Lite for text, Gemini 2.5 Flash-Lite for image and carousel planning, Gemini 3.1 Flash Image for some image styles such as photos, comics and illustrations; the other image styles and carousel slides are drawn by our own software)</li>
           <li>Content calendar with scheduling capabilities</li>
           <li>Auto-posting to LinkedIn on your behalf</li>
           <li>Content repurposing for multiple platforms</li>

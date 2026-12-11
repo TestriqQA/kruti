@@ -1,6 +1,8 @@
 import { withAuth } from "next-auth/middleware";
 import { NextRequest, NextResponse } from "next/server";
 import { checkStagingGate } from "@/lib/staging-gate";
+// Edge-safe (no prisma): the same rule the DB guards and crons use.
+import { isEntitledNow } from "@/lib/entitlement";
 
 /**
  * Crawler-facing files that must answer 200 to an anonymous request.
@@ -121,12 +123,15 @@ const authMiddleware = withAuth(
       // Entitlement, from the cookie claims. These can lag the database, so this
       // is only the coarse routing rule - the dashboard layout re-checks against
       // the DB and is what actually decides whether to lock the UI.
-      const status = token.subscriptionStatus as string | undefined;
-      let entitled = status === "active" || status === "cancel_pending";
-      if (status === "trialing") {
-        // A trial with no end date is treated as running (matches the old rule).
-        entitled = !token.trialEnd || new Date(token.trialEnd as string) > new Date();
-      }
+      // A trial with no end date is treated as running, and a paid period with
+      // no end date as live - see isEntitledNow. A cookie minted before the
+      // currentPeriodEnd claim existed reads as "no end date" until its next
+      // refresh, which only ever errs towards letting a paying user in.
+      const entitled = isEntitledNow({
+        status: token.subscriptionStatus as string | undefined,
+        trialEnd: (token.trialEnd as string | null | undefined) ?? null,
+        currentPeriodEnd: (token.currentPeriodEnd as string | null | undefined) ?? null,
+      });
 
       // Not entitled: /dashboard still renders (it shows the paywall lock), but
       // every other page funnels back to it so there is nowhere to navigate.

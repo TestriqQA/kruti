@@ -236,6 +236,7 @@ function NewsletterCard({
   async function handleSaveEdit() {
     if (!editContent) return;
     setSaving(true);
+    setSendError(null);
     try {
       const res = await fetch(`/api/newsletter/${newsletter.id}`, {
         method: "PATCH",
@@ -249,6 +250,12 @@ function NewsletterCard({
         const updated = await res.json();
         onUpdate(updated as Newsletter);
         setEditing(false);
+      } else {
+        // The PATCH refuses while a send is in flight or the row changed under
+        // it (409). Say so and stay in edit mode, so the edits are not lost to
+        // a Save that silently did nothing.
+        const data = await res.json().catch(() => ({}));
+        setSendError(data.error ?? "Could not save changes");
       }
     } finally {
       setSaving(false);

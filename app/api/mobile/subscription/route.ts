@@ -19,6 +19,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { canActivateTrial, isEntitledNow } from "@/lib/subscription-check";
 
 // Internal team domains that get unlimited access.
 const PRIVILEGED_DOMAINS = ["testriq.com", "cinutedigital.com"];
@@ -95,15 +96,14 @@ export async function GET(req: NextRequest) {
     !!sub.trialEnd &&
     sub.trialEnd.getTime() > now.getTime();
 
-  const paidActive =
-    (sub.status === "active" || sub.status === "cancel_pending") &&
-    (!sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() > now.getTime());
+  // Same rule the server gates apply (lib/entitlement.ts), including the
+  // grace after a paid period ends, so the app never shows access the API
+  // then refuses - or the reverse.
+  const hasAccess = isEntitledNow(sub, now);
 
-  const hasAccess = trialActive || paidActive;
-
-  // Trial is a one-time grant. Once trialEnd is set (active OR expired),
-  // it can never be activated again — user must pay.
-  const canActivateTrial = sub.trialEnd === null;
+  // Same rule activate-trial enforces. It used to be "trialEnd is null",
+  // which every paid activation resets, so past payers were offered a trial.
+  const canActivate = canActivateTrial(sub);
 
   return NextResponse.json({
     status: sub.status,
@@ -116,6 +116,6 @@ export async function GET(req: NextRequest) {
     razorpayKeyId: keyId,
     trialActive,
     hasAccess,
-    canActivateTrial,
+    canActivateTrial: canActivate,
   });
 }

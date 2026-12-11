@@ -71,6 +71,25 @@ export function checkRateLimit(
   };
 }
 
+/**
+ * Read-only twin of checkRateLimit: true when `key:action` is already at its
+ * limit, WITHOUT recording a hit.
+ *
+ * For limits that count failures rather than requests (the reviewer login):
+ * check here first, and call checkRateLimit only when the attempt fails, so a
+ * correct password never spends the budget.
+ */
+export function isRateLimited(
+  userId: string,
+  action: string,
+  config: RateLimitConfig
+): boolean {
+  const entry = store.get(`${userId}:${action}`);
+  if (!entry) return false;
+  const windowStart = Date.now() - config.windowSecs * 1000;
+  return entry.timestamps.filter((t) => t > windowStart).length >= config.maxRequests;
+}
+
 // Preset configs for different endpoint types
 export const RATE_LIMITS = {
   /** AI generation endpoints (Gemini calls) - 10 requests per 5 minutes */

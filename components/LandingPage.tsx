@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { signIn } from "next-auth/react";
+import dynamic from "next/dynamic";
 import {
   Linkedin,
   ArrowRight,
@@ -31,6 +32,10 @@ import {
   RefreshCw,
 } from "lucide-react";
 import Footer from "@/components/Footer";
+
+// Split out so the home page and /login never download the reviewer form's
+// code unless the server actually turned it on (reviewLogin prop).
+const ReviewLoginForm = dynamic(() => import("@/components/ReviewLoginForm"));
 
 // ──────────────────────────────────────────────────────────────────────────
 // Content
@@ -429,7 +434,14 @@ function ScrollToTopButton() {
 // Page
 // ──────────────────────────────────────────────────────────────────────────
 
-export default function LandingPage({ callbackUrl }: { callbackUrl?: string }) {
+export default function LandingPage({
+  callbackUrl,
+  reviewLogin = false,
+}: {
+  callbackUrl?: string;
+  /** Show the payment-gateway reviewer form. Decided on the server by /login. */
+  reviewLogin?: boolean;
+}) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const handleSignIn = () => {
@@ -547,6 +559,7 @@ export default function LandingPage({ callbackUrl }: { callbackUrl?: string }) {
             <p className="animate-fade-up [animation-delay:260ms] mt-7 text-sm text-slate-500 dark:text-slate-500">
               Personalized strategy, editable text posts, and automatic publishing. Free forever.
             </p>
+            {reviewLogin && <ReviewLoginForm />}
           </div>
           <div className="animate-fade-up [animation-delay:120ms]">
             <ProductPanel />

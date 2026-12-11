@@ -8,10 +8,12 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { generateTextWithConfig, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { repurposeResponseSchema } from "@/lib/text-schemas";
 import { buildRepurposePrompt, REPURPOSE_FORMAT_NAMES } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { getMobileUserId } from "@/lib/mobileAuth";
 
@@ -27,6 +29,18 @@ export async function POST(
   if (!allowed) {
     return NextResponse.json(
       { error: reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
+
+  // Content-quality gate, same as the website's route. This route writes from
+  // buildProfileContext(), so a thin profile only produces generic output and
+  // burns Gemini spend; the web button already refuses it, and the app must
+  // not be a way around that block.
+  const profile = await checkProfileReady(userId);
+  if (!profile.ready) {
+    return NextResponse.json(
+      { error: profile.message, profileIncomplete: true, gaps: profile.gaps },
       { status: 403 },
     );
   }
@@ -68,12 +82,14 @@ export async function POST(
         format,
         effectiveHumanMode,
       );
-      return generateTextWithConfig(prompt, { temperature: 0.8 }).then(
-        (raw) => {
-          const parsed = parseJSON(raw);
-          return { format, type: format, content: parsed, body: (parsed as { body?: string })?.body };
-        },
-      );
+      return generateStructuredJson(prompt, repurposeResponseSchema(format), {
+        temperature: 0.8,
+      }).then(({ data: parsed }) => ({
+        format,
+        type: format,
+        content: parsed,
+        body: (parsed as { body?: string })?.body,
+      }));
     });
 
     const results = await Promise.all(repurposePromises);

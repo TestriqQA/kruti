@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { decode } from "next-auth/jwt";
 import { prisma } from "@/lib/prisma";
+import { subscriptionView } from "@/lib/subscription-check";
 
 export async function GET(req: NextRequest) {
   try {
@@ -60,8 +61,14 @@ export async function GET(req: NextRequest) {
       timezone: (user as any).timezone ?? null,
       onboardingComplete: (user as any).onboardingCompleted ?? false,
       role: (user as any).role ?? "user",
+      // Raw stored status, unchanged for app builds that switch on it. It can
+      // read "active" after a paid period has ended (one-time orders never get
+      // a webhook), so new code should read the two fields below instead -
+      // both follow the API gates, admin/lifetime bypass included.
       subscriptionStatus: user.subscription?.status ?? "none",
+      ...subscriptionView(user),
       trialEnd: user.subscription?.trialEnd?.toISOString() ?? null,
+      currentPeriodEnd: user.subscription?.currentPeriodEnd?.toISOString() ?? null,
     });
   } catch (err: any) {
     console.error("[auth/me] error:", err);

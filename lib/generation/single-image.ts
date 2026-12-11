@@ -1,19 +1,13 @@
 import { prisma } from "@/lib/prisma";
-import {
-  generatePostImage,
-  renderAndStoreDesignedImage,
-  generateAndStoreArtImage,
-  lastImageGenError,
-} from "@/lib/imagen";
-import { getImageBrief, describeDesignBrief } from "@/lib/image-brief";
+import { describeImageSpec } from "@/lib/image-spec";
 import { resolveImageCategory } from "@/lib/image-categories";
+import { produceVerifiedImage, WEB_IMAGE_BUDGET_MS } from "@/lib/generation/image-pipeline";
 import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
-import { PREVIEW_TOOLS_ENABLED, promptField } from "@/lib/preview-tools";
 
 /**
  * Single-post image generation, shared by the website and the mobile API.
@@ -47,6 +41,11 @@ export async function runSingleImageGeneration(
   send: SendFn,
   /** The route's request.signal, so a user who cancels is not charged. */
   signal?: AbortSignal,
+  /**
+   * Epoch ms the image must be stored by. The website route (maxDuration 300)
+   * takes the default; the mobile route (maxDuration 300) passes its own.
+   */
+  deadline: number = Date.now() + WEB_IMAGE_BUDGET_MS,
 ): Promise<void> {
   // The caller has already authenticated. Emitted so the website's pipeline
   // shows its first check complete rather than stuck pending.
@@ -126,7 +125,7 @@ export async function runSingleImageGeneration(
 
   // Enforce per-post image generation limit (Admins have no limits)
   const isAdmin = post.plan.user.role === "admin";
-  if (!isAdmin && post.imageGenCount >= IMAGE_GEN_LIMIT_PER_POST) {
+  const sendLimitReached = () => {
     const message = `Image generation limit reached (${IMAGE_GEN_LIMIT_PER_POST} per post). You can still upload a custom image.`;
     send({ type: "preflight", key: "quota", status: "error", message });
     send({
@@ -136,7 +135,30 @@ export async function runSingleImageGeneration(
       limit: IMAGE_GEN_LIMIT_PER_POST,
       status: 429,
     });
+  };
+  if (!isAdmin && post.imageGenCount >= IMAGE_GEN_LIMIT_PER_POST) {
+    sendLimitReached();
     return;
+  }
+
+  // RESERVE the generation before any model call. Checking the count read
+  // above and incrementing at save left a window of most of a minute: two
+  // tabs (or a double tap) both passed the check and both spent paid draws,
+  // and the post ended up over its cap. The conditional increment is atomic in
+  // the database, so only as many runs as there are slots get through. Every
+  // path that ends without an image hands the slot back (refundReservation).
+  // Admins are uncapped, so they are counted at save as before.
+  let reserved = false;
+  if (!isAdmin) {
+    const claim = await prisma.post.updateMany({
+      where: { id: post.id, imageGenCount: { lt: IMAGE_GEN_LIMIT_PER_POST } },
+      data: { imageGenCount: { increment: 1 } },
+    });
+    if (claim.count === 0) {
+      sendLimitReached();
+      return;
+    }
+    reserved = true;
   }
   send({ type: "preflight", key: "quota", status: "done" });
 
@@ -160,146 +182,148 @@ export async function runSingleImageGeneration(
     targetAudience: post.plan.user.targetAudience,
   };
 
-  let imageUrl: string | null;
-  let savedPrompt: string;
-
+  // Every image is drawn from its ImageSpec, which is written from the post
+  // itself - a free-text prompt has nothing to steer. An API caller (the
+  // mobile app) may still send one; it is logged and otherwise ignored.
   if (prompt) {
-    // Explicit user override: respect the literal prompt on the legacy no-text
-    // path. There is no brief to describe, so the user's own prompt IS the
-    // prompt, and it goes out as such.
-    send({
-      ...base,
-      status: "rendering",
-      renderer: "image-model",
-      ...promptField(prompt),
-    });
-    imageUrl = await generatePostImage(prompt, post.id, industry);
-    savedPrompt = prompt;
-  } else {
-    // Content-aware: derive a brief from THIS post, then render a branded graphic
-    // that represents the post and displays a short headline of its key point.
+    console.warn(`[image] customPrompt ignored for ${post.id}: images are drawn from the post's spec`);
+  }
+
+  // Set once the image is on the post; until then the reservation is refunded.
+  let saved = false;
+  let refunded = false;
+  /**
+   * Give the reserved slot back - a run that saved nothing must not cost the
+   * user one of the post's generations (degraded, failed, out of time,
+   * cancelled, or thrown). Idempotent: called before a terminal event so its
+   * `remaining` is right, and again by the finally as the catch-all.
+   * Guarded at >= 1 so a count reset meanwhile can never go negative.
+   */
+  const refundReservation = async (): Promise<void> => {
+    if (!reserved || saved || refunded) return;
+    refunded = true;
+    try {
+      await prisma.post.updateMany({
+        where: { id: post.id, imageGenCount: { gte: 1 } },
+        data: { imageGenCount: { decrement: 1 } },
+      });
+    } catch (err) {
+      console.error(`[image] ${post.id} could not refund the reserved generation:`, (err as Error).message);
+    }
+  };
+  /** The count as stored now, after any reservation / refund - for `remaining`. */
+  const currentGenCount = async (): Promise<number> => {
+    const row = await prisma.post.findUnique({ where: { id: post.id }, select: { imageGenCount: true } });
+    return row?.imageGenCount ?? post.imageGenCount;
+  };
+
+  try {
+    // Spec -> render (model or code, by style) -> verify -> retry/fallback ->
+    // upload. Stage events go out under this post's row.
     const category = resolveImageCategory(post.imageStyle);
-    send({ ...base, status: "brief", category: category.label });
-
-    const brief = await getImageBrief(
-      { title: post.title, body: post.body, postType: post.postType },
+    const result = await produceVerifiedImage({
+      post: { id: post.id, title: post.title, body: post.body, postType: post.postType },
       category,
-      userVisualProfile
-    );
+      userProfile: userVisualProfile,
+      // Regenerating steps onto the NEXT palette rather than redrawing the same
+      // one - pressing "generate again" means the last result was not wanted.
+      // Starts at 1: offset 0 belongs to this post's carousel.
+      seed: post.id,
+      themeOffset: 1 + parseImageHistory(post.imageHistory).length,
+      author: { name: post.plan.user.name, headline: post.plan.user.headline },
+      deadline,
+      signal,
+      onStage: (e) => send({ ...base, ...e }),
+    });
 
-    // A degraded brief means the text model was unavailable, so this brief knows
-    // nothing about the post beyond its title. Generating from it produces the
-    // generic, unrelated image users complain about - and it silently burns an
-    // image-model call doing it. Refuse, and say why.
-    if (brief.degraded) {
+    // A degraded spec means the text model was unavailable, so it knows nothing
+    // about the post beyond its title. Refuse rather than spend one of the
+    // post's generations on a card that says nothing. (A spec cut short by the
+    // deadline is reason "time", not "degraded", and is handled below.)
+    if (!result.ok && result.reason === "degraded") {
+      await refundReservation();
       const message =
         "AI is temporarily unavailable, so we couldn't read this post properly. Rather than generate a generic image, we've stopped here - please try again shortly.";
       send({ ...base, status: "error", message });
       send({
         type: "error",
         message,
-        remaining: IMAGE_GEN_LIMIT_PER_POST - post.imageGenCount,
+        remaining: IMAGE_GEN_LIMIT_PER_POST - (await currentGenCount()),
         limit: IMAGE_GEN_LIMIT_PER_POST,
         status: 503,
       });
       return;
     }
 
-    // Cheapest possible exit: the brief is done but the image model has not
-    // been called yet, so a cancel landing here costs nothing at all.
+    // The point that actually charges someone. Everything above has already
+    // been paid for in model calls, but the user asked to stop, so the image
+    // is not saved to the post and the reserved generation is refunded (by the
+    // finally) - they keep the generation they cancelled. (A run cancelled
+    // mid-pipeline returns "cancelled" without uploading anything; this
+    // catches both.)
     if (stopIfCancelled(signal, send)) return;
 
-    const rendering = {
-      ...base,
-      status: "rendering",
-      category: category.label,
-      headline: brief.headline || brief.bodyText || "",
-      visual: brief.visual,
-      renderer: "image-model",
-    };
-    send(rendering);
+    const imageUrl = result.ok ? result.url : null;
 
-    // Art-directed first: the model draws the whole graphic, lettering included.
-    // The code renderer is the FALLBACK now, not the default - plain type on a
-    // flat field beats no image, but it is nowhere near what a good LinkedIn
-    // graphic looks like, and that is the bar.
-    imageUrl = await generateAndStoreArtImage(brief, post.id, category, {
-      // Regenerating steps onto the NEXT palette rather than redrawing the
-      // same one. Pressing "generate again" almost always means the last
-      // result was not wanted, and handing back an identical colourway reads
-      // as the button having done nothing. The post id still decides where in
-      // the list this post starts, so two posts do not march in lockstep.
-      // Starts at 1: offset 0 belongs to this post's carousel, and the very
-      // first single image has no history to offset by, so the two opened on
-      // the same palette every time.
-      themeOffset: 1 + parseImageHistory(post.imageHistory).length,
-      // Spread over the rendering event rather than sent alone, because the
-      // client recomputes the row's detail line from these fields - a bare
-      // prompt event would blank the headline for the rest of the render.
-      //
-      // Left off entirely in production, so no second event goes out at all.
-      onPrompt: PREVIEW_TOOLS_ENABLED
-        ? (built) => send({ ...rendering, prompt: built })
-        : undefined,
-    });
-    savedPrompt = [
-      `[${category.label}]`,
-      brief.visualStyle ?? "auto",
-      brief.headline,
-      brief.scene ?? "",
-    ].join(" | ");
-
-    if (!imageUrl) {
-      console.warn(`[image] art generation failed for ${post.id}, using the code renderer`);
-      send({ ...rendering, renderer: "code-renderer" });
-      imageUrl = await renderAndStoreDesignedImage(category, brief, post.id, {
-        author: { name: post.plan.user.name, headline: post.plan.user.headline },
+    if (result.ok) {
+      const row = await prisma.$transaction(async (tx) => {
+        // Re-read the history inside the write: the row was loaded before a
+        // pipeline that can run for minutes, and a carousel or another tab's
+        // generation saved meanwhile would otherwise be dropped from it.
+        // Row-locked first: under Postgres READ COMMITTED a plain read in a
+        // transaction takes no lock, so two saves landing together could
+        // still both read the same history and one append would be lost.
+        // The carousel save takes the same lock, so they queue behind each other.
+        await tx.$queryRaw`SELECT "id" FROM "Post" WHERE "id" = ${post.id} FOR UPDATE`;
+        const fresh = await tx.post.findUnique({ where: { id: post.id }, select: { imageHistory: true } });
+        return tx.post.update({
+          where: { id: post.id },
+          data: {
+            imageUrl: result.url,
+            imagePrompt: describeImageSpec(result.spec),
+            // A reserved run was counted up front; only an admin's run is
+            // counted here. Atomic either way: a stale count + 1 could undo a
+            // concurrent generation.
+            ...(reserved ? {} : { imageGenCount: { increment: 1 } }),
+            // Keep every generated image in the per-post history so it stays reusable
+            imageHistory: appendImageHistory(fresh?.imageHistory ?? post.imageHistory, [result.url]),
+            // An image and a PDF document are mutually exclusive on LinkedIn
+            documentUrl: null,
+            documentName: null,
+          },
+          select: { imageGenCount: true },
+        });
       });
-      savedPrompt = describeDesignBrief(category, brief);
-    }
-  }
+      saved = true;
+      send({ ...base, status: "done", url: result.url, renderer: result.kind, verify: result.verify });
 
-  // The point that actually charges someone. Everything above has already
-  // been paid for in model calls, but the user asked to stop, so the image
-  // is not saved to the post and imageGenCount is left alone - they keep
-  // the generation they cancelled.
-  if (stopIfCancelled(signal, send)) return;
-
-  if (imageUrl) {
-    await prisma.post.update({
-      where: { id: postId },
-      data: {
+      send({
+        type: "done",
         imageUrl,
-        imagePrompt: savedPrompt,
-        imageGenCount: post.imageGenCount + 1,
-        // Keep every generated image in the per-post history so it stays reusable
-        imageHistory: appendImageHistory(post.imageHistory, [imageUrl]),
-        // An image and a PDF document are mutually exclusive on LinkedIn
-        documentUrl: null,
-        documentName: null,
-      },
-    });
-    send({ ...base, status: "done", url: imageUrl });
-  } else {
+        remaining: IMAGE_GEN_LIMIT_PER_POST - row.imageGenCount,
+        limit: IMAGE_GEN_LIMIT_PER_POST,
+      });
+      return;
+    }
+
+    // No image: failed checks, an upload error, or out of time. The out-of-time
+    // message (OUT_OF_TIME_MESSAGE in the pipeline) asks for a retry - the post
+    // and the AI are fine, the run was just too late - and the slot is handed
+    // back so that retry is not charged.
+    await refundReservation();
+    send({ ...base, status: "error", message: result.message });
+
+    // Deliberately a `done` even when no image was produced: that case answered
+    // HTTP 200 with { imageUrl: null, error } before this was a stream, and the
+    // app branches on imageUrl rather than on the status code.
     send({
-      ...base,
-      status: "error",
-      message: lastImageGenError || "Image generation failed",
+      type: "done",
+      imageUrl,
+      remaining: IMAGE_GEN_LIMIT_PER_POST - (await currentGenCount()),
+      limit: IMAGE_GEN_LIMIT_PER_POST,
+      error: result.message,
     });
+  } finally {
+    await refundReservation();
   }
-
-  const remaining = IMAGE_GEN_LIMIT_PER_POST - (post.imageGenCount + (imageUrl ? 1 : 0));
-
-  // Deliberately a `done` even when no image was produced: that case answered
-  // HTTP 200 with { imageUrl: null, error } before this was a stream, and the
-  // app branches on imageUrl rather than on the status code.
-  send({
-    type: "done",
-    imageUrl,
-    remaining,
-    limit: IMAGE_GEN_LIMIT_PER_POST,
-    ...(imageUrl
-      ? {}
-      : { error: lastImageGenError || "Image generation failed - all models returned no image" }),
-  });
 }

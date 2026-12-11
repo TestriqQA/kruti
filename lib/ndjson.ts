@@ -22,9 +22,17 @@ export function ndjsonResponse(
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let closed = false;
+      // Once the client hangs up the controller is closed, and enqueue on it
+      // throws. Inside a run that throw used to abort whatever was in flight -
+      // a half-written batch of posts, a quota refund - so a disconnect is
+      // swallowed here and only marks the stream closed.
       const send: SendFn = (event) => {
         if (closed) return;
-        controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        try {
+          controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        } catch {
+          closed = true;
+        }
       };
 
       try {
@@ -35,7 +43,11 @@ export function ndjsonResponse(
       } finally {
         if (!closed) {
           closed = true;
-          controller.close();
+          try {
+            controller.close();
+          } catch {
+            /* already closed by a disconnect */
+          }
         }
       }
     },

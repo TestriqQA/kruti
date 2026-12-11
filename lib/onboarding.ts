@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import {
   assessProfile,
+  encodeTonePrefs,
+  readTonePrefs,
   resolveToneKey,
   sanitizeProfileText,
   sanitizeStringList,
@@ -13,6 +15,7 @@ import {
   MAX_SKILLS,
   MAX_SKILL_CHARS,
   MAX_SUMMARY_CHARS,
+  MAX_VOICE_DESCRIPTION_CHARS,
   type ProfileGap,
   type ProfileInput,
 } from "@/lib/profile-completeness";
@@ -108,12 +111,15 @@ export async function completeOnboarding(
       ? JSON.stringify(sanitizeStringList(body.contentStyles, MAX_LIST_ITEMS, MAX_LIST_ITEM_CHARS))
       : existing.contentStyles ?? JSON.stringify([]);
 
-    // resolveToneKey takes a bare key, a JSON-encoded key or an object shape,
-    // so a stored value round-trips through it unchanged.
+    // readTonePrefs understands every stored shape (bare key, label, object,
+    // the old app's array), so a stored value round-trips unchanged. Neither
+    // wizard edits voice notes, so the stored ones are kept rather than wiped
+    // by re-onboarding - from the row already read above, no extra query.
+    const stored = readTonePrefs(existing.tonePrefs);
     const toneKey = sent(body, "tonePrefs")
       ? resolveToneKey(typeof body.tonePrefs === "string" ? body.tonePrefs : null)
-      : resolveToneKey(existing.tonePrefs);
-    const tonePrefs = toneKey ? JSON.stringify(toneKey) : null;
+      : stored.key;
+    const tonePrefs = encodeTonePrefs(toneKey, stored.voice.slice(0, MAX_VOICE_DESCRIPTION_CHARS));
 
     // ── One definition of "complete", for every surface ─────────────────────
     const candidate: ProfileInput = {

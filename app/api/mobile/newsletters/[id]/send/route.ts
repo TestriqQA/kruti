@@ -8,8 +8,10 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { sendNewsletterEmail, type NewsletterContent } from "@/lib/email";
+import { type NewsletterContent } from "@/lib/email";
+import { isSendInFlight, sendNewsletterNow } from "@/lib/newsletter-send";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { checkActiveSubscription } from "@/lib/subscription-check";
 
 export async function POST(
   req: NextRequest,
@@ -18,6 +20,16 @@ export async function POST(
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Same entitlement gate as the website route. Without it a lapsed account
+  // could keep using the app to do what the web paywall already refuses.
+  const sub = await checkActiveSubscription(userId);
+  if (!sub.allowed) {
+    return NextResponse.json(
+      { error: sub.reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
 
   const newsletter = await prisma.newsletter.findUnique({
     where: { id: params.id },
@@ -30,6 +42,12 @@ export async function POST(
 
   if (newsletter.status === "sent") {
     return NextResponse.json({ error: "Already sent" }, { status: 400 });
+  }
+  // The cron or another "Send now" has claimed this one and is emailing it
+  // right now. A "sending" row older than the timeout was left by a killed
+  // send and may be sent again.
+  if (isSendInFlight(newsletter)) {
+    return NextResponse.json({ error: "This newsletter is being sent right now" }, { status: 409 });
   }
 
   const toEmail = newsletter.user.email;
@@ -50,23 +68,17 @@ export async function POST(
     );
   }
 
-  const result = await sendNewsletterEmail({
+  const result = await sendNewsletterNow({
+    id: params.id,
+    previousStatus: newsletter.status,
+    scheduledAt: newsletter.scheduledAt,
     to: toEmail,
     authorName: newsletter.user.name ?? "Your Name",
     content,
   });
-
-  if (!result.success) {
-    return NextResponse.json(
-      { error: result.error ?? "Email failed" },
-      { status: 500 },
-    );
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: result.status });
   }
 
-  const updated = await prisma.newsletter.update({
-    where: { id: params.id },
-    data: { status: "sent", scheduledAt: null },
-  });
-
-  return NextResponse.json({ success: true, newsletter: updated });
+  return NextResponse.json({ success: true, newsletter: result.newsletter });
 }

@@ -16,6 +16,8 @@ build/
 .env.development.local
 .env.test.local
 .env.production.local
+# AWS box: the RDS DATABASE_URL the admin places next to compose.yaml
+.env.db
 
 # database
 prisma/dev.db
@@ -51,3 +53,6 @@ public/generated/*
 # misc
 *.tsbuildinfo
 next-env.d.ts
+
+# Image bake-off output (dev only, local disk)
+/bakeoff/

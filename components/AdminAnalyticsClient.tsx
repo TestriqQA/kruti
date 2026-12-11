@@ -535,10 +535,13 @@ export default function AdminAnalyticsClient({
         )}
       </div>
 
-      {/* Cost basis note */}
+      {/* Cost basis note. Mirrors lib/pricing.ts (IMAGE_COST_INR, RENDERED_IMAGE_COST_INR)
+          so the words describe the figure shown; the resolution is not named because it
+          is the server's IMAGE_SIZE, which this client component cannot read. */}
       <p className="text-xs text-gray-400 dark:text-gray-500">
-        Costs are <span className="font-medium">estimates</span> (activity counts × published Gemini pricing: Nano Banana Pro 2K images and
-        gemini-2.5-flash text), converted to INR; content cost assumes ~5 posts per generation batch, and cropped images are counted as
+        Costs are <span className="font-medium">estimates</span> (activity counts × published Gemini pricing: gemini-3.1-flash-image draws at the
+        deployment&rsquo;s IMAGE_SIZE (2K by default), each plus its gemini-2.5-flash-lite image spec; code-rendered images and carousel slides
+        cost that spec plus any rejected AI draws they replaced; gemini-3.5-flash-lite text with Google Search grounding), converted to INR; content cost assumes ~5 posts per generation batch, and cropped images are counted as
         their original generation. Actual billing lives in the Google Cloud / Gemini console.
       </p>
     </div>

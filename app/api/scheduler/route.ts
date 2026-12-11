@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
+import { isAuthorizedCron } from "@/lib/cron-auth";
 import {
   runAutoPost,
   runNewsletterSend,
@@ -16,18 +16,7 @@ import {
  * Must be called with Authorization: Bearer CRON_SECRET header.
  */
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-  const secret = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-  const cronSecret = process.env.CRON_SECRET;
-
-  if (!cronSecret || !secret) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  // Timing-safe comparison to prevent timing attacks
-  const secretBuf = Buffer.from(secret, "utf-8");
-  const expectedBuf = Buffer.from(cronSecret, "utf-8");
-  if (secretBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(secretBuf, expectedBuf)) {
+  if (!isAuthorizedCron(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

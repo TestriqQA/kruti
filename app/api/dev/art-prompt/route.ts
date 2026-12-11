@@ -2,11 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getImageBrief } from "@/lib/image-brief";
+import { getArtImageBrief } from "@/lib/image-brief";
 import { resolveImageCategory } from "@/lib/image-categories";
-import { buildArtImagePrompt } from "@/lib/imagen";
-import { resolveVisualStyle, resolvePageLayout } from "@/lib/image-styles";
-import { assignTheme } from "@/lib/image-themes";
+import { buildArtPromptFor } from "@/lib/imagen";
 import { RECRAFT_MODELS } from "@/lib/recraft";
 
 export const maxDuration = 60;
@@ -76,33 +74,15 @@ export async function GET(req: NextRequest) {
   const out = [];
   for (const post of posts) {
     const category = resolveImageCategory(post.imageStyle);
-    const brief = await getImageBrief(
+    const brief = await getArtImageBrief(
       { title: post.title, body: post.body, postType: post.postType },
       category
     );
 
-    // Exactly what generateAndStoreArtImage assembles before it calls the model.
-    const style = resolveVisualStyle(category.visualStyle, post.id);
-    const theme = assignTheme(post.id);
-    const layout = resolvePageLayout(brief.layout, post.id);
-
-    const prompt = buildArtImagePrompt({
-      scene: brief.scene || `A clear, concrete scene representing: ${brief.headline ?? category.label}`,
-      headline: brief.headline ?? "",
-      labels: style.textLoad === "low" ? [] : brief.nodes ?? [],
-      statLine: brief.statLine,
-      subhead: brief.subhead,
-      chips: brief.chips,
-      layoutDirection: layout.direction,
-      subject: brief.subject,
-      brands: brief.brands,
-      styleDirection: style.direction,
-      styleName: style.name,
-      textLoad: style.textLoad,
-      palette: { phrase: theme.palettePhrase, mode: theme.mode },
-      formatLabel: category.label,
-      formatDirection: category.imageDirection,
-    });
+    // Built by the shared art-prompt builder in lib/imagen.ts, with the
+    // offset the editor's first image gets (1; 0 belongs to the carousel). This
+    // route used to re-assemble the prompt by hand and had drifted from it.
+    const { prompt } = buildArtPromptFor(brief, post.id, category, { themeOffset: 1 });
 
     out.push({
       postId: post.id,

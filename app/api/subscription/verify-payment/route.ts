@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { verifyPaymentSignature } from "@/lib/razorpay";
 import { redeemPayment } from "@/lib/payment-ledger";
+import { checkWebSubscriptionOwnership, isRazorpayId } from "@/lib/billing";
 import { startOfCycle } from "@/lib/post-quota";
 
 /**
@@ -15,15 +16,32 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const {
-    razorpay_subscription_id,
-    razorpay_payment_id,
-    razorpay_signature,
-  } = await req.json();
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await req.json()) ?? {};
+  } catch {
+    /* falls through to the missing-fields answer */
+  }
+  const { razorpay_subscription_id, razorpay_payment_id, razorpay_signature } = body;
 
   if (!razorpay_subscription_id || !razorpay_payment_id || !razorpay_signature) {
     return NextResponse.json(
       { error: "Missing payment verification fields" },
+      { status: 400 }
+    );
+  }
+
+  // Strict id kinds. The mobile order signature ("order_|pay_") has the same
+  // shape and secret as this one ("pay_|sub_"), so without the prefixes a
+  // mobile proof passed here with its ids swapped - and the ledger, keyed on
+  // the "payment id" field, saw a fresh key. See lib/billing.ts.
+  if (
+    !isRazorpayId(razorpay_subscription_id, "sub") ||
+    !isRazorpayId(razorpay_payment_id, "pay") ||
+    typeof razorpay_signature !== "string"
+  ) {
+    return NextResponse.json(
+      { error: "Malformed payment verification fields", code: "INVALID_PAYMENT_FIELDS" },
       { status: 400 }
     );
   }
@@ -41,6 +59,13 @@ export async function POST(req: NextRequest) {
       { error: "Invalid payment signature" },
       { status: 400 }
     );
+  }
+
+  // The subscription must be the one create-checkout made for THIS user.
+  // Otherwise any genuine proof - someone else's - activated whoever sent it.
+  const owned = await checkWebSubscriptionOwnership(session.user.id, razorpay_subscription_id);
+  if (!owned.ok) {
+    return NextResponse.json(owned.body, { status: owned.status });
   }
 
   // Activate subscription in DB

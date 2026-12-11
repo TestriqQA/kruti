@@ -25,6 +25,18 @@ export function parseImageHistory(raw: string | null | undefined): string[][] {
   }
 }
 
+/** Parse Post.carouselImages (JSON string[]) into a clean URL list. Tolerant of bad data. */
+export function parseCarouselImages(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((u): u is string => typeof u === "string" && u.length > 0);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Append one generation (single image = [url], carousel = [u1, u2, ...]) to the
  * existing history and return the new JSON string. Skips a no-op append when the

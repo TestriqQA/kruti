@@ -8,10 +8,13 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { generateTextWithConfig, parseJSON } from "@/lib/gemini";
+import { generateStructuredJson } from "@/lib/gemini";
+import { cleanGeneratedTitle } from "@/lib/format";
+import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildVariantPostPrompt, VARIANT_STYLE_NAMES } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { getMobileUserId } from "@/lib/mobileAuth";
 
@@ -36,6 +39,18 @@ export async function POST(
   if (!allowed) {
     return NextResponse.json(
       { error: reason, subscriptionRequired: true },
+      { status: 403 },
+    );
+  }
+
+  // Content-quality gate, same as the website's route. This route writes from
+  // buildProfileContext(), so a thin profile only produces generic output and
+  // burns Gemini spend; the web button already refuses it, and the app must
+  // not be a way around that block.
+  const profile = await checkProfileReady(userId);
+  if (!profile.ready) {
+    return NextResponse.json(
+      { error: profile.message, profileIncomplete: true, gaps: profile.gaps },
       { status: 403 },
     );
   }
@@ -85,12 +100,15 @@ export async function POST(
         style,
         effectiveHumanMode,
       );
-      return generateTextWithConfig(prompt, {
+      return generateStructuredJson<GeneratedVariant>(prompt, SINGLE_POST_SCHEMA, {
         temperature: VARIANT_TEMPERATURES[i],
-      }).then((raw) => {
-        const parsed = parseJSON<GeneratedVariant>(raw);
-        return { ...parsed, style };
-      });
+      }).then(({ data }) => ({
+        ...data,
+        // Same clamp as every other generated title; the editor drops this
+        // straight into the title field when a variant is picked.
+        title: cleanGeneratedTitle(data.title),
+        style,
+      }));
     });
 
     const variants = await Promise.all(variantPromises);
