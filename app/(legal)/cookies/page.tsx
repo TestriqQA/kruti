@@ -1,3 +1,4 @@
+import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
 import LegalContact from "@/components/LegalContact";
 import LegalSection from "@/components/LegalSection";
@@ -16,7 +17,7 @@ export default function CookiePolicyPage() {
           Cookie Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: March 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -27,8 +28,9 @@ export default function CookiePolicyPage() {
           efficiently, provide information to site owners, and enhance user experience.
         </p>
         <p>
-          This Cookie Policy explains how <strong>Kruti.io</strong> uses cookies and similar
-          technologies on kruti.io.
+          This Cookie Policy explains how <strong>Kruti.io</strong>, operated by{" "}
+          <strong>{COMPANY.name}</strong> (a {COMPANY.constitution.toLowerCase()}), uses cookies
+          and similar technologies on kruti.io.
         </p>
       </LegalSection>
 

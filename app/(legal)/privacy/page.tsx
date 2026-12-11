@@ -1,4 +1,4 @@
-import { COMPANY } from "@/lib/company";
+import { COMPANY, companyAddressLine } from "@/lib/company";
 import { Metadata } from "next";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
@@ -7,7 +7,7 @@ import LegalSection from "@/components/LegalSection";
 export const metadata: Metadata = {
   title: "Privacy Policy | Kruti.io",
   description:
-    "Learn how Kruti.io collects, uses, and protects your personal information.",
+    "Learn how Kruti.io by Cinute InfoMedia collects, uses, and protects your personal information.",
 };
 
 export default function PrivacyPolicyPage() {
@@ -19,15 +19,17 @@ export default function PrivacyPolicyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
       <LegalSection id="introduction" title="1. Introduction">
         <p>
           Welcome to <strong>Kruti.io</strong> (&ldquo;we,&rdquo; &ldquo;us,&rdquo; or &ldquo;our&rdquo;), an AI-powered
-          LinkedIn content generation platform. We are the Data Fiduciary for the purposes
-          of India&rsquo;s Digital Personal Data Protection Act, 2023.
+          LinkedIn content generation platform operated by <strong>{COMPANY.name}</strong>, a{" "}
+          {COMPANY.constitution.toLowerCase()} registered in {COMPANY.address.region},{" "}
+          {COMPANY.address.country}. {COMPANY.name} is the Data Fiduciary for the purposes of
+          India&rsquo;s Digital Personal Data Protection Act, 2023.
         </p>
         <p>
           This Privacy Policy explains how we collect, use, store, share, and protect your personal
@@ -348,8 +350,8 @@ export default function PrivacyPolicyPage() {
           takes effect immediately and we cannot reverse it, so export anything you want to keep
           first. You do not need an active subscription to do this. If you would rather we handled
           it, email{" "}
-          <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
-            support@kruti.io
+          <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            {COMPANY.supportEmail}
           </a>.
         </p>
         <p className="mt-2 text-sm">
@@ -391,12 +393,12 @@ export default function PrivacyPolicyPage() {
         <ul className="list-disc pl-5 space-y-1">
           <li>
             <strong>Delete your account:</strong> Contact us at{" "}
-            <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">support@kruti.io</a>{" "}
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>{" "}
             to request complete account and data deletion.
           </li>
           <li>
             <strong>Export your data:</strong> Request a copy of your data by emailing{" "}
-            <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">support@kruti.io</a>.
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>.
           </li>
           <li>
             <strong>Revoke LinkedIn access:</strong> You can disconnect Kruti.io from your
@@ -415,7 +417,7 @@ export default function PrivacyPolicyPage() {
           account and on the undertaking in our Terms. We do not knowingly collect personal
           information from minors. If you believe a minor has provided us with personal data,
           please contact us at{" "}
-          <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">support@kruti.io</a>,
+          <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>,
           and we will promptly delete such information.
         </p>
       </LegalSection>
@@ -473,6 +475,18 @@ export default function PrivacyPolicyPage() {
             Personal Data Protection Act, 2023:
           </p>
           <p className="mt-2">
+            <strong>Grievance Officer, {COMPANY.name}</strong>
+            <br />
+            {companyAddressLine()}
+            <br />
+            Phone:{" "}
+            <a
+              href={`tel:${COMPANY.phoneTel}`}
+              className="text-[#0A66C2] dark:text-blue-400 hover:underline"
+            >
+              {COMPANY.phone}
+            </a>
+            <br />
             Email:{" "}
             <a
               href={`mailto:${COMPANY.supportEmail}`}

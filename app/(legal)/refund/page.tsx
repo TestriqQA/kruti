@@ -1,3 +1,4 @@
+import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
@@ -17,50 +18,57 @@ export default function RefundPolicyPage() {
           Refund Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: March 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 11, 2026 &middot; Effective Date: December 11, 2026
         </p>
       </div>
 
       <LegalSection id="overview" title="1. Overview">
         <p>
-          This Refund Policy applies to all subscription payments for <strong>Kruti.io</strong>.
+          This Refund Policy applies to all subscription payments for <strong>Kruti.io</strong>,
+          a product of <strong>{COMPANY.name}</strong> ({COMPANY.constitution.toLowerCase()}).
           All payments are processed securely through <strong>Razorpay</strong>.
         </p>
         <p>
-          Our plans are:
+          Kruti.io has one paid plan, <strong>Content Pro</strong>:
         </p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong>Free Forever:</strong> &#8377;0 (<strong>No payment is taken</strong>)</li>
-          <li><strong>Semi-Automatic:</strong> &#8377;6,300 per month</li>
-          <li><strong>Full Automation:</strong> &#8377;9,300 per month</li>
+          <li>
+            <strong>7-day free trial:</strong> &#8377;0 (<strong>no payment is taken</strong>)
+          </li>
+          <li>
+            <strong>Content Pro:</strong> &#8377;999 per month for customers in India, or US$19
+            per month for international customers, billed monthly
+          </li>
         </ul>
         <p>
-          Because no payment is taken on Free Forever, this policy applies only to the two paid
-          plans. Please read it carefully before subscribing. By completing a payment, you
-          acknowledge that you have read and agree to this Refund Policy.
+          Because no payment is taken during the free trial, this policy applies only to
+          Content Pro subscription payments. Please read it carefully before subscribing. By
+          completing a payment, you acknowledge that you have read and agree to this Refund
+          Policy.
         </p>
       </LegalSection>
 
-      <LegalSection id="free-forever" title="2. Free Forever Plan">
+      <LegalSection id="free-trial" title="2. 7-Day Free Trial">
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            Every user starts on <strong>Free Forever</strong> upon their first sign-in via
-            LinkedIn. It does not expire.
+            Every new user gets a <strong>7-day free trial</strong> upon their first sign-in via
+            LinkedIn.
           </li>
           <li>
-            No payment information is required, and no charge is ever made for this plan.
+            No payment information is required to start the trial, and nothing is charged during
+            it. The trial does not convert into a paid subscription automatically.
           </li>
           <li>
-            Free Forever includes a personalised content strategy, editable LinkedIn text posts,
-            and automatic scheduling and publishing to LinkedIn.
+            During the trial you can generate up to 7 posts. Posts published during the trial
+            carry a short Kruti.io mention.
           </li>
           <li>
-            Image generation, carousel generation, and uploading your own photos or PDFs are not
-            included in Free Forever. Those are available on the paid plans.
+            When the trial ends, your account is locked until you subscribe to Content Pro. Your
+            content is kept, and you can pick up where you left off after subscribing.
           </li>
           <li>
-            Because no payment is taken on Free Forever, the refund terms set out below do not
-            apply to it. They apply only once you subscribe to a paid plan.
+            Because no payment is taken during the trial, the refund terms set out below do not
+            apply to it. They apply only once you subscribe to Content Pro.
           </li>
         </ul>
       </LegalSection>
@@ -73,7 +81,7 @@ export default function RefundPolicyPage() {
           </li>
           <li>
             <strong>Via email:</strong> Send a cancellation request to{" "}
-            <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">support@kruti.io</a>.
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>.
           </li>
         </ul>
         <p>When you cancel:</p>
@@ -149,7 +157,7 @@ export default function RefundPolicyPage() {
         <ol className="list-decimal pl-5 space-y-1.5">
           <li>
             Email{" "}
-            <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">support@kruti.io</a>{" "}
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>{" "}
             with the subject line <strong>&ldquo;Refund Request&rdquo;</strong>.
           </li>
           <li>
@@ -197,7 +205,7 @@ export default function RefundPolicyPage() {
       <LegalSection id="chargebacks" title="7. Chargebacks and Disputes">
         <p>
           If you have a billing concern, we strongly encourage you to contact us at{" "}
-          <a href="mailto:support@kruti.io" className="text-[#0A66C2] dark:text-blue-400 hover:underline">support@kruti.io</a>{" "}
+          <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>{" "}
           <strong>before</strong> filing a chargeback with your bank or payment provider.
         </p>
         <ul className="list-disc pl-5 space-y-1">

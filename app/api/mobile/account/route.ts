@@ -1,3 +1,4 @@
+import { COMPANY } from "@/lib/company";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
@@ -49,7 +50,7 @@ export async function DELETE(req: NextRequest) {
     }
     if (user.role === "admin") {
       return NextResponse.json(
-        { error: "Admin accounts cannot be deleted from here. Contact support@kruti.io." },
+        { error: `Admin accounts cannot be deleted from here. Contact ${COMPANY.supportEmail}.` },
         { status: 403 },
       );
     }

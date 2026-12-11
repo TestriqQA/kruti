@@ -6,8 +6,8 @@
  * for hand-built routes, because a serverless function cannot scan app/ at
  * request time to discover them.
  *
- * When D-12 adds /pricing, /features, /how-it-works, /faq, /about, /contact and
- * /security, add each one here. That is the single manual step; everything else
+ * When D-12 adds /pricing, /features, /how-it-works, /faq, /about and /security,
+ * add each one here (/contact already exists). That is the single manual step; everything else
  * about the sitemap is derived.
  *
  * Anything behind sign-in must stay out. The disallow list in app/robots.ts is
@@ -27,15 +27,17 @@ export interface PublicPage {
 }
 
 export const PUBLIC_PAGES: PublicPage[] = [
-  { path: "/", priority: 1.0, changeFrequency: "weekly", lastModified: "2026-10-06" },
+  { path: "/", priority: 1.0, changeFrequency: "weekly", lastModified: "2026-12-11" },
   { path: "/blog", priority: 0.8, changeFrequency: "weekly", lastModified: "2026-10-06" },
   { path: "/delete-account", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-10-23" },
 
-  // (legal) - required pages, rarely touched. Dated from the Privacy Policy
-  // revision referenced in the SEO handoff pack.
-  { path: "/privacy", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
-  { path: "/terms", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
-  { path: "/cookies", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
-  { path: "/refund", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
-  { path: "/disclaimer", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-03-10" },
+  // (legal) - required pages, rarely touched. Last revised 11 Dec 2026, when the
+  // operating entity, the single paid plan, /shipping and /contact were added.
+  { path: "/privacy", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/terms", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/cookies", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/refund", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/disclaimer", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/shipping", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/contact", priority: 0.5, changeFrequency: "yearly", lastModified: "2026-12-11" },
 ];

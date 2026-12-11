@@ -300,7 +300,7 @@ export default function BlogPostPage({ params }: Props) {
           <SignInButton
             className="inline-flex items-center gap-2 bg-white text-[#0A66C2] font-semibold px-6 py-2.5 rounded-full text-sm hover:bg-blue-50 transition-colors"
           >
-            Try Kruti.io Free
+            Start your 7-day free trial
           </SignInButton>
         </div>
       </section>
