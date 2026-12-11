@@ -8,6 +8,8 @@ import {
   CreditCard,
   Cookie,
   AlertTriangle,
+  Mail,
+  Truck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -15,8 +17,10 @@ const LEGAL_PAGES = [
   { href: "/privacy", label: "Privacy Policy", icon: Shield },
   { href: "/terms", label: "Terms of Use", icon: FileText },
   { href: "/refund", label: "Refund Policy", icon: CreditCard },
+  { href: "/shipping", label: "Shipping & Delivery", icon: Truck },
   { href: "/cookies", label: "Cookie Policy", icon: Cookie },
   { href: "/disclaimer", label: "Disclaimer", icon: AlertTriangle },
+  { href: "/contact", label: "Contact Us", icon: Mail },
 ];
 
 export default function LegalSidebar() {

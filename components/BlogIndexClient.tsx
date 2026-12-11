@@ -366,12 +366,12 @@ export default function BlogIndexClient({ posts }: { posts: BlogCard[] }) {
             Ready to transform your LinkedIn presence?
           </h2>
           <p className="relative mx-auto mt-3 max-w-lg text-base text-slate-300 dark:text-blue-50">
-            Generate a full month of AI-powered LinkedIn content in minutes. Try Kruti.io free.
+            Generate a full month of AI-powered LinkedIn content in minutes. Try Kruti.io free for 7 days.
           </p>
           <SignInButton
             className="relative mt-8 inline-flex items-center gap-2.5 rounded-lg bg-white px-6 py-3.5 text-base font-semibold text-slate-900 transition-transform hover:-translate-y-0.5"
           >
-            <Linkedin className="h-5 w-5" /> Get started free <ArrowRight className="h-4 w-4" />
+            <Linkedin className="h-5 w-5" /> Start free trial <ArrowRight className="h-4 w-4" />
           </SignInButton>
         </div>
       </section>

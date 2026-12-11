@@ -1,3 +1,4 @@
+import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
@@ -17,18 +18,18 @@ export default function DisclaimerPage() {
           Disclaimer
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 10, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
       <LegalSection id="general" title="1. General Disclaimer">
         <p>
-          <strong>Kruti.io</strong> is
-          provided on an &ldquo;as is&rdquo; and &ldquo;as available&rdquo; basis without any warranties
+          <strong>Kruti.io</strong>, operated by <strong>{COMPANY.name}</strong> (a{" "}
+          {COMPANY.constitution.toLowerCase()}), is provided on an &ldquo;as is&rdquo; and &ldquo;as available&rdquo; basis without any warranties
           of any kind, whether express, implied, or statutory.
         </p>
         <p>
-          To the fullest extent permitted by applicable law, we disclaim
+          To the fullest extent permitted by applicable law, {COMPANY.name} disclaims
           all warranties, including but not limited to implied warranties of merchantability,
           fitness for a particular purpose, non-infringement, and accuracy of informational
           content.
@@ -218,8 +219,7 @@ export default function DisclaimerPage() {
 
       <LegalSection id="indemnification" title="9. Indemnification">
         <p>
-          You agree to indemnify, defend, and hold harmless <strong>Kruti.io
-          Ltd.</strong>, its officers, directors, employees, and agents from and against any and
+          You agree to indemnify, defend, and hold harmless <strong>{COMPANY.name}</strong>, its proprietor, employees, and agents from and against any and
           all claims, damages, losses, liabilities, costs, and expenses (including reasonable
           legal fees) arising from:
         </p>

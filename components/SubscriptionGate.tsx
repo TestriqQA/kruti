@@ -42,14 +42,14 @@ const PLANS = [
   {
     id: "free-trial",
     name: "7-Day Free Trial",
-    description: "Experience the full power of Content Pro",
+    description: "Try Content Pro features before you pay",
     active: false,
     comingSoon: false,
     highlight: false,
     badge: "Free",
     icon: Gift,
     features: [
-      { icon: Zap, text: "Test all Content Pro features" },
+      { icon: Zap, text: "Up to 7 AI-generated posts" },
       { icon: Calendar, text: "Auto-scheduling & posting" },
       { icon: Image, text: "AI image generation" },
       { icon: BarChart2, text: "Personalized strategy" },
@@ -67,7 +67,7 @@ const PLANS = [
     badge: "Most Popular",
     icon: Star,
     features: [
-      { icon: Zap, text: "5 AI-generated posts per week" },
+      { icon: Zap, text: "30 AI-generated posts every 30 days" },
       { icon: Calendar, text: "Auto-scheduling & LinkedIn auto-posting" },
       { icon: Image, text: "AI image generation for every post" },
       { icon: BarChart2, text: "Personalized content strategy" },
