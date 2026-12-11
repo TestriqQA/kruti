@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { signIn } from "next-auth/react";
-import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import {
   Linkedin,
   ArrowRight,
@@ -32,10 +32,6 @@ import {
   RefreshCw,
 } from "lucide-react";
 import Footer from "@/components/Footer";
-
-// Split out so the home page and /login never download the reviewer form's
-// code unless the server actually turned it on (reviewLogin prop).
-const ReviewLoginForm = dynamic(() => import("@/components/ReviewLoginForm"));
 
 // ──────────────────────────────────────────────────────────────────────────
 // Content
@@ -439,12 +435,21 @@ export default function LandingPage({
   reviewLogin = false,
 }: {
   callbackUrl?: string;
-  /** Show the payment-gateway reviewer form. Decided on the server by /login. */
+  /**
+   * Payment-gateway reviewer login is on (decided on the server, see
+   * lib/review-login.ts). Every sign-in button then opens /login, which offers
+   * LinkedIn AND the reviewer form; otherwise they go straight to LinkedIn.
+   */
   reviewLogin?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const router = useRouter();
 
   const handleSignIn = () => {
+    if (reviewLogin) {
+      router.push(callbackUrl ? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}` : "/login");
+      return;
+    }
     signIn("linkedin", { callbackUrl: callbackUrl || "/dashboard" });
   };
 
@@ -559,7 +564,6 @@ export default function LandingPage({
             <p className="animate-fade-up [animation-delay:260ms] mt-7 text-sm text-slate-500 dark:text-slate-500">
               Personalized strategy, editable text posts, and automatic publishing. Free forever.
             </p>
-            {reviewLogin && <ReviewLoginForm />}
           </div>
           <div className="animate-fade-up [animation-delay:120ms]">
             <ProductPanel />
@@ -977,7 +981,7 @@ export default function LandingPage({
         </div>
       </Section>
 
-      <Footer />
+      <Footer reviewLogin={reviewLogin} />
 
       <ScrollToTopButton />
     </div>
