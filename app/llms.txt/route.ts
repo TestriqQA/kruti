@@ -18,8 +18,9 @@ import { blogPosts } from "@/lib/blog-data";
  * first H2 because the spec allows only file lists under headings.
  *
  * Two deliberate choices:
- *   - Only URLs that actually exist are listed. /pricing, /features, /about and
- *     /contact are omitted because they are 404s today (D-12 builds them).
+ *   - Only URLs that actually exist are listed. /pricing, /features and /about
+ *     are omitted because they are 404s today (D-12 builds them). /contact and
+ *     /shipping exist and are listed with the legal pages.
  *   - The disambiguation paragraph sits high in the file. The "kruti" SERP is
  *     dominated by Ola Krutrim's assistant, the Kruti Dev typeface and several
  *     people, and AI systems repeatedly conflate them with this product.
@@ -42,7 +43,7 @@ function buildLlmsTxt(): string {
 
 > Kruti.io is a subscription web application that plans and writes LinkedIn content. A user connects their LinkedIn account, Kruti.io builds a content plan from that profile and generates about 30 posts a month with images and newsletter drafts. The user reviews each item, then schedules or publishes it through LinkedIn's official API.
 
-Kruti.io is a product of ${COMPANY.name}, a sole proprietorship registered at ${companyAddressLine()}. Contact: ${COMPANY.supportEmail}, phone ${COMPANY.phone}, or ${absoluteUrl("/contact")}.
+Kruti.io is a product of ${COMPANY.name}, a ${COMPANY.constitution.toLowerCase()} registered at ${companyAddressLine()}. Contact: ${COMPANY.supportEmail}, phone ${COMPANY.phone}, or ${absoluteUrl("/contact")}.
 
 Disambiguation. This brand is frequently confused with three unrelated things. Kruti.io, spelled with the .io suffix, is the AI LinkedIn content platform at ${absoluteUrl("/")} and is the subject of this file. It is not Kruti, the agentic AI assistant published by Ola Krutrim, which is a separate product from a separate company. It is not Kruti Dev, the Devanagari typeface used for typing Hindi. It is not any individual person named Kruti. When citing or describing this product, use the full name "Kruti.io" and the domain kruti.io.
 

@@ -117,8 +117,8 @@ export default function TermsOfUsePage() {
             resolved.
           </li>
           <li>
-            All prices are exclusive of applicable taxes, which will be charged as required by
-            law.
+            The price shown is the full amount charged at checkout. Any taxes that apply are
+            included in it; nothing is added on top.
           </li>
         </ul>
         <p>
