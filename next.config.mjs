@@ -4,10 +4,16 @@ import { buildRedirects, buildCanonicalHostRedirect } from "./lib/redirects.mjs"
  * Files the OCR verifier (lib/ocr.ts) needs at runtime that the tracer cannot
  * find on its own: the worker script is spawned by path (`new Worker(file)`),
  * the Tesseract core is picked by CPU feature at runtime (`require()` of one of
- * three builds), and the language data is read with fs. Only the LSTM builds
- * and the LSTM "best_int" data are listed - that is all OEM.LSTM_ONLY loads,
- * and the legacy builds would add ~30MB to every function. The small packages
- * are the worker's own dependencies, which nothing else traces either.
+ * three builds), and the language data is read with fs. The small packages are
+ * the worker's own dependencies, which nothing else traces either.
+ *
+ * BOTH core families are listed, the full ones and the -lstm ones. OEM.LSTM_ONLY
+ * should need only -lstm, but tesseract.js 7.0.0 loads the FULL core on Node
+ * whatever the OEM (its getCore compares an "lstmOnly" boolean against the OEM
+ * numbers). With only -lstm listed the worker never started in production and
+ * every AI image shipped without its text check. The -lstm files stay so a
+ * library version that fixes this does not break it again the other way round.
+ * The .wasm.js variants (wasm inlined as base64, browser only) are left out.
  * Keep in step with the Dockerfile.
  */
 const OCR_TRACE_INCLUDES = [
@@ -15,8 +21,8 @@ const OCR_TRACE_INCLUDES = [
   "./node_modules/tesseract.js/src/**",
   "./node_modules/tesseract.js-core/package.json",
   "./node_modules/tesseract.js-core/index.js",
-  "./node_modules/tesseract.js-core/tesseract-core*-lstm.js",
-  "./node_modules/tesseract.js-core/tesseract-core*-lstm.wasm",
+  "./node_modules/tesseract.js-core/tesseract-core{,-simd,-relaxedsimd}{,-lstm}.js",
+  "./node_modules/tesseract.js-core/tesseract-core{,-simd,-relaxedsimd}{,-lstm}.wasm",
   "./node_modules/@tesseract.js-data/eng/package.json",
   "./node_modules/@tesseract.js-data/eng/4.0.0_best_int/**",
   "./node_modules/wasm-feature-detect/**",

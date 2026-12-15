@@ -700,7 +700,7 @@ ${
     brands.length > 0
       ? `REAL PRODUCTS: this post names ${brands.join(
           ", "
-        )}. Show them as their genuine, instantly recognisable real-world marks and products, in their true official colours and correct proportions - not invented substitutes, not recoloured to match the palette. If a mark cannot be drawn cleanly and accurately, show the product itself or leave it out. Add no brand beyond these.`
+        )}. Show them as their genuine, instantly recognisable real-world marks and products, in their true official colours and correct proportions - not invented substitutes, not recoloured to match the palette. Each brand's mark appears ONCE in the whole image: one logo in one place, never a second copy on another object, screen, sticker or page. Pills, labels, buttons and interface rows carry their words alone, or a plain line icon, never a brand mark. If a mark cannot be drawn cleanly and accurately, show the product itself or leave it out. Add no brand beyond these.`
       : `REAL PRODUCTS: this post names none, so show no brand marks, logos or wordmarks of any company at all.`
   }
 

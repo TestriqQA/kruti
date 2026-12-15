@@ -18,7 +18,8 @@ import type { Worker } from "tesseract.js";
  *     timeout could not reach them.
  *   - Input is downscaled to <=1024px grayscale and contrast-normalised first.
  *     A 4K model image OCRs no better than a 1K one for headline-sized type,
- *     and 16x fewer pixels is most of the speed.
+ *     and 16x fewer pixels is most of the speed. Small type does need more, so
+ *     the verifier can ask for a larger `maxSide` when the fast read misses words.
  *   - A hard timeout (default 3s, INCLUDING the wait for a slot). Past it the
  *     caller gets null and the verifier reports "skipped" - OCR is a check,
  *     never the reason a generation runs out of time.
@@ -31,8 +32,17 @@ import type { Worker } from "tesseract.js";
  */
 
 const DEFAULT_TIMEOUT_MS = 3000;
-/** Longest side handed to Tesseract. */
+/** Longest side handed to Tesseract unless the caller asks for more. */
 const OCR_MAX_SIDE = 1024;
+/** Grey level above which a pixel counts as white lettering (see whiteTextOnly). */
+const WHITE_TEXT_LEVEL = 225;
+/**
+ * A worker that has not started by now never will. A core file missing from the
+ * deploy throws inside the worker thread, and tesseract.js then leaves
+ * createWorker pending forever - so without this every image waited out its
+ * whole OCR budget and nothing named the cause.
+ */
+const INIT_TIMEOUT_MS = 10_000;
 /**
  * A recognise still running after this long is treated as a hung worker: it is
  * terminated and replaced, so one bad image cannot hold the slot forever.
@@ -70,7 +80,7 @@ function getWorker(): Promise<Worker> | null {
     // Imported here, not at module top, so loading the verifier costs nothing
     // until an image actually needs reading.
     const { createWorker, OEM, PSM } = await import("tesseract.js");
-    const worker = await createWorker("eng", OEM.LSTM_ONLY, {
+    const starting = createWorker("eng", OEM.LSTM_ONLY, {
       langPath: langPath(),
       gzip: true,
       // Never write a cache copy of the traineddata: it would land in cwd,
@@ -83,11 +93,27 @@ function getWorker(): Promise<Worker> | null {
         discardWorker(created);
       },
     });
+    let initTimer: ReturnType<typeof setTimeout> | undefined;
+    const worker = await Promise.race([
+      starting,
+      new Promise<never>((_, reject) => {
+        initTimer = setTimeout(
+          () => reject(new Error(`not ready after ${INIT_TIMEOUT_MS}ms (is a tesseract.js-core file missing from the deploy?)`)),
+          INIT_TIMEOUT_MS
+        );
+      }),
+    ])
+      .catch((err) => {
+        // If it does come up late, nobody holds it any more.
+        starting.then((w) => w.terminate()).catch(() => {});
+        throw err;
+      })
+      .finally(() => clearTimeout(initTimer));
     // Automatic page segmentation. SPARSE_TEXT looked right for scattered
     // labels, but measured on a live 4K Gemini image it dropped a whole row of
     // accent chips ("Automate API first") that AUTO read cleanly - and AUTO was
-    // faster (285ms vs 358ms at 1024px). The inverted second pass in the
-    // verifier covers what either mode misses on light-on-dark text.
+    // faster (285ms vs 358ms at 1024px). The verifier's further passes cover
+    // what this misses.
     await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
     return worker;
   })();
@@ -169,10 +195,11 @@ export interface OcrResult {
 
 export async function recognizeText(
   buffer: Buffer,
-  opts: { timeoutMs?: number; invert?: boolean } = {}
+  opts: { timeoutMs?: number; whiteTextOnly?: boolean; maxSide?: number } = {}
 ): Promise<OcrResult | null> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
+  const maxSide = opts.maxSide ?? OCR_MAX_SIDE;
 
   if (!(await acquire(deadline))) return null;
   // Resolved AFTER the slot is ours, not before: a caller can wait in the
@@ -190,13 +217,13 @@ export async function recognizeText(
   // the concurrency bound honest.
   const job = (async () => {
     let prep = sharp(buffer)
-      .resize({ width: OCR_MAX_SIDE, height: OCR_MAX_SIDE, fit: "inside", withoutEnlargement: true })
+      .resize({ width: maxSide, height: maxSide, fit: "inside", withoutEnlargement: true })
       .grayscale();
-    // Tesseract reads dark-on-light far better than light-on-dark: white text
-    // in a coloured chip or on a dark poster reads as nothing. The verifier asks
-    // for an inverted second pass when the first one misses words.
-    if (opts.invert) prep = prep.negate({ alpha: false });
-    const input = await prep.normalise().png().toBuffer();
+    // White type laid over a photo loses letters where the photo behind it is
+    // bright. Keeping only near-white pixels drops the photo and leaves the
+    // words. The verifier asks for this when the first read misses some.
+    prep = opts.whiteTextOnly ? prep.threshold(WHITE_TEXT_LEVEL) : prep.normalise();
+    const input = await prep.png().toBuffer();
     const w = await worker;
     // Replaced while the image was being prepared (or while it started):
     // that worker is terminated or about to be, so reading on it would only

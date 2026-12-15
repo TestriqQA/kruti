@@ -78,8 +78,27 @@ const HEADLINE_RECALL = 0.8;
 const OTHER_RECALL = 0.6;
 /** ...and a share of the secondary strings may still be missed entirely. */
 const OTHER_PRESENT_SHARE = 0.7;
-/** Default OCR budget; recognizeText() enforces it and returns null past it. */
-const OCR_TIMEOUT_MS = 4000;
+/** Default OCR budget, all passes together; past it recognizeText() returns null. */
+const OCR_TIMEOUT_MS = 8000;
+/**
+ * Size of the first read. Measured on eight real 4K images: at 1024px the pills
+ * and small captions of two good images did not read, and one "6 hours" drawn
+ * twice was read once, so the repeat passed. At 1400px all three read, for
+ * about 0.3s more.
+ */
+const OCR_FIRST_MAX_SIDE = 1400;
+/**
+ * Further reads, in order, and ONLY while the words read so far would fail the
+ * image - a clean image is read once. White-only covers white type over a photo
+ * ("App speed" read as "pp speed" across a sunlit window); the smaller read
+ * sometimes splits the page differently and finds a line the larger one skipped.
+ */
+const OCR_RETRY_PASSES: { maxSide: number; whiteTextOnly?: boolean }[] = [
+  { maxSide: 1400, whiteTextOnly: true },
+  { maxSide: 1024 },
+];
+/** With less than this left another read would only be cut off. */
+const OCR_MIN_PASS_MS = 500;
 
 // ─── Text normalisation (shared by both checkers) ───────────────────────────
 
@@ -505,68 +524,80 @@ export async function verifyModelImage(
   const checkable = required.filter((s) => isLatinCheckable(s));
   if (checkable.length === 0) return { status: "pass", issues: [] };
 
-  const ocrBudget = opts.timeoutMs ?? OCR_TIMEOUT_MS;
-  const ocrStart = Date.now();
-  let ocr = await recognizeText(buffer, { timeoutMs: ocrBudget });
-  if (ocr === null) return { status: "skipped", issues: ["text check skipped: OCR unavailable or timed out"] };
-
-  // Light-on-dark lettering (white text in an accent chip, a dark poster) is
-  // nearly invisible to Tesseract until the image is inverted. Measured live:
-  // chips that were clearly drawn read 0% and sent good 4K images to a paid
-  // redraw. So when the first pass misses any required word, read the negative
-  // too and judge on the union. Extra-text counting stays on the first pass
-  // only, so a word read in both passes is not counted twice.
-  const firstPassTokens = new Set(tokenize(ocr.text));
-  const missesWords = checkable.some((s) => tokenize(s).some((t) => !firstPassTokens.has(t)));
-  const left = ocrBudget - (Date.now() - ocrStart);
-  if (missesWords && left > 500) {
-    const inverted = await recognizeText(buffer, { timeoutMs: left, invert: true });
-    if (inverted) ocr = { text: `${ocr.text}\n${inverted.text}`, words: ocr.words };
-  }
-
-  const read = tokenize(ocr.text);
+  // Scene labels are lettered ON objects in the artwork - tilted, hand-drawn,
+  // on a sticky note - and Tesseract reads none of them in a sketch that is
+  // visibly correct, at any size. Unread therefore says nothing about a label,
+  // so it is not held against the image. Repeats are still caught below.
+  const labelKeys = new Set((spec.labels ?? []).map(normalizeText));
   const headlineKey = normalizeText(spec.headline);
-  let othersTotal = 0;
-  let othersPresent = 0;
+  const mustRead = checkable.filter((s) => {
+    const key = normalizeText(s);
+    return key === headlineKey || !labelKeys.has(key);
+  });
 
-  for (const s of checkable) {
-    const recall = tokenRecall(tokenize(s), read);
-    if (recall === null) continue; // nothing tokenisable (punctuation only)
-    if (normalizeText(s) === headlineKey) {
-      if (recall < HEADLINE_RECALL) {
-        issues.push(`headline "${s}" is misspelled or missing (${Math.round(recall * 100)}% of words read)`);
-      }
-      continue;
-    }
-    othersTotal++;
-    if (recall >= OTHER_RECALL) othersPresent++;
-    else issues.push(`"${s}" is misspelled or missing (${Math.round(recall * 100)}% of words read)`);
-  }
-
-  // Secondary strings fail as a group, not one by one: small lettering on art
-  // OCRs unevenly, and one unread chip should not cost a regeneration. Counted
-  // in misses rather than as a share: with two or three strings a 70% share
-  // allowed NO miss at all (2/3 = 67%), so one unread chip still paid for a
-  // redraw. With two or more, at least one may be missed; a lone secondary
-  // string is the only one there is and must be read.
-  const othersMissed = othersTotal - othersPresent;
-  const othersOk =
-    othersTotal === 0 ||
-    (othersTotal === 1
-      ? othersMissed === 0
-      : othersMissed <= Math.max(1, Math.floor(othersTotal * (1 - OTHER_PRESENT_SHARE))));
-  const headlineOk = !issues.some((i) => i.startsWith("headline "));
+  const deadline = Date.now() + (opts.timeoutMs ?? OCR_TIMEOUT_MS);
+  const first = await recognizeText(buffer, {
+    maxSide: OCR_FIRST_MAX_SIDE,
+    timeoutMs: deadline - Date.now(),
+  });
+  if (first === null) return { status: "skipped", issues: ["text check skipped: OCR unavailable or timed out"] };
 
   // ── 3. Nothing EXTRA. The spec is the whole text of the image, so recall
   // alone is not enough: a model that prints a line twice ("UI automation" /
   // "UI automation often leads...") or invents its own caption passes recall
   // and still breaks the contract. Only confident, word-shaped reads count -
-  // tiny screen/notebook texture OCRs as low-confidence fragments. ──
-  const extraIssues = extraTextIssues(checkable, ocr.words, spec.brands ?? []);
-  issues.push(...extraIssues);
+  // tiny screen/notebook texture OCRs as low-confidence fragments. Judged on
+  // the first pass only, so a word read in two passes is not counted twice, and
+  // before the further reads: they cannot rescue an image that fails here. ──
+  const extraIssues = extraTextIssues(checkable, first.words, spec.brands ?? []);
+  if (extraIssues.length > 0) return { status: "fail", issues: extraIssues };
 
-  if (headlineOk && othersOk && extraIssues.length === 0) return { status: "pass", issues: [] };
-  return { status: "fail", issues };
+  // ── 4. Nothing MISSING, judged on the union of every pass. ──
+  let read = tokenize(first.text);
+  let missing = missingWords(mustRead, headlineKey, read);
+  for (const pass of OCR_RETRY_PASSES) {
+    if (missing.length === 0) break;
+    const left = deadline - Date.now();
+    const more = left > OCR_MIN_PASS_MS ? await recognizeText(buffer, { ...pass, timeoutMs: left }) : null;
+    if (more === null) {
+      // The read that could have found these words never ran. Same rule as no
+      // OCR at all: a slow checker must not cost a paid redraw.
+      return { status: "skipped", issues: [`text check ran out of time: ${missing.join("; ")}`] };
+    }
+    read = read.concat(tokenize(more.text));
+    missing = missingWords(mustRead, headlineKey, read);
+  }
+  return { status: missing.length > 0 ? "fail" : "pass", issues: missing };
+}
+
+/**
+ * The problems with the words read so far, or [] when enough of them read.
+ *
+ * The headline must read on its own. Secondary strings fail as a group, not one
+ * by one: small lettering on art OCRs unevenly, and one unread chip should not
+ * cost a regeneration. Counted in misses rather than as a share: with two or
+ * three strings a 70% share allowed NO miss at all (2/3 = 67%), so one unread
+ * chip still paid for a redraw. With two or more, at least one may be missed; a
+ * lone secondary string is the only one there is and must be read.
+ */
+function missingWords(strings: string[], headlineKey: string, read: string[]): string[] {
+  const headline: string[] = [];
+  const others: string[] = [];
+  let othersTotal = 0;
+  for (const s of strings) {
+    const recall = tokenRecall(tokenize(s), read);
+    if (recall === null) continue; // nothing tokenisable (punctuation only)
+    const pct = `${Math.round(recall * 100)}% of words read`;
+    if (normalizeText(s) === headlineKey) {
+      if (recall < HEADLINE_RECALL) headline.push(`headline "${s}" is misspelled or missing (${pct})`);
+      continue;
+    }
+    othersTotal++;
+    if (recall < OTHER_RECALL) others.push(`"${s}" is misspelled or missing (${pct})`);
+  }
+  const allowed = othersTotal <= 1 ? 0 : Math.max(1, Math.floor(othersTotal * (1 - OTHER_PRESENT_SHARE)));
+  if (headline.length === 0 && others.length <= allowed) return [];
+  return [...headline, ...others];
 }
 
 /** A read word only counts as lettering when Tesseract is this sure of it. */
