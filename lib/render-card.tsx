@@ -158,9 +158,9 @@ export function renderThemeFor(opts: Pick<RenderOptions, "theme" | "seed">): Ima
 }
 
 // ─── Type scale ──────────────────────────────────────────────────────────────
-// Sized off character count rather than a fixed value: the brief caps headlines
-// at 34 characters, so this keeps a short headline genuinely large without
-// letting a long one wrap to three lines.
+// Sized off character count rather than a fixed value: the brief asks for 34
+// characters, so a short headline is genuinely large, and a longer one (up to
+// HEADLINE_HARD_MAX, lib/image-brief.ts) steps down instead of being cut.
 
 function headlineSize(text: string, compact = false): number {
   const n = text.trim().length;
