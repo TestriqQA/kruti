@@ -127,6 +127,55 @@ export function clampHeadline(raw: string, max = 40): string {
   return dropDanglingWords((lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim());
 }
 
+/** The longest headline either renderer sets whole: three lines at the smallest headline size. */
+export const HEADLINE_HARD_MAX = 60;
+
+/**
+ * A headline, whole.
+ *
+ * The prompt asks for 30 to 48 characters, and the caps used to be enforced by
+ * cutting at that length - so "Micro-frontends fail: shared state", four
+ * characters over a photo's 30, shipped as "Micro-frontends fail: shared".
+ * Those caps are about taste, not room: both renderers fit 60 characters. A
+ * headline a little over is therefore kept as written, and one past the real
+ * limit ends at its last complete clause. Only a 60+ character headline with
+ * no punctuation at all is still cut at a word.
+ */
+export function fitHeadline(raw: string): string {
+  return wholeClause(raw, HEADLINE_HARD_MAX) || clampHeadline(raw, HEADLINE_HARD_MAX);
+}
+
+/** Marks that end a clause. Commas are handled apart: most of them do not. */
+const CLAUSE_STOP = /[:;.!?।](?=\s)|\s[-–—](?=\s)|,(?=\s+(?:and|but|so|yet|then)\s)/gi;
+/** "vs.", "e.g.", "U.S.", "Dr." - a full stop that ends a word, not a clause. */
+const ABBREVIATION_END = /(?:^|[\s(])(?:vs|etc|approx|dr|mr|mrs|ms|st|no|inc|ltd|(?:[a-z]\.)*[a-z])$/i;
+/** "If your API is slow" needs the half after its comma. */
+const LEADING_CONDITION = /^(?:if|when|whenever|while|because|since|after|before|although|though|unless|until|once|as)\s/i;
+
+/** The text if it fits, else its longest run of complete clauses that does, else "". */
+function wholeClause(raw: string, max: number): string {
+  let s = (raw || "").replace(/\s+/g, " ").trim();
+  // Only quotes around the WHOLE line: 'a "10x engineer"' needs its closing one.
+  const quoted = /^["'“]([^"“”]*)["'”]$/.exec(s);
+  if (quoted) s = quoted[1].trim();
+  if (s.length <= max) return s;
+  let end = 0;
+  for (const m of Array.from(s.matchAll(CLAUSE_STOP))) {
+    const at = m.index ?? 0;
+    // "!", "?" and the danda belong to the clause they close.
+    const stop = /[!?।]/.test(m[0]) ? at + 1 : at;
+    if (stop > max) break;
+    const clause = s.slice(0, stop).trim();
+    // "Hot take: ..." and "In 2027, and ..." open a line; they are not the line.
+    if (clause.split(" ").length < (/[.!?।;]/.test(m[0]) ? 2 : 4)) continue;
+    if (m[0] === "." && ABBREVIATION_END.test(clause)) continue;
+    // "Design, build, and ship": a list's last comma is not a clause end.
+    if (m[0] === "," && (clause.includes(",") || LEADING_CONDITION.test(clause))) continue;
+    end = stop;
+  }
+  return s.slice(0, end).replace(/\.+$/, "").trim();
+}
+
 /**
  * Words a cut line must not end on.
  *
@@ -145,9 +194,17 @@ function dropDanglingWords(s: string): string {
   return words.join(" ").replace(/[,;:\-]+$/, "").trim();
 }
 
-/** Subheadline: one clean line, capped so it stays a supporting line. */
+/** Room for a subheadline: two lines. The prompt asks for 70 characters. */
+const SUBHEAD_HARD_MAX = 100;
+
+/**
+ * Subheadline: whole, or not at all. Cutting at 70 shipped lines such as
+ * "Embrace domain ownership and event-driven architecture for robust"; every
+ * layout reads fine without a supporting line, so one that cannot be kept
+ * whole is dropped.
+ */
 export function clampSubhead(raw: unknown): string {
-  return clampHeadline(String(raw ?? ""), 70);
+  return wholeClause(String(raw ?? ""), SUBHEAD_HARD_MAX);
 }
 
 /**
@@ -371,10 +428,9 @@ export function describeDesignBrief(category: ImageCategory, brief: ImageBrief):
   return parts.join(" ");
 }
 
-/** A 2-6 word headline derived from the post title, used when the model fails. */
+/** A headline taken from the post title, used when the model fails. */
 export function headlineFromTitle(title: string): string {
-  const words = (title || "Key insight").trim().split(/\s+/).slice(0, 6).join(" ");
-  return clampHeadline(words, 34) || "Key insight";
+  return fitHeadline(title) || "Key insight";
 }
 
 /** The art-directed brief, for dev tooling only (/api/dev/art-prompt, bake-off). */
@@ -425,7 +481,7 @@ async function getArtBrief(
       const raw = await generateTextWithConfig(prompt, { temperature: 1.15 });
       const parsed = parseJSON<Record<string, unknown>>(raw);
       const scene = String(parsed.scene ?? "").trim();
-      const headline = clampHeadline(String(parsed.headline ?? ""), 48);
+      const headline = fitHeadline(String(parsed.headline ?? ""));
       // The scene is the one thing the image cannot be built without.
       if (scene.length > 20) {
         return {
