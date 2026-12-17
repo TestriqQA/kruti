@@ -33,7 +33,7 @@ export const PUBLIC_PAGES: PublicPage[] = [
 
   // (legal) - required pages, rarely touched. Last revised 11 Dec 2026, when the
   // operating entity, the single paid plan, /shipping and /contact were added.
-  { path: "/privacy", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
+  { path: "/privacy", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-15" },
   { path: "/terms", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
   { path: "/cookies", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },
   { path: "/refund", priority: 0.3, changeFrequency: "yearly", lastModified: "2026-12-11" },

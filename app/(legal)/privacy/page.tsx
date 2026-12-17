@@ -19,7 +19,7 @@ export default function PrivacyPolicyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 15, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -177,12 +177,12 @@ export default function PrivacyPolicyPage() {
             Content context for continuity &mdash; previous post titles, and prior weeks&rsquo;
             themes and focuses when building a content plan
           </li>
-          {/* Mirrors lib/prompts.ts (imageProfileBlock, buildCarouselSpecPrompt) and
+          {/* Mirrors lib/prompts.ts (imageProfileBlock, carouselProfileBlock) and
               lib/imagen.ts buildModelImagePrompt - re-check both if either changes. */}
           <li>
-            Image requests &mdash; to plan an image, the post&rsquo;s title, body text and post type
-            are sent to Gemini 2.5 Flash-Lite together with your professional headline and, for
-            single images, your industry, About / summary text, positioning and target audience.
+            Image requests &mdash; to plan an image or a carousel, the post&rsquo;s title, body text
+            and post type are sent to Gemini 2.5 Flash-Lite together with your professional headline,
+            industry, About / summary text, positioning and target audience.
             Where an image is drawn by Gemini 3.1 Flash Image, that model receives only the plan
             &mdash; the scene description, on-image wording, any brand names the post itself
             mentions, layout, visual style and colours; your profile fields and the full post

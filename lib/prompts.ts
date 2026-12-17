@@ -845,21 +845,39 @@ Return ONLY valid JSON. No markdown. No explanation. No emojis.`;
  * the image spec so both ground the picture the same way.
  */
 function imageProfileBlock(userProfile?: UserVisualProfile): string {
+  return [
+    "WHO THIS POST IS BY - ground every object, screen, tool and environment in THIS person's real working world:",
+    ...profileLines(userProfile),
+    "  Show the specific artifacts of this role and this audience - the real screens, tools, surfaces and moments they would recognise. Never a generic stereotype of the field: no circuit boards, chips or glowing wires just because someone works in technology, no handshakes or skylines just because it is business.",
+  ].join("\n");
+}
+
+/**
+ * The same person, for the carousel planner. Its slides are words and icons, not
+ * a picture, so the profile steers wording and emphasis. It is stated not to be
+ * a source of facts: the slides may only say what the post says.
+ */
+function carouselProfileBlock(userProfile?: UserVisualProfile): string {
+  return [
+    "WHO THIS POST IS BY AND FOR - use this to choose which of the post's points to lead with, and to word every slide in the terms this author and this audience actually use:",
+    ...profileLines(userProfile),
+    "  This is context, not content: every fact, claim and name on a slide still comes from the post alone, never from this profile. A supporting line restates a detail the post gives - its figure, step or result - and never adds a cause, surprise or benefit the post does not state.",
+  ].join("\n");
+}
+
+/** The profile fields the image and carousel planners both read; empty ones are omitted. */
+function profileLines(userProfile?: UserVisualProfile): string[] {
   const role = (userProfile?.headline || "").trim();
   const summary = (userProfile?.summary || "").trim().slice(0, 700);
   const audience = (userProfile?.targetAudience || "").trim().slice(0, 300);
 
   return [
-    "WHO THIS POST IS BY - ground every object, screen, tool and environment in THIS person's real working world:",
     role ? `  Their role: ${role}` : null,
     userProfile?.industry ? `  Field: ${userProfile.industry}` : null,
     summary ? `  What they actually do, in their own words: ${summary}` : null,
     userProfile?.positioning ? `  How they come across: ${userProfile.positioning}` : null,
     audience ? `  Who this post is for: ${audience}` : null,
-    "  Show the specific artifacts of this role and this audience - the real screens, tools, surfaces and moments they would recognise. Never a generic stereotype of the field: no circuit boards, chips or glowing wires just because someone works in technology, no handshakes or skylines just because it is business.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  ].filter((line): line is string => !!line);
 }
 
 /**
@@ -1156,15 +1174,14 @@ export function buildCarouselSpecPrompt(input: {
   userProfile?: UserVisualProfile;
 }): string {
   const { title, body, postType, count, category, userProfile } = input;
-  const role = userProfile?.headline || "professional";
-
   return `You are a senior editorial designer writing the SPEC for a ${count}-slide square (1:1) LinkedIn carousel. Code renders every slide exactly as written - you are not describing pictures, you are choosing the words and one palette for the whole deck.
 
 THE POST:
 Title (hook): ${title}
 Body: ${body}
 Post type: ${postType}
-Author's role: ${role}
+
+${carouselProfileBlock(userProfile)}
 
 Read the post, then plan the ${count} slides as ONE continuous argument.
 
