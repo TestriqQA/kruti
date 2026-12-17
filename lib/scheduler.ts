@@ -486,7 +486,7 @@ export async function runTrialReminders(): Promise<{ sent: number; failed: numbe
 }
 
 // ─── Image Cleanup Job ───────────────────────────────────────────────────────
-// Deletes old post images from Vercel Blob storage. Does nothing unless
+// Deletes old post images from file storage. Does nothing unless
 // IMAGE_CLEANUP_ENABLED is "true" here - see lib/image-cleanup.ts.
 export async function runImageCleanup(): Promise<CleanupResult> {
   console.log("[Cron:cleanup] Running image cleanup...");

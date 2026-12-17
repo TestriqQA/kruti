@@ -1,6 +1,6 @@
-import { del, list } from "@vercel/blob";
 import { prisma } from "@/lib/prisma";
 import { parseCarouselImages, parseImageHistory } from "@/lib/image-history";
+import { deleteFile, listFiles, storageKey } from "@/lib/storage";
 
 const CLEANUP_AGE_DAYS = 7;
 
@@ -41,22 +41,6 @@ export interface CleanupResult {
  */
 export function isImageCleanupEnabled(): boolean {
   return process.env.IMAGE_CLEANUP_ENABLED === "true";
-}
-
-/**
- * A stored file's path without its host: "generated/post-<id>-<epoch>.jpg".
- *
- * Links are matched by path, not by full URL, so a file stays protected when the
- * link in the database and the listed file are on different hosts - which is what
- * a move to another file store looks like from here.
- */
-export function storageKey(url: string): string {
-  try {
-    const path = new URL(url, "https://local.invalid").pathname.replace(/^\/+/, "");
-    return decodeURIComponent(path);
-  } catch {
-    return url;
-  }
 }
 
 /**
@@ -105,7 +89,7 @@ function referencedUrls(post: PostImageFields): string[] {
 }
 
 /**
- * Deletes Vercel Blob images for posts that were published 7+ days ago - the
+ * Deletes stored images for posts that were published 7+ days ago - the
  * main image, the carousel slides and the image history - and clears imageUrl
  * (the LinkedIn link is preserved via linkedinPostId). Also cleans up orphaned
  * blob files that no post references any more.
@@ -148,7 +132,7 @@ export async function cleanupOldImages(): Promise<CleanupResult> {
 
     for (const url of urls) {
       try {
-        await del(url);
+        await deleteFile(url);
         console.log(`[Cleanup] Deleted blob: ${url}`);
       } catch (err) {
         console.error(`[Cleanup] Failed to delete blob for post ${post.id}:`, (err as Error).message);
@@ -195,17 +179,18 @@ export async function cleanupOldImages(): Promise<CleanupResult> {
     // only be judged from the whole picture.
     let inUse = 0;
     let listed = 0;
-    const orphans: { url: string; pathname: string }[] = [];
+    const orphans: string[] = [];
     for (const prefix of SWEPT_PREFIXES) {
       let cursor: string | undefined;
       do {
-        const listing = await list({ prefix, cursor });
-        for (const blob of listing.blobs) {
+        const page = await listFiles(prefix, cursor);
+        for (const file of page.files) {
           listed++;
-          if (activeKeys.has(storageKey(blob.url))) inUse++;
-          else if (blob.uploadedAt < cutoff) orphans.push(blob);
+          // By path, not full URL: see storageKey().
+          if (activeKeys.has(storageKey(file.url))) inUse++;
+          else if (file.uploadedAt < cutoff) orphans.push(file.url);
         }
-        cursor = listing.hasMore ? listing.cursor : undefined;
+        cursor = page.cursor;
       } while (cursor);
     }
 
@@ -221,11 +206,11 @@ export async function cleanupOldImages(): Promise<CleanupResult> {
       return { deleted, errors: errors + 1, refused: refusal };
     }
 
-    for (const blob of orphans) {
+    for (const url of orphans) {
       try {
-        await del(blob.url);
+        await deleteFile(url);
         deleted++;
-        console.log(`[Cleanup] Deleted orphaned blob: ${blob.pathname}`);
+        console.log(`[Cleanup] Deleted orphaned blob: ${storageKey(url)}`);
       } catch (err) {
         console.error(`[Cleanup] Failed to delete orphaned blob:`, (err as Error).message);
         errors++;

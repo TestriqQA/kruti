@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { put } from "@vercel/blob";
+import { putFile } from "@/lib/storage";
 
 export const maxDuration = 60;
 
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
 
     const safeName = (file.name || "document.pdf").replace(/[^\w.\-]+/g, "_").slice(0, 120);
     const filename = `documents/doc-${postId}-${Date.now()}-${safeName}`;
-    const blob = await put(filename, file, { access: "public", contentType: "application/pdf" });
+    const blob = await putFile(filename, file, "application/pdf");
 
     const updated = await prisma.post.update({
       where: { id: postId },

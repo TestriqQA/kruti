@@ -11,9 +11,9 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { put } from "@vercel/blob";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
+import { putFile } from "@/lib/storage";
 import { getMobileUserId } from "@/lib/mobileAuth";
 
 export const maxDuration = 60;
@@ -51,10 +51,10 @@ async function cropAndReupload(
     // dropped, so LinkedIn's AI detection has nothing to read.
     const out = await pipeline.jpeg({ quality: 92 }).toBuffer();
 
-    const blob = await put(
+    const blob = await putFile(
       `cropped/post-${postId}-${i}-${Date.now()}.jpg`,
       out,
-      { access: "public", contentType: "image/jpeg" },
+      "image/jpeg",
     );
     return blob.url;
   } catch (err) {

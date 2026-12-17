@@ -31,6 +31,21 @@ const OCR_TRACE_INCLUDES = [
   "./node_modules/regenerator-runtime/**",
 ];
 
+/**
+ * Where stored images are served from (lib/storage.ts). Both stores stay listed
+ * until the last file has left Vercel Blob. These end up in headers fixed at BUILD
+ * time, and the Docker build cannot see .env, so the live address is written out;
+ * S3_PUBLIC_BASE_URL adds a different one (a test bucket) for `next dev` and for
+ * builds that do see it.
+ */
+const IMAGE_HOSTS = Array.from(
+  new Set([
+    "*.public.blob.vercel-storage.com",
+    "media.kruti.io",
+    ...(process.env.S3_PUBLIC_BASE_URL ? [new URL(process.env.S3_PUBLIC_BASE_URL).host] : []),
+  ])
+);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   /**
@@ -82,7 +97,10 @@ const nextConfig = {
     remotePatterns: [
       { protocol: "https", hostname: "media.licdn.com" },
       { protocol: "https", hostname: "**.linkedin.com" },
-      { protocol: "https", hostname: "**.public.blob.vercel-storage.com" },
+      ...IMAGE_HOSTS.map((host) => ({
+        protocol: "https",
+        hostname: host.replace(/^\*\./, "**."),
+      })),
     ],
   },
   async headers() {
@@ -108,7 +126,9 @@ const nextConfig = {
               "default-src 'self'",
               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com",
               "style-src 'self' 'unsafe-inline'",
-              "img-src 'self' data: blob: https://media.licdn.com https://*.linkedin.com https://*.public.blob.vercel-storage.com",
+              `img-src 'self' data: blob: https://media.licdn.com https://*.linkedin.com ${IMAGE_HOSTS.map(
+                (host) => `https://${host}`
+              ).join(" ")}`,
               "font-src 'self'",
               "connect-src 'self' https://api.razorpay.com https://lux.razorpay.com",
               "frame-src https://api.razorpay.com https://checkout.razorpay.com",

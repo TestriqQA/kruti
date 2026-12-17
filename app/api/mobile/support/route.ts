@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
-import { head, del } from "@vercel/blob";
+import { deleteFile, fileInfo, isOurFile, storageKey } from "@/lib/storage";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   MAX_SCREENSHOTS,
@@ -140,7 +140,7 @@ export async function POST(req: NextRequest) {
     const urls: string[] = incoming
       .map((a: TicketAttachment) => (typeof a?.url === "string" ? a.url : ""))
       .filter(Boolean);
-    if (urls.some((u) => !u.includes(`/${SUPPORT_BLOB_PREFIX}`))) {
+    if (urls.some((u) => !isOurFile(u) || !storageKey(u).startsWith(SUPPORT_BLOB_PREFIX))) {
       return NextResponse.json({ error: "Unexpected attachment." }, { status: 400 });
     }
 
@@ -151,7 +151,7 @@ export async function POST(req: NextRequest) {
     let total = 0;
     try {
       for (const url of urls) {
-        const meta = await head(url);
+        const meta = await fileInfo(url);
         total += meta.size;
         attachments.push({
           url,
@@ -169,7 +169,7 @@ export async function POST(req: NextRequest) {
 
     if (total > MAX_TOTAL_BYTES) {
       // Clean up rather than leave orphans nothing sweeps.
-      await Promise.all(attachments.map((a) => del(a.url).catch(() => {})));
+      await Promise.all(attachments.map((a) => deleteFile(a.url).catch(() => {})));
       return NextResponse.json(
         {
           error: `Screenshots total ${formatBytes(total)}, which is over the ${formatBytes(
