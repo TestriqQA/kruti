@@ -66,10 +66,10 @@ export function aiImageExpectedMs(): number {
 }
 /** Satori + sharp measured ~260ms a render; 1.5s covers a cold font load and a busy box. */
 export const CODE_RENDER_EXPECTED_MS = 1_500;
-/** sharp checks + OCR (4s budget, up to two passes, inside verifyModelImage) on a warm worker. */
-const MODEL_VERIFY_EXPECTED_MS = 4_500;
-/** OCR budget passed to verifyModelImage - same as its own default. */
-const OCR_BUDGET_MS = 4_000;
+/** sharp checks + OCR (8s budget, up to three passes, inside verifyModelImage) on a warm worker. */
+const MODEL_VERIFY_EXPECTED_MS = 8_500;
+/** OCR budget passed to verifyModelImage - same as its own default. Most images use one ~0.7s pass. */
+const OCR_BUDGET_MS = 8_000;
 /** Blob upload plus the caller's one DB write. */
 const SAVE_RESERVE_MS = 2_000;
 /**

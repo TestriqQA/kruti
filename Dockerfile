@@ -92,13 +92,21 @@ COPY --from=builder --chown=nextjs:nodejs /app/lib/fonts ./lib/fonts
 # file path, picks a wasm core by CPU feature at runtime and reads the English
 # language data with fs - none of which the tracer follows reliably. Copied
 # explicitly, same as the fonts; a missing file would not crash anything (OCR
-# reports "skipped") but would silently turn the text check off. Only the LSTM
-# cores and the LSTM data: that is all OEM.LSTM_ONLY loads. Keep in step with
+# reports "skipped") but would silently turn the text check off - which is what
+# happened while only the -lstm cores were listed: tesseract.js 7.0.0 loads the
+# full core on Node even for OEM.LSTM_ONLY. Both families are copied, and the
+# ocr-check below fails the build if the worker cannot start. Keep in step with
 # OCR_TRACE_INCLUDES in next.config.mjs.
 COPY --from=builder --chown=nextjs:nodejs /app/node_modules/tesseract.js ./node_modules/tesseract.js
 COPY --from=builder --chown=nextjs:nodejs \
   /app/node_modules/tesseract.js-core/package.json \
   /app/node_modules/tesseract.js-core/index.js \
+  /app/node_modules/tesseract.js-core/tesseract-core.js \
+  /app/node_modules/tesseract.js-core/tesseract-core.wasm \
+  /app/node_modules/tesseract.js-core/tesseract-core-simd.js \
+  /app/node_modules/tesseract.js-core/tesseract-core-simd.wasm \
+  /app/node_modules/tesseract.js-core/tesseract-core-relaxedsimd.js \
+  /app/node_modules/tesseract.js-core/tesseract-core-relaxedsimd.wasm \
   /app/node_modules/tesseract.js-core/tesseract-core-lstm.js \
   /app/node_modules/tesseract.js-core/tesseract-core-lstm.wasm \
   /app/node_modules/tesseract.js-core/tesseract-core-simd-lstm.js \
@@ -120,10 +128,15 @@ COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 # Box runtime helpers. The cron service runs this same image with
 # docker/cron-runner.mjs, which reads its schedules from vercel.json - so both
 # have to be in the image. healthcheck.mjs is the probe below.
-COPY --from=builder --chown=nextjs:nodejs /app/docker/cron-runner.mjs /app/docker/healthcheck.mjs ./docker/
+COPY --from=builder --chown=nextjs:nodejs /app/docker/cron-runner.mjs /app/docker/healthcheck.mjs /app/docker/ocr-check.mjs ./docker/
 COPY --from=builder --chown=nextjs:nodejs /app/vercel.json ./vercel.json
 
 USER nextjs
+
+# Start the OCR worker once from the files this image actually ships. At run
+# time a missing file only shows up as "text check skipped" in the logs.
+RUN node docker/ocr-check.mjs
+
 EXPOSE 3000
 
 # Hits a real route rather than just the port, so a process that is up but
