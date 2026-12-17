@@ -78,7 +78,11 @@ export async function POST() {
 
   const result = await cleanupOldImages();
   return NextResponse.json({
-    message: `Cleanup complete: ${result.deleted} images deleted, ${result.errors} errors`,
+    message: result.skipped
+      ? "Cleanup is turned off on this deployment (IMAGE_CLEANUP_ENABLED)"
+      : result.refused
+      ? `Cleanup stopped before the unlinked files: ${result.refused}`
+      : `Cleanup complete: ${result.deleted} images deleted, ${result.errors} errors`,
     ...result,
   });
 }

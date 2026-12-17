@@ -180,8 +180,9 @@ function runScheduler() {
       });
       const ms = Date.now() - started;
       if (res.ok) {
-        await res.body?.cancel();
-        log(`${job.route} -> ${res.status} in ${ms}ms`);
+        // A job that is switched off still answers 200 (lib/image-cleanup.ts).
+        const off = (await res.text()).includes('"skipped":"disabled"');
+        log(`${job.route} -> ${res.status} in ${ms}ms${off ? " - turned OFF on this deployment, nothing done" : ""}`);
       } else {
         const body = (await res.text()).slice(0, 300).replace(/\s+/g, " ").trim();
         fail(`${job.route} -> ${res.status} in ${ms}ms: ${body}`);

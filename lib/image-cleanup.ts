@@ -4,6 +4,84 @@ import { parseCarouselImages, parseImageHistory } from "@/lib/image-history";
 
 const CLEANUP_AGE_DAYS = 7;
 
+/**
+ * Where the orphan pass looks. NEVER add "support/" here: ticket screenshots are
+ * not post media and are kept on purpose (see lib/support.ts).
+ *  - generated/  AI images, code renders, carousel slides, web crops
+ *  - uploads/    images the user uploaded
+ *  - documents/  PDFs replaced by a newer upload, or whose post was deleted (one
+ *                still on a post is linked via documentUrl, so it stays)
+ *  - cropped/    mobile crop output replaced by a later crop or generation
+ */
+const SWEPT_PREFIXES = ["generated/", "uploads/", "documents/", "cropped/"];
+
+/** The orphan pass may delete up to this many files whatever share they are. */
+const SWEEP_SMALL_BATCH = 10;
+/** Above that, a run that would delete more than this share of the files stops. */
+const SWEEP_MAX_SHARE = 0.5;
+
+export interface CleanupResult {
+  deleted: number;
+  errors: number;
+  /** Set when the run did nothing because cleanup is not enabled here. */
+  skipped?: "disabled";
+  /** Set when the orphan pass stopped itself; the reason, for whoever looks. */
+  refused?: string;
+}
+
+/**
+ * Cleanup is OFF unless this deployment says otherwise.
+ *
+ * "No post links this file" is judged from ONE database, but the file store can
+ * be shared: the live site and local development used the same Blob store with
+ * separate databases, so each side's cleanup saw the other side's images as
+ * unused and deleted them after 7 days. Only the deployment that owns the live
+ * database may set this. NODE_ENV cannot stand in for it - `next start`, a local
+ * Docker run and every Vercel preview are all "production".
+ */
+export function isImageCleanupEnabled(): boolean {
+  return process.env.IMAGE_CLEANUP_ENABLED === "true";
+}
+
+/**
+ * A stored file's path without its host: "generated/post-<id>-<epoch>.jpg".
+ *
+ * Links are matched by path, not by full URL, so a file stays protected when the
+ * link in the database and the listed file are on different hosts - which is what
+ * a move to another file store looks like from here.
+ */
+export function storageKey(url: string): string {
+  try {
+    const path = new URL(url, "https://local.invalid").pathname.replace(/^\/+/, "");
+    return decodeURIComponent(path);
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Why the orphan pass must not run, or null when it may. The second lock, for a
+ * deployment that has cleanup enabled but points at the wrong database or store:
+ * there almost every file looks unused. Refusing costs some storage; deleting
+ * cannot be undone.
+ *
+ * A refusal repeats every night, because the files stay. `approved` is the way
+ * out once someone has checked the environment: the number of files that may go
+ * (IMAGE_CLEANUP_APPROVED_COUNT). A count rather than an on/off switch, so one
+ * left behind in .env still stops a run that wants far more than was checked.
+ */
+export function sweepRefusal(
+  n: { listed: number; inUse: number; orphans: number },
+  approved = 0
+): string | null {
+  if (n.orphans === 0 || n.orphans <= approved) return null;
+  if (n.inUse === 0) return `none of the ${n.listed} stored files is linked from this database`;
+  if (n.orphans > SWEEP_SMALL_BATCH && n.orphans > n.listed * SWEEP_MAX_SHARE) {
+    return `that is more than half of the ${n.listed} stored files`;
+  }
+  return null;
+}
+
 type PostImageFields = {
   imageUrl: string | null;
   carouselImages: string | null;
@@ -31,8 +109,16 @@ function referencedUrls(post: PostImageFields): string[] {
  * main image, the carousel slides and the image history - and clears imageUrl
  * (the LinkedIn link is preserved via linkedinPostId). Also cleans up orphaned
  * blob files that no post references any more.
+ *
+ * Every caller (cron route, /api/scheduler, the admin route) comes through here,
+ * so this is where the IMAGE_CLEANUP_ENABLED lock lives.
  */
-export async function cleanupOldImages(): Promise<{ deleted: number; errors: number }> {
+export async function cleanupOldImages(): Promise<CleanupResult> {
+  if (!isImageCleanupEnabled()) {
+    console.warn('[Cleanup] Skipped: IMAGE_CLEANUP_ENABLED is not "true" on this deployment.');
+    return { deleted: 0, errors: 0, skipped: "disabled" };
+  }
+
   let deleted = 0;
   let errors = 0;
 
@@ -87,8 +173,7 @@ export async function cleanupOldImages(): Promise<{ deleted: number; errors: num
   }
 
   // Clean up orphaned blobs - blobs under the post-media prefixes that no post
-  // references. NEVER add "support/" here: ticket screenshots are not post
-  // media and are kept on purpose (see lib/support.ts).
+  // references (SWEPT_PREFIXES).
   try {
     const activePosts = await prisma.post.findMany({
       where: {
@@ -101,45 +186,51 @@ export async function cleanupOldImages(): Promise<{ deleted: number; errors: num
       },
       select: { imageUrl: true, carouselImages: true, imageHistory: true, documentUrl: true },
     });
-    const activeUrls = new Set<string>();
+    const activeKeys = new Set<string>();
     for (const p of activePosts) {
-      for (const url of referencedUrls(p)) activeUrls.add(url);
+      for (const url of referencedUrls(p)) activeKeys.add(storageKey(url));
     }
 
-    // Helper to clean blobs under a prefix
-    const cleanPrefix = async (prefix: string) => {
-      let hasMore = true;
+    // List everything first and delete nothing yet: whether this run is safe can
+    // only be judged from the whole picture.
+    let inUse = 0;
+    let listed = 0;
+    const orphans: { url: string; pathname: string }[] = [];
+    for (const prefix of SWEPT_PREFIXES) {
       let cursor: string | undefined;
-      while (hasMore) {
+      do {
         const listing = await list({ prefix, cursor });
         for (const blob of listing.blobs) {
-          if (activeUrls.has(blob.url)) continue;
-          if (blob.uploadedAt < cutoff) {
-            try {
-              await del(blob.url);
-              deleted++;
-              console.log(`[Cleanup] Deleted orphaned blob: ${blob.pathname}`);
-            } catch (err) {
-              console.error(`[Cleanup] Failed to delete orphaned blob:`, (err as Error).message);
-              errors++;
-            }
-          }
+          listed++;
+          if (activeKeys.has(storageKey(blob.url))) inUse++;
+          else if (blob.uploadedAt < cutoff) orphans.push(blob);
         }
-        hasMore = listing.hasMore;
-        cursor = listing.cursor;
-      }
-    };
+        cursor = listing.hasMore ? listing.cursor : undefined;
+      } while (cursor);
+    }
 
-    // Clean up orphaned generated images
-    await cleanPrefix("generated/");
-    // Clean up orphaned uploads
-    await cleanPrefix("uploads/");
-    // PDFs that were replaced by a newer upload, or whose post was deleted.
-    // A PDF still on a post is in activeUrls via documentUrl, so it stays.
-    await cleanPrefix("documents/");
-    // Mobile crop output (app/api/mobile/posts/[id]/crop-image) that was
-    // replaced by a later crop or generation.
-    await cleanPrefix("cropped/");
+    const refusal = sweepRefusal(
+      { listed, inUse, orphans: orphans.length },
+      Number(process.env.IMAGE_CLEANUP_APPROVED_COUNT) || 0
+    );
+    if (refusal) {
+      console.error(
+        `[Cleanup] REFUSED to delete ${orphans.length} unlinked file(s): ${refusal}. ` +
+          `Check that DATABASE_URL and the file store belong to the same environment.`
+      );
+      return { deleted, errors: errors + 1, refused: refusal };
+    }
+
+    for (const blob of orphans) {
+      try {
+        await del(blob.url);
+        deleted++;
+        console.log(`[Cleanup] Deleted orphaned blob: ${blob.pathname}`);
+      } catch (err) {
+        console.error(`[Cleanup] Failed to delete orphaned blob:`, (err as Error).message);
+        errors++;
+      }
+    }
   } catch (err) {
     console.error("[Cleanup] Error cleaning orphaned blobs:", (err as Error).message);
     errors++;
