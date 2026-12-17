@@ -1,4 +1,5 @@
 import { del } from "@vercel/blob";
+import { parseImageHistory } from "@/lib/image-history";
 import { prisma } from "@/lib/prisma";
 import { parseAttachments } from "@/lib/support";
 
@@ -78,7 +79,10 @@ async function collectBlobUrls(userId: string): Promise<string[]> {
   for (const p of posts) {
     if (p.imageUrl) urls.add(p.imageUrl);
     if (p.documentUrl) urls.add(p.documentUrl);
-    addJsonArray(p.imageHistory);
+    // string[][], so addJsonArray would silently collect nothing from it.
+    for (const group of parseImageHistory(p.imageHistory)) {
+      for (const u of group) urls.add(u);
+    }
     addJsonArray(p.carouselImages);
   }
 

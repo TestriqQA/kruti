@@ -71,6 +71,7 @@ Test environment (`aws.kruti.io`) ke liye:
 | `NEXTAUTH_URL`, `NEXT_PUBLIC_SITE_URL` | `https://aws.kruti.io` |
 | `STAGING_GATE_USER`, `STAGING_GATE_PASSWORD` | set (site lock rahe) |
 | `CRON_ENABLED` | khaali |
+| `IMAGE_CLEANUP_ENABLED` | khaali (cutover step 5 tak; neeche "Image cleanup") |
 | Baaki sab | **staging** ki values (staging DB, Razorpay test keys) — production ki nahi |
 
 **4. DNS + Caddy** — pehle DNS record (`aws.kruti.io` → box IP; kruti.io ka DNS Vercel DNS
@@ -156,9 +157,38 @@ error (HSTS ki wajah se user click karke aage bhi nahi ja sakte).
 5. **Pehle** Vercel → Settings → Cron Jobs → Disable. **Phir** `.env` me `CRON_ENABLED=true` →
    `docker compose up -d --no-deps cron`. (`--no-deps` ke bina compose app ko bhi restart
    karta hai, kyunki dono ek hi `.env` padhte hai.)
+   Phir neeche "Image cleanup" ki shart dekh kar `IMAGE_CLEANUP_ENABLED=true` → `docker compose up -d --no-deps kruti` (ye app
+   padhta hai, cron service nahi).
 6. LinkedIn redirect URL aur Razorpay webhook ka domain `kruti.io` hi rehta hai, to wahan kuch badalna nahi — bas ek login aur ek webhook delivery check karo.
 
 **Rollback:** `CRON_ENABLED` khaali → `docker compose up -d --no-deps cron` → Vercel crons enable → DNS wapas Vercel.
+Image cleanup wapas Vercel pe chahiye to wahan Production env me `IMAGE_CLEANUP_ENABLED=true` + redeploy.
+
+### Image cleanup
+
+Raat wala cleanup (03:00 UTC) har wo file mitata hai jo 7 din se purani ho aur **apne**
+database me kisi post se judi na ho. Ek hi file store pe do database hon to wo doosre ki
+images mita deta hai. Isliye wo default **band** hai:
+
+- `IMAGE_CLEANUP_ENABLED=true` **sirf** live box ki `.env` me. Laptop, Vercel preview aur
+  staging pe kabhi nahi.
+- Set karne se **pehle** pakka karo ki koi aur live database (`app.kruti.io`) isi store me
+  files nahi rakhta. Rakhta ho to khaali hi rehne do, jab tak live ka apna store na ho.
+- Privacy page 7 din me images hataane ka vaada karta hai, to live pe ise bina wajah band mat chhodo.
+
+```bash
+docker compose up -d --no-deps kruti                              # .env badalne ke baad
+docker compose logs --since 24h kruti cron | grep -i "cleanup"
+```
+
+| Log me | Matlab |
+|---|---|
+| `turned OFF on this deployment` / `[Cleanup] Skipped` | flag set nahi hai, kuch nahi kiya |
+| `FAILED ... Image cleanup refused` / `[Cleanup] REFUSED` | zyada-tar files is database se judi nahi mili, to **koi unlinked file nahi mitayi** (7 din pehle publish hui posts ki images us se pehle wale kadam me hat chuki ho sakti hain) |
+
+REFUSED har raat dobara aayega. Pehle `DATABASE_URL` aur store ka token check karo. Dono sahi
+hon aur files sach me bekaar hon, to log wali ginti `IMAGE_CLEANUP_APPROVED_COUNT` me likho,
+ek raat chalne do, phir khaali kar do.
 
 ## Reviewer login (Razorpay website review)
 

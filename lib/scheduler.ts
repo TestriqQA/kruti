@@ -7,7 +7,7 @@ import {
   sendTrialReminderEmail,
   sendProfileUpdateEmail,
 } from "@/lib/email";
-import { cleanupOldImages } from "@/lib/image-cleanup";
+import { cleanupOldImages, type CleanupResult } from "@/lib/image-cleanup";
 // Shared with "Send now", which may also reclaim a row a killed run left "sending".
 import { NEWSLETTER_SENDING_TIMEOUT_MS } from "@/lib/newsletter-send";
 import { parseCarouselImages } from "@/lib/image-history";
@@ -486,8 +486,9 @@ export async function runTrialReminders(): Promise<{ sent: number; failed: numbe
 }
 
 // ─── Image Cleanup Job ───────────────────────────────────────────────────────
-// Deletes old post images from Vercel Blob storage.
-export async function runImageCleanup(): Promise<{ deleted: number; errors: number }> {
+// Deletes old post images from Vercel Blob storage. Does nothing unless
+// IMAGE_CLEANUP_ENABLED is "true" here - see lib/image-cleanup.ts.
+export async function runImageCleanup(): Promise<CleanupResult> {
   console.log("[Cron:cleanup] Running image cleanup...");
   const result = await cleanupOldImages();
   if (result.deleted > 0 || result.errors > 0) {
