@@ -549,7 +549,14 @@ export async function verifyModelImage(
   // tiny screen/notebook texture OCRs as low-confidence fragments. Judged on
   // the first pass only, so a word read in two passes is not counted twice, and
   // before the further reads: they cannot rescue an image that fails here. ──
-  const extraIssues = extraTextIssues(checkable, first.words, spec.brands ?? []);
+  // All of `required`, not just the checkable strings: a Hindi headline can name
+  // a brand in Latin letters, and that reading is not a second logo.
+  const extraIssues = extraTextIssues(required, first.words, spec.brands ?? []);
+  for (const line of [spec.headline, spec.subheadline]) {
+    if (line && isLatinCheckable(line) && lineDrawnAgain(line, [...required, ...(spec.brands ?? [])], first.words)) {
+      extraIssues.push(`the line "${line}" is drawn more than once - letter it once, in one place`);
+    }
+  }
   if (extraIssues.length > 0) return { status: "fail", issues: extraIssues };
 
   // ── 4. Nothing MISSING, judged on the union of every pass. ──
@@ -614,18 +621,20 @@ const EXTRA_WORD_ALLOWANCE = 3;
  * Brand wordmarks are neither. The spec asks for real products as genuine
  * logos (spec.brands), and a logo usually IS its name in letters - read once
  * as extra text, or, when the headline names the same product, as a repeat.
- * Tokens matching a brand (exactly or as a near-miss) are skipped entirely,
- * so asking for a logo can never fail the image that drew it.
+ * So each brand gets ONE reading beyond what the required text holds. More
+ * than that is the same logo drawn twice, which the image prompt forbids.
  */
 function extraTextIssues(required: string[], words: OcrWord[], brands: string[]): string[] {
   const expected = new Map<string, number>();
   for (const s of required) {
     for (const tok of tokenize(s)) expected.set(tok, (expected.get(tok) ?? 0) + 1);
   }
+  // Token -> how many of the brands carry it ("Google Ads", "Google Analytics").
   const brandKeys = new Map<string, number>();
   for (const b of brands) {
-    for (const tok of tokenize(b)) brandKeys.set(tok, 1);
+    for (const tok of Array.from(new Set(tokenize(b)))) brandKeys.set(tok, (brandKeys.get(tok) ?? 0) + 1);
   }
+  const brandSeen = new Map<string, number>();
 
   const seen = new Map<string, number>();
   const extras: string[] = [];
@@ -633,7 +642,13 @@ function extraTextIssues(required: string[], words: OcrWord[], brands: string[])
     if (w.confidence < EXTRA_MIN_CONFIDENCE) continue;
     for (const tok of tokenize(w.text)) {
       if (tok.length < EXTRA_MIN_LEN || !ALL_LETTERS.test(tok)) continue;
-      if (brandKeys.has(tok) || fuzzyKey(tok, brandKeys)) continue;
+      if (brandKeys.has(tok)) {
+        brandSeen.set(tok, (brandSeen.get(tok) ?? 0) + 1);
+        continue;
+      }
+      // Near-misses are let through but never counted: "Code" is one letter
+      // from "Node", and counting it failed a good image as a repeated logo.
+      if (fuzzyKey(tok, brandKeys)) continue;
       const match = expected.has(tok) ? tok : fuzzyKey(tok, expected);
       if (match) seen.set(match, (seen.get(match) ?? 0) + 1);
       else extras.push(tok);
@@ -641,6 +656,12 @@ function extraTextIssues(required: string[], words: OcrWord[], brands: string[])
   }
 
   const issues: string[] = [];
+  const logoDupes = Array.from(brandSeen.entries())
+    .filter(([tok, n]) => n > (expected.get(tok) ?? 0) + (brandKeys.get(tok) ?? 1))
+    .map(([tok]) => brands.find((b) => tokenize(b).includes(tok)) ?? tok);
+  if (logoDupes.length > 0) {
+    issues.push(`the ${Array.from(new Set(logoDupes)).join(", ")} logo or name is drawn more than once - show it once`);
+  }
   const dupes = Array.from(seen.entries())
     .filter(([tok, n]) => n > (expected.get(tok) ?? 0))
     .map(([tok]) => tok);
@@ -649,6 +670,81 @@ function extraTextIssues(required: string[], words: OcrWord[], brands: string[])
     issues.push(`text not in the spec was drawn: "${extras.slice(0, 6).join(" ")}" - draw ONLY the quoted strings`);
   }
   return issues;
+}
+
+/** Letters a line needs before a rough second copy of it can be told from chance. */
+const REPEAT_LINE_MIN_LETTERS = 14;
+/** Share of a line's letters that must match, in order, to call a run of words a copy of it. */
+const REPEAT_LINE_SIMILARITY = 0.75;
+
+/**
+ * Whether a whole line appears more often than the spec asks, judged on rough
+ * reads as well as sure ones.
+ *
+ * The word count above trusts only confident words, and a second headline set
+ * across a busy photo is read as "iMicro- frontnds ail: Yshared state leaks" -
+ * so an image with its headline printed twice passed. No single word there is
+ * evidence, but the run as a whole is 85% of the headline's letters in order,
+ * which texture never is. Uses the words already read: no extra OCR.
+ */
+function lineDrawnAgain(line: string, allowed: string[], words: OcrWord[]): boolean {
+  const lineTokens = tokenize(line);
+  const target = lineTokens.join("");
+  if (target.length < REPEAT_LINE_MIN_LETTERS) return false;
+
+  // Chips, labels and logos often restate the headline ("Plan Once, Build
+  // Twice" above "Plan once" and "Build twice"), and are read in any order. So
+  // first: are the line's own words there more often than the whole spec,
+  // logos included, uses them? Only a real second copy does that.
+  const read = words.flatMap((w) => tokenize(w.text));
+  const asked = allowed.flatMap((s) => tokenize(s));
+  const uses = (tokens: string[], word: string) => {
+    const maxEdits = word.length <= 7 ? 1 : 2;
+    return tokens.filter((t) => Math.abs(t.length - word.length) <= maxEdits && editDistance(t, word, maxEdits) <= maxEdits).length;
+  };
+  const keys = Array.from(new Set(lineTokens)).filter((t) => t.length >= EXTRA_MIN_LEN);
+  const extra = keys.filter((t) => uses(read, t) > uses(asked, t)).length;
+  if (extra === 0 || extra < keys.length / 2) return false;
+
+  return countCopies(target, read) > 1;
+}
+
+/** Non-overlapping runs of `tokens` that spell roughly `target`. */
+function countCopies(target: string, tokens: string[]): number {
+  const maxEdits = Math.floor(target.length * (1 - REPEAT_LINE_SIMILARITY));
+  const letters = new Map<string, number>();
+  for (const c of Array.from(target)) letters.set(c, (letters.get(c) ?? 0) + 1);
+  let copies = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    let run = "";
+    let best = maxEdits + 1;
+    let end = i;
+    const left = new Map(letters);
+    let shared = 0;
+    for (let j = i; j < tokens.length && run.length <= target.length + maxEdits; j++) {
+      run += tokens[j];
+      for (const c of Array.from(tokens[j])) {
+        const n = left.get(c) ?? 0;
+        if (n > 0) {
+          shared++;
+          left.set(c, n - 1);
+        }
+      }
+      // Too few letters in common to be a copy in ANY order: skip the costly
+      // comparison, which is what a busy photo's noise would otherwise pay for.
+      if (Math.max(run.length, target.length) - shared > maxEdits) continue;
+      const edits = editDistance(run, target, maxEdits);
+      if (edits < best) {
+        best = edits;
+        end = j;
+      }
+    }
+    if (best <= maxEdits) {
+      copies++;
+      i = end;
+    }
+  }
+  return copies;
 }
 
 /** The spec token an OCR token is a near-miss of (same edit budget as recall). */

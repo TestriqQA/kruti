@@ -16,6 +16,7 @@ import { resolveVisualStyle, resolvePageLayout, PAGE_LAYOUT_IDS, pageLayoutMenuB
 import { iconMenuBlock } from "@/lib/image-icons";
 import {
   clampHeadline,
+  fitHeadline,
   clampSentence,
   clampSubhead,
   clampBodyText,
@@ -487,7 +488,7 @@ function emptySpec(category: ImageCategory, renderer: SpecRenderer, themeId: str
 
 /** A code spec from the model's raw JSON, or null when it has no headline. */
 function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, theme: ImageTheme): ImageSpec | null {
-  const headline = clampHeadline(String(raw.headline ?? ""), 34);
+  const headline = fitHeadline(String(raw.headline ?? ""));
   // As in the design brief: a headline is the only hard requirement - every
   // layout degrades gracefully when the rest is missing.
   if (!headline) return null;
@@ -511,13 +512,78 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
   return normalizeSpecForLayout(spec, category);
 }
 
+/** Everything but letters, digits, the "+" / "#" of C++ and C#, and "~" (see nameTokens). Built at runtime: tsconfig's target rejects a /u literal. */
+const NOT_NAME_CHAR = new RegExp("[^\\p{L}\\p{N}\\p{M}+#~]+", "gu");
+
+/** JavaScript projects whose bare name is an everyday word: "the next query" is not Next.js. */
+const EVERYDAY_JS_NAMES = new Set(["next", "node", "express", "nest", "ember", "backbone", "meteor", "three", "chart", "day", "moment", "solid", "alpine"]);
+/** Other products named with an everyday word, told apart from it only by the capital. */
+const EVERYDAY_NAMES = new Set(["react", "go", "slack", "meta", "notion", "excel", "teams", "word", "swift", "rust", "linear", "zoom", "monday", "r", "c", "buffer", "stripe", "square", "apple", "ray", "spark", "flask", "spring", "make", "loom", "segment"]);
+
+/** Name words, lower case, with "Next.js" / "Next JS" / "NextJS" all read as "next~js". */
+function nameTokens(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/(^|[^a-z0-9])\.net\b/g, "$1 dotnet")
+    .replace(/([a-z0-9])[. ]?js\b/g, "$1~js")
+    .replace(/\+\+/g, "++ ")
+    // A hashtag, or "React+Node": separators here, unlike the tail of C# and C++.
+    .replace(/(^|[^a-z])#+|\+(?=[a-z0-9])/g, "$1 ")
+    .replace(NOT_NAME_CHAR, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+}
+
+/**
+ * Whether the post itself names this brand. The spec prompt also carries the
+ * author's profile, and the model listed products from it - a MongoDB post came
+ * back with Next.js and Node.js logos - so the rule is checked here instead of
+ * trusted. Spacing and the ".js" are free to differ ("VSCode" / "VS Code",
+ * "React" / "React.js"); a name that is also an everyday word needs its
+ * capital. When unsure it says no: a missing logo costs less than a wrong one.
+ */
+function postNames(postText: string, brand: string): boolean {
+  const wanted = nameTokens(brand).join("");
+  const bare = wanted.replace(/~js/g, "");
+  if (!bare) return false;
+  const everydayJs = EVERYDAY_JS_NAMES.has(bare);
+  const tokens = nameTokens(postText);
+  if (!everydayJs && !EVERYDAY_NAMES.has(bare)) return hasRun(tokens.map((t) => t.replace(/~js/g, "")), bare);
+
+  if (hasRun(tokens, `${bare}~js`)) return true;
+  const name = `${bare[0].toUpperCase()}${bare.slice(1)}`;
+  // "Next, add an index" opens a sentence with a capital too, so the JavaScript
+  // names must also follow another word.
+  const before = everydayJs ? "[^.!?:\\s][ ]+" : "(?:^|[^A-Za-z0-9&])";
+  return new RegExp(`${before}${name}(?![A-Za-z0-9&#]|\\+\\+)`, "m").test(postText);
+}
+
+/** Whether neighbouring tokens join up to exactly `target` ("vs" + "code"). */
+function hasRun(tokens: string[], target: string): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    let run = "";
+    for (let j = i; j < tokens.length && run.length < target.length; j++) {
+      run += tokens[j];
+      if (run === target) return true;
+    }
+  }
+  return false;
+}
+
 /** A model spec from the raw JSON, or null when the scene is missing. */
-function clampModelSpec(raw: Record<string, unknown>, category: ImageCategory, theme: ImageTheme, seed: string): ImageSpec | null {
+function clampModelSpec(
+  raw: Record<string, unknown>,
+  category: ImageCategory,
+  theme: ImageTheme,
+  seed: string,
+  postText: string
+): ImageSpec | null {
   const scene = clampScene(raw.scene);
   // The scene is the one thing the image cannot be built without.
   if (scene.length <= 20) return null;
   const style = resolveVisualStyle(category.visualStyle, seed);
-  const headline = clampHeadline(String(raw.headline ?? ""), style.textLoad === "low" ? 30 : 48);
+  const headline = fitHeadline(String(raw.headline ?? ""));
   // A COMPLETE sentence or nothing: half a sentence lettered on a finished
   // graphic reads as a bug (see clampSentence).
   const subheadline = clampSentence(String(raw.subhead ?? raw.subheadline ?? ""), 60);
@@ -539,7 +605,7 @@ function clampModelSpec(raw: Record<string, unknown>, category: ImageCategory, t
     statLine: clampHeadline(String(raw.statLine ?? ""), 10),
     chips,
     labels,
-    brands: clampLabels(raw.brands, 4, 30),
+    brands: clampLabels(raw.brands, 4, 30).filter((b) => postNames(postText, b)),
   };
   spec.requiredText = modelRequiredText(spec);
   return spec;
@@ -594,7 +660,7 @@ function fallbackSpec(
 export function toCodeFallbackSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
   const codeCategory = codeFallbackFor(category);
   const { nodes, icons } = clampNodeSet(spec.labels ?? spec.nodes, [], undefined, 5, 28);
-  const headline = clampHeadline(spec.headline, 34) || clampHeadline(spec.statLine ?? "", 34);
+  const headline = fitHeadline(spec.headline) || fitHeadline(spec.statLine ?? "");
   const codeSpec = normalizeSpecForLayout(
     {
       ...spec,
@@ -742,7 +808,7 @@ export async function getImageSpec(
   const result = await runSpecCall(`ImageSpec:${effective.id}`, prompt, schema, opts, (raw) => {
     const theme = pickTheme(menu, raw.themeId);
     const spec =
-      route === "model" ? clampModelSpec(raw, effective, theme, opts.seed) : clampCodeSpec(raw, effective, theme);
+      route === "model" ? clampModelSpec(raw, effective, theme, opts.seed, `${post.title}\n${post.body}`) : clampCodeSpec(raw, effective, theme);
     return spec ? { spec, theme } : null;
   });
 
@@ -809,7 +875,7 @@ export async function getCarouselSpecPlan(
         // Kept in step: see clampNodeSet. Slides carry no notes.
         const { nodes, icons } = clampNodeSet(s.nodes, s.icons, undefined, 4, 28);
         return {
-          headline: clampHeadline(String(s.headline ?? ""), 34),
+          headline: fitHeadline(String(s.headline ?? "")),
           subheadline: clampSubhead(s.subheadline),
           nodes,
           icons,
