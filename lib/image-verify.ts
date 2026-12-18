@@ -3,6 +3,7 @@ import { IMAGE_SIZE, type RenderedNode } from "@/lib/render-card";
 import type { ImageTheme } from "@/lib/image-themes";
 import type { ImageSpec } from "@/lib/image-spec";
 import { recognizeText, type OcrWord } from "@/lib/ocr";
+import type { BrowserTextBox } from "@/lib/render/browser-client";
 
 /**
  * Image verification - checks a finished image against the SAME ImageSpec it
@@ -168,6 +169,8 @@ function specFieldEntries(spec: ImageSpec): Array<{ field: string; text: string 
   (spec.notes ?? []).forEach((t, i) => add(`notes[${i}]`, t));
   (spec.cards ?? []).forEach((t, i) => add(`cards[${i}]`, t));
   (spec.sideLabels ?? []).forEach((t, i) => add(`sideLabels[${i}]`, t));
+  add("chatWith", spec.chatWith);
+  (spec.messages ?? []).forEach((m, i) => add(`messages[${i}]`, m.text));
   (spec.chips ?? []).forEach((t, i) => add(`chips[${i}]`, t));
   (spec.labels ?? []).forEach((t, i) => add(`labels[${i}]`, t));
   if (spec.chart) {
@@ -198,11 +201,23 @@ interface Rgba {
   a: number;
 }
 
+/** One laid-out text element, whichever renderer drew it. */
 interface TextBox {
-  /** Index into the full node list, for the ancestor walk. */
+  /** Position in the renderer's own list, for the satori ancestor walk. */
   i: number;
-  node: RenderedNode;
+  /** As drawn, for the "was cut to" message. */
+  raw: string;
   norm: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  /** Lazy: only the elements carrying required text are measured. */
+  fontSize: () => number | null;
+  /** Lazy contrast ratio against what is behind it; null = cannot be known. */
+  contrast: () => number | null;
+  /** Renderer-specific failures (browser: overflows its box, clipped, hidden). */
+  problems: string[];
 }
 
 /**
@@ -216,6 +231,97 @@ interface TextBox {
  * Pure and synchronous; a few hundred nodes take well under a millisecond.
  */
 export function verifyCodeRender(nodes: RenderedNode[], spec: ImageSpec, theme: ImageTheme): CodeVerifyResult {
+  if (nodes.length === 0) {
+    return { status: "fail", issues: ["render reported no layout (no nodes)"], failing: [] };
+  }
+  const parent = buildParents(nodes);
+  const texts: TextBox[] = [];
+  nodes.forEach((node, i) => {
+    const raw = typeof node.textContent === "string" ? node.textContent : "";
+    const norm = normalizeText(raw);
+    if (!norm) return;
+    texts.push({
+      i,
+      raw,
+      norm,
+      left: node.left,
+      top: node.top,
+      width: node.width,
+      height: node.height,
+      fontSize: () => inheritedNumber(nodes, parent, i, "fontSize"),
+      contrast: () => contrastAt(nodes, parent, i, theme),
+      problems: [],
+    });
+  });
+  return checkLaidOutText(texts, spec, { width: IMAGE_SIZE, height: IMAGE_SIZE });
+}
+
+/**
+ * Verify a browser render (the image-renderer service's text boxes) with the
+ * same rules as satori, plus what only a real browser can report: text wider
+ * or taller than its own box, text cut off by a clipping ancestor, and
+ * required text that is not visible at all.
+ *
+ * The service gives computed colours and the background chain, so contrast is
+ * worked out here with the same maths; a gradient or picture behind the text
+ * makes it unknown, never a failure.
+ */
+export function verifyBrowserRender(
+  boxes: BrowserTextBox[],
+  spec: ImageSpec,
+  frame: { width: number; height: number }
+): CodeVerifyResult {
+  if (boxes.length === 0) {
+    return { status: "fail", issues: ["render reported no text"], failing: [] };
+  }
+  const texts: TextBox[] = [];
+  boxes.forEach((b, i) => {
+    const raw = typeof b.text === "string" ? b.text : "";
+    const norm = normalizeText(raw);
+    if (!norm) return;
+    const problems: string[] = [];
+    if (b.hidden) problems.push("is not visible");
+    else {
+      if (b.overflows) problems.push("overflows its box");
+      if (b.clipped) problems.push("is cut off");
+    }
+    texts.push({
+      i,
+      raw,
+      norm,
+      left: b.left,
+      top: b.top,
+      width: b.width,
+      height: b.height,
+      fontSize: () => (typeof b.fontSize === "number" && Number.isFinite(b.fontSize) ? b.fontSize : null),
+      contrast: () => browserContrast(b),
+      problems,
+    });
+  });
+  return checkLaidOutText(texts, spec, frame);
+}
+
+function browserContrast(b: BrowserTextBox): number | null {
+  if (b.backgroundImage) return null;
+  const fg = parseColor(b.color);
+  if (!fg) return null;
+  fg.a *= Math.max(0, Math.min(1, b.opacity ?? 1));
+  const layers: Rgba[] = [];
+  for (const raw of b.backgrounds ?? []) {
+    const c = parseColor(raw);
+    if (!c) return null;
+    if (c.a <= 0) continue;
+    layers.push(c);
+    if (c.a >= 1) break;
+  }
+  // Nothing opaque up to <html>: the browser paints the canvas white.
+  let bg: Rgba = { r: 255, g: 255, b: 255, a: 1 };
+  for (let l = layers.length - 1; l >= 0; l--) bg = blend(layers[l], bg);
+  return contrastRatio(blend(fg, bg), bg);
+}
+
+/** The checks both renderers share, over their laid-out text. */
+function checkLaidOutText(texts: TextBox[], spec: ImageSpec, frame: { width: number; height: number }): CodeVerifyResult {
   const issues: string[] = [];
   const failing = new Map<string, { field: string; text: string }>();
   const fieldOf = fieldResolver(spec);
@@ -224,18 +330,6 @@ export function verifyCodeRender(nodes: RenderedNode[], spec: ImageSpec, theme: 
     const field = fieldOf(text, index);
     if (!failing.has(field)) failing.set(field, { field, text });
   };
-
-  if (nodes.length === 0) {
-    return { status: "fail", issues: ["render reported no layout (no nodes)"], failing: [] };
-  }
-
-  const parent = buildParents(nodes);
-  const texts: TextBox[] = [];
-  nodes.forEach((node, i) => {
-    const raw = typeof node.textContent === "string" ? node.textContent : "";
-    const norm = normalizeText(raw);
-    if (norm) texts.push({ i, node, norm });
-  });
 
   // ── 1. Every required string is set, in full ──
   // A string can land in one element (the usual case), inside a longer one
@@ -254,13 +348,7 @@ export function verifyCodeRender(nodes: RenderedNode[], spec: ImageSpec, theme: 
     if (run) return run;
 
     const cut = texts.find((t) => t.norm.length >= 3 && r.startsWith(t.norm) && t.norm.length < r.length);
-    flag(
-      req,
-      idx,
-      cut
-        ? `"${req}" was cut to "${cut.node.textContent?.trim()}"`
-        : `"${req}" is missing from the image`
-    );
+    flag(req, idx, cut ? `"${req}" was cut to "${cut.raw.trim()}"` : `"${req}" is missing from the image`);
     return [];
   });
 
@@ -275,44 +363,49 @@ export function verifyCodeRender(nodes: RenderedNode[], spec: ImageSpec, theme: 
   for (const t of carriers) {
     const idx = reqFor(t);
     const req = spec.requiredText[idx];
-    const n = t.node;
 
-    // ── 2. Inside the frame ──
+    // ── 2. Drawn whole, where the renderer can tell (browser only) ──
+    if (t.problems.length > 0) {
+      flag(req, idx, `"${req}" ${t.problems.join(" and ")}`);
+      continue;
+    }
+
+    // ── 3. Inside the frame ──
     if (
-      n.left < -FRAME_TOLERANCE_PX ||
-      n.top < -FRAME_TOLERANCE_PX ||
-      n.left + n.width > IMAGE_SIZE + FRAME_TOLERANCE_PX ||
-      n.top + n.height > IMAGE_SIZE + FRAME_TOLERANCE_PX
+      t.left < -FRAME_TOLERANCE_PX ||
+      t.top < -FRAME_TOLERANCE_PX ||
+      t.left + t.width > frame.width + FRAME_TOLERANCE_PX ||
+      t.top + t.height > frame.height + FRAME_TOLERANCE_PX
     ) {
       flag(req, idx, `"${req}" runs outside the frame`);
       continue;
     }
 
-    // ── 3. Readable size, and not squeezed below one line ──
-    const fontSize = inheritedNumber(nodes, parent, t.i, "fontSize");
+    // ── 4. Readable size, and not squeezed below one line ──
+    const fontSize = t.fontSize();
     if (fontSize !== null) {
       if (fontSize < MIN_FONT_PX) flag(req, idx, `"${req}" is set at ${Math.round(fontSize)}px (min ${MIN_FONT_PX}px)`);
       // A flex child shrunk below a single line paints its text over whatever
       // follows - the boxes do not overlap, the glyphs do.
-      if (n.height > 0 && n.height < fontSize * 0.9) {
-        flag(req, idx, `"${req}" is squeezed (${Math.round(n.height)}px box for ${Math.round(fontSize)}px type)`);
+      if (t.height > 0 && t.height < fontSize * 0.9) {
+        flag(req, idx, `"${req}" is squeezed (${Math.round(t.height)}px box for ${Math.round(fontSize)}px type)`);
       }
     }
 
-    // ── 4. Contrast against what is actually behind it ──
-    const ratio = contrastAt(nodes, parent, t.i, theme);
+    // ── 5. Contrast against what is actually behind it ──
+    const ratio = t.contrast();
     if (ratio !== null && ratio < MIN_CONTRAST) {
       flag(req, idx, `"${req}" has low contrast (${ratio.toFixed(2)}:1, min ${MIN_CONTRAST}:1)`);
     }
   }
 
-  // ── 5. No two required-text boxes collide ──
+  // ── 6. No two required-text boxes collide ──
   // Only matters where layouts position absolutely (mind map, banner); flex
   // siblings cannot overlap, so this is cheap in practice.
   for (let a = 0; a < carriers.length; a++) {
     for (let b = a + 1; b < carriers.length; b++) {
-      const A = carriers[a].node;
-      const B = carriers[b].node;
+      const A = carriers[a];
+      const B = carriers[b];
       const w = Math.min(A.left + A.width, B.left + B.width) - Math.max(A.left, B.left);
       const h = Math.min(A.top + A.height, B.top + B.height) - Math.max(A.top, B.top);
       if (w > OVERLAP_MIN_PX && h > OVERLAP_MIN_PX) {

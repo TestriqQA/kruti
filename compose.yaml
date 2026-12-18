@@ -40,6 +40,10 @@ services:
       # Keeps the V8 heap inside mem_limit with room left for sharp/satori's
       # native memory, so a spike is a GC pause rather than an OOM kill.
       NODE_OPTIONS: --max-old-space-size=1024
+      # The image-renderer service below. Set here, not in .env, so it arrives
+      # with the service itself; IMAGE_BROWSER_RENDER=off in .env is the kill
+      # switch (browser styles then draw with satori, as before).
+      IMAGE_RENDERER_URL: http://image-renderer:3100
     restart: unless-stopped
     mem_limit: 1536m
     # On a deploy, Next stops accepting connections at SIGTERM and exits as soon
@@ -49,7 +53,8 @@ services:
     # "publishing" except the catch block a SIGKILL never reaches.
     stop_grace_period: 90s
     # default: so the cron service can reach the app. web: so Caddy can.
-    networks: [default, web]
+    # renderer: so the app can reach the image renderer.
+    networks: [default, web, renderer]
     healthcheck:
       test: ["CMD", "node", "docker/healthcheck.mjs"]
       interval: 30s
@@ -81,7 +86,40 @@ services:
       retries: 3
     logging: *logging
 
+  image-renderer:
+    # Headless Chromium that draws the "browser" image styles (see
+    # docker/image-renderer.mjs). Same image as the app, different command.
+    # If it is down, slow or out of memory, the app draws those images with
+    # satori instead - users get the older design, never an error.
+    image: kruti:latest
+    pull_policy: never
+    command: ["node", "docker/image-renderer.mjs"]
+    # No env_file: it needs no secrets, so it gets none.
+    environment:
+      IMAGE_RENDERER_PORT: "3100"
+    depends_on: [kruti]
+    restart: unless-stopped
+    # One render at a time in one browser. Chromium's own processes are reaped
+    # by init, and /dev/shm is where it keeps page memory (64 MB default is
+    # too small and crashes tabs).
+    init: true
+    shm_size: 256m
+    mem_limit: 768m
+    # Only the internal network: no route to the internet and no published
+    # port. The page also refuses every request but our own fonts.
+    networks: [renderer]
+    healthcheck:
+      test: ["CMD", "node", "docker/image-renderer.mjs", "--healthcheck"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging: *logging
+
 networks:
+  renderer:
+    # App <-> image renderer only. internal: no way out to the internet.
+    internal: true
   web:
     # Created once on the box and shared by Caddy and every app.
     external: true

@@ -12,12 +12,13 @@
  * publicly reachable and would let anyone burn CPU rendering images.
  */
 import { notFound } from "next/navigation";
-import { getImageCategory, routeFor } from "@/lib/image-categories";
+import { IMAGE_CATEGORIES, getImageCategory, routeFor } from "@/lib/image-categories";
 import { renderDesignedImage, type DesignBrief } from "@/lib/render-card";
 import { resolveTheme } from "@/lib/image-themes";
 import { specFromFields, toCodeFallbackSpec } from "@/lib/image-spec";
 import { buildModelImagePrompt } from "@/lib/imagen";
-import { renderVerifiedCode } from "@/lib/generation/image-pipeline";
+import { renderVerifiedCode, renderVerifiedStandIn } from "@/lib/generation/image-pipeline";
+import { browserRendererUrl } from "@/lib/render/browser-client";
 import { GUIDE_SAMPLES } from "./guide-samples";
 
 export const dynamic = "force-dynamic";
@@ -390,7 +391,7 @@ export default async function RenderPreviewPage() {
         return {
           ...base,
           src: `data:image/png;base64,${res.buffer.toString("base64")}`,
-          verdict: `verify ${res.verify} after ${res.attempts} attempt${res.attempts === 1 ? "" : "s"}`,
+          verdict: `${res.engine}${res.category.id !== category.id ? ` (as ${res.category.id})` : ""} · verify ${res.verify} after ${res.attempts} attempt${res.attempts === 1 ? "" : "s"}`,
         };
       } catch (err) {
         console.error(`[render-preview] guide sample ${category.id} failed:`, err);
@@ -399,8 +400,65 @@ export default async function RenderPreviewPage() {
     })
   );
 
+  // Every browser style, light and dark, drawn by the browser AND by its satori
+  // stand-in, from the guide sample's spec: the design change and the fallback
+  // a user would get if the image-renderer service were down.
+  const browserOn = browserRendererUrl();
+  const author = { name: "Product Engineering Notes", headline: "Engineering team" };
+  const pairs = await Promise.all(
+    IMAGE_CATEGORIES.filter((c) => c.strategy === "browser").flatMap((category) => {
+      const sample = GUIDE_SAMPLES.find((g) => g.categoryId === category.id);
+      return ["arctic", "midnight"].map(async (themeId) => {
+        const theme = resolveTheme(themeId);
+        const spec = specFromFields(category, theme.id, sample?.fields ?? { headline: category.label });
+        const opts = { author, deadline: Date.now() + 60_000 };
+        const show = (res: Awaited<ReturnType<typeof renderVerifiedCode>>, wanted: "browser" | "satori") =>
+          !res.ok
+            ? { error: `verify ${res.reason}: ${res.issues.join("; ")}` }
+            : res.engine !== wanted
+              ? { error: `browser renderer did not draw it (${browserOn ? "service down or failed - see server log" : "IMAGE_RENDERER_URL not set"})` }
+              : {
+                  src: `data:image/png;base64,${res.buffer.toString("base64")}`,
+                  verdict: `${res.engine}${res.category.id !== category.id ? ` (as ${res.category.id})` : ""} · verify ${res.verify} · ${res.attempts} attempt${res.attempts === 1 ? "" : "s"}`,
+                };
+        const [browser, satori] = await Promise.all([
+          renderVerifiedCode(category, spec, theme, "preview-browser", opts).then((r) => show(r, "browser")),
+          renderVerifiedStandIn(category, spec, theme, "preview-satori", opts).then((r) => show(r, "satori")),
+        ]);
+        return { title: `${category.label} · ${themeId}`, browser, satori };
+      });
+    })
+  );
+
   return (
     <div style={{ padding: 24, fontFamily: "system-ui, sans-serif", background: "#111", color: "#eee" }}>
+      <h2 style={{ fontSize: 16, marginBottom: 4 }}>Browser renderer vs satori stand-in</h2>
+      <p style={{ fontSize: 12, color: "#aaa", marginBottom: 12 }}>
+        {browserOn ? `Image-renderer service: ${browserOn}` : "IMAGE_RENDERER_URL is not set: only the satori side can draw."} Left:
+        what users get. Right: what they get when the service is off or down.
+      </p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(620px, 1fr))", gap: 20, marginBottom: 32 }}>
+        {pairs.map((p, i) => (
+          <div key={i} style={{ border: "1px solid #333", borderRadius: 8, padding: 10 }}>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>{p.title}</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              {[p.browser, p.satori].map((side, j) => (
+                <div key={j}>
+                  {"src" in side && side.src ? (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={side.src} alt={p.title} style={{ width: "100%", display: "block", borderRadius: 4 }} />
+                      <div style={{ fontSize: 11, marginTop: 6, color: "#4ade80" }}>{side.verdict}</div>
+                    </>
+                  ) : (
+                    <pre style={{ color: "#f87171", fontSize: 11, whiteSpace: "pre-wrap" }}>{"error" in side ? side.error : ""}</pre>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
       <h2 style={{ fontSize: 16, marginBottom: 4 }}>Guide samples</h2>
       <p style={{ fontSize: 12, color: "#aaa", marginBottom: 12 }}>
         The image-engine plan&apos;s five reference outputs. Code styles go through the real renderer and verifier; AI

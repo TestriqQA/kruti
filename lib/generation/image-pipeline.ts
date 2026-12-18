@@ -10,9 +10,12 @@ import {
   getImageSpec,
   normalizeSpecForLayout,
   toCodeFallbackSpec,
+  toSatoriSpec,
   type ImageSpec,
 } from "@/lib/image-spec";
-import { verifyCodeRender, verifyModelImage } from "@/lib/image-verify";
+import { verifyBrowserRender, verifyCodeRender, verifyModelImage } from "@/lib/image-verify";
+import { browserRendererAvailable, renderHtmlInBrowser } from "@/lib/render/browser-client";
+import { buildBrowserHtml, hasBrowserTemplate } from "@/lib/render/templates";
 import { warmUpOcr } from "@/lib/ocr";
 import { clampHeadline } from "@/lib/image-brief";
 import { promptField } from "@/lib/preview-tools";
@@ -24,8 +27,10 @@ import type { StreamEvent } from "@/lib/ndjson";
  * One verified image, start to finish (server-only).
  *
  *   route (routeFor, via getImageSpec) -> ImageSpec (Flash-Lite, JSON schema)
- *   -> render (model: Gemini image / code: satori)
- *   -> verify against the SAME spec (model: sharp + OCR / code: satori nodes)
+ *   -> render (model: Gemini image / code: headless browser for "browser"
+ *      styles, satori for the rest and as the browser's stand-in)
+ *   -> verify against the SAME spec (model: sharp + OCR / code: laid-out text
+ *      boxes from satori or the browser)
  *   -> retry (model: redraw with fix notes / code: tighten the spec)
  *   -> AI final fallback: the mapped code style, verified the same way
  *   -> upload ONLY the buffer that passed.
@@ -66,6 +71,14 @@ export function aiImageExpectedMs(): number {
 }
 /** Satori + sharp measured ~260ms a render; 1.5s covers a cold font load and a busy box. */
 export const CODE_RENDER_EXPECTED_MS = 1_500;
+/**
+ * One image-renderer round trip: ~0.1s warm and ~0.6s with a browser launch on
+ * a laptop. 3s covers a cold start on the box and one render queued ahead.
+ * A browser attempt starts only when this AND the satori stand-in still fit.
+ */
+const BROWSER_RENDER_EXPECTED_MS = 3_000;
+/** The most one browser attempt may take before the stand-in takes over. */
+const BROWSER_RENDER_TIMEOUT_MS = 12_000;
 /** sharp checks + OCR (8s budget, up to three passes, inside verifyModelImage) on a warm worker. */
 const MODEL_VERIFY_EXPECTED_MS = 8_500;
 /** OCR budget passed to verifyModelImage - same as its own default. Most images use one ~0.7s pass. */
@@ -154,7 +167,16 @@ export type ProducedImage =
     };
 
 type CodeRenderResult =
-  | { ok: true; buffer: Buffer; spec: ImageSpec; attempts: number; verify: "pass" | "skipped" }
+  | {
+      ok: true;
+      buffer: Buffer;
+      spec: ImageSpec;
+      /** The style actually drawn: a browser style's satori stand-in when the browser lost. */
+      category: ImageCategory;
+      engine: "browser" | "satori";
+      attempts: number;
+      verify: "pass" | "skipped";
+    }
   | { ok: false; reason: "failed" | "time"; attempts: number; issues: string[] };
 
 // ─── Entry point ─────────────────────────────────────────────────────────────
@@ -214,7 +236,7 @@ export async function produceVerifiedImage(input: ProduceImageInput): Promise<Pr
     });
     if (signal?.aborted) return cancelledResult(res.attempts, spec);
     if (!res.ok) return codeFailure(res);
-    return storeResult("code", post.id, pngOf(res.buffer), res.spec, specCategory, theme, res.verify, res.attempts);
+    return storeResult("code", post.id, pngOf(res.buffer), res.spec, res.category, theme, res.verify, res.attempts);
   }
 
   return runModelRoute(input, spec, specCategory, theme, emit);
@@ -314,7 +336,7 @@ async function runModelRoute(
     post.id,
     pngOf(res.buffer),
     res.spec,
-    fallback.category,
+    res.category,
     theme,
     res.verify,
     attempts + res.attempts,
@@ -327,10 +349,16 @@ async function runModelRoute(
 // ─── Code route (also the carousel's per-slide path) ─────────────────────────
 
 /**
- * Render a code spec, verify the laid-out nodes, and on failure TIGHTEN the
- * spec and render again. A plain re-render would fail identically - satori is
- * deterministic - so each retry shortens or drops exactly the strings the
- * verifier named. Returns the passing buffer, never uploads.
+ * Render a code spec, verify the laid-out text, and on failure TIGHTEN the
+ * spec and render again. A plain re-render would fail identically - both
+ * renderers are deterministic - so each retry shortens or drops exactly the
+ * strings the verifier named. Returns the passing buffer, never uploads.
+ *
+ * A "browser" style goes to the image-renderer service first. When the service
+ * is off, down, out of time or cannot pass verification, the style's satori
+ * stand-in draws the ORIGINAL spec (its own layout, or toSatoriSpec's
+ * conversion), with the same tightening. Events say renderer "code" either way;
+ * only the logs name the engine.
  */
 export async function renderVerifiedCode(
   category: ImageCategory,
@@ -348,6 +376,137 @@ export async function renderVerifiedCode(
     /** The caller already announced this render (the model fallback's "retry"). */
     announced?: boolean;
   }
+): Promise<CodeRenderResult> {
+  const emit = opts.onStage ?? (() => {});
+  let offset = opts.attemptOffset ?? 0;
+  let announced = !!opts.announced;
+  let drawn = category;
+  let current = spec;
+
+  if (category.strategy === "browser") {
+    if (hasBrowserTemplate(category) && browserRendererAvailable()) {
+      const res = await renderVerifiedBrowser(category, spec, theme, postId, { ...opts, attemptOffset: offset, announced });
+      if (res.ok) return res;
+      if (res.cancelled) return { ok: false, reason: "failed", attempts: res.attempts, issues: ["Cancelled"] };
+      console.warn(`[ImagePipeline] ${postId} browser render (${category.id}) gave up - satori stand-in: ${res.issues.join("; ")}`);
+      if (res.attempts > 0) {
+        // The browser already announced a render, so the stand-in's is a retry.
+        const why = res.verifyFailed ? res.issues[0] ?? "layout check failed" : "the browser renderer was unavailable";
+        emit({ status: "retry", renderer: "code", reason: `${why} - using the backup layout`, attempt: offset + res.attempts + 1 });
+        offset += res.attempts;
+        announced = true;
+      }
+    }
+    ({ spec: current, category: drawn } = toSatoriSpec(spec, category));
+  }
+
+  const res = await renderVerifiedSatori(drawn, current, theme, postId, { ...opts, attemptOffset: offset, announced });
+  // Attempts count both engines, so the events and the caller's total agree.
+  const browserAttempts = offset - (opts.attemptOffset ?? 0);
+  return { ...res, attempts: res.attempts + browserAttempts };
+}
+
+type CodeRenderOpts = Parameters<typeof renderVerifiedCode>[4];
+
+/**
+ * What a browser style looks like when the browser cannot draw it: its satori
+ * stand-in, verified the same way. Production reaches this through
+ * renderVerifiedCode; /render-preview calls it to show both side by side.
+ */
+export async function renderVerifiedStandIn(
+  category: ImageCategory,
+  spec: ImageSpec,
+  theme: ImageTheme,
+  postId: string,
+  opts: CodeRenderOpts
+): Promise<CodeRenderResult> {
+  const target = category.strategy === "browser" ? toSatoriSpec(spec, category) : { spec, category };
+  return renderVerifiedSatori(target.category, target.spec, theme, postId, opts);
+}
+
+/**
+ * The browser half of renderVerifiedCode: render in the image-renderer
+ * service, verify its text boxes, tighten and retry. Never throws; reports
+ * whether it gave up because verification kept failing (worth telling the
+ * user) or because the service could not render (silent hand-over).
+ */
+async function renderVerifiedBrowser(
+  category: ImageCategory,
+  spec: ImageSpec,
+  theme: ImageTheme,
+  postId: string,
+  opts: CodeRenderOpts
+): Promise<
+  | Extract<CodeRenderResult, { ok: true }>
+  | { ok: false; cancelled: boolean; verifyFailed: boolean; attempts: number; issues: string[] }
+> {
+  const emit = opts.onStage ?? (() => {});
+  const offset = opts.attemptOffset ?? 0;
+  let current = spec;
+  let attempts = 0;
+  let issues: string[] = [];
+  let verifyFailed = false;
+  /** Announced at the start of the next round, once it is sure to run. */
+  let retryReason = "";
+  const giveUp = (why: string) => ({ ok: false as const, cancelled: false, verifyFailed, attempts, issues: issues.length > 0 ? issues : [why] });
+
+  for (let round = 1; round <= CODE_MAX_ATTEMPTS; round++) {
+    if (opts.signal?.aborted) return { ok: false, cancelled: true, verifyFailed, attempts, issues: ["Cancelled"] };
+    // What the browser may use: everything but the satori stand-in and the save.
+    const left = opts.deadline - Date.now() - CODE_RENDER_EXPECTED_MS - SAVE_RESERVE_MS;
+    if (left < BROWSER_RENDER_EXPECTED_MS) return giveUp("not enough time left for the browser");
+
+    if (round === 1 && !opts.announced) {
+      emit({ status: "rendering", category: category.label, headline: current.headline || current.bodyText || "", renderer: "code", attempt: offset + 1 });
+    } else if (retryReason) {
+      emit({ status: "retry", renderer: "code", reason: retryReason, attempt: offset + attempts + 1 });
+    }
+
+    attempts++;
+    let rendered: Awaited<ReturnType<typeof renderHtmlInBrowser>>;
+    try {
+      const page = buildBrowserHtml(category, { spec: current, theme, author: opts.author });
+      rendered = await renderHtmlInBrowser(page, category.canvas, {
+        timeoutMs: Math.min(BROWSER_RENDER_TIMEOUT_MS, left),
+        signal: opts.signal,
+      });
+    } catch (err) {
+      if (opts.signal?.aborted) return { ok: false, cancelled: true, verifyFailed, attempts, issues: ["Cancelled"] };
+      return giveUp(`the browser renderer failed: ${(err as Error).message}`);
+    }
+
+    emit({ status: "verifying", renderer: "code", attempt: offset + attempts });
+    let verdict: ReturnType<typeof verifyBrowserRender>;
+    try {
+      verdict = verifyBrowserRender(rendered.texts, current, category.canvas);
+    } catch (err) {
+      // Same rule as satori: a checker bug is not the image's fault.
+      console.error(`[ImagePipeline] ${postId} browser verify threw - delivering unverified:`, (err as Error).message);
+      return { ok: true, buffer: rendered.buffer, spec: current, category, engine: "browser", attempts, verify: "skipped" };
+    }
+    if (verdict.status === "pass") {
+      console.log(`[ImagePipeline] ${postId} browser render (${category.id}) passed in ${rendered.ms}ms, round ${round}`);
+      return { ok: true, buffer: rendered.buffer, spec: current, category, engine: "browser", attempts, verify: "pass" };
+    }
+
+    issues = verdict.issues;
+    verifyFailed = true;
+    console.warn(`[ImagePipeline] ${postId} browser render (${category.id}) round ${round} failed: ${issues.join("; ")}`);
+    const tighter = tightenSpec(current, category, verdict.failing, round);
+    if (!tighter) break;
+    current = tighter;
+    retryReason = issues[0] ?? "layout check failed";
+  }
+  return giveUp("layout check failed");
+}
+
+/** The satori half of renderVerifiedCode (the whole of it before the browser renderer). */
+async function renderVerifiedSatori(
+  category: ImageCategory,
+  spec: ImageSpec,
+  theme: ImageTheme,
+  postId: string,
+  opts: CodeRenderOpts
 ): Promise<CodeRenderResult> {
   const emit = opts.onStage ?? (() => {});
   const offset = opts.attemptOffset ?? 0;
@@ -391,10 +550,10 @@ export async function renderVerifiedCode(
       // A checker bug is not the image's fault: deliver and log, the same
       // rule as an OCR that could not run.
       console.error(`[ImagePipeline] ${postId} code verify threw - delivering unverified:`, (err as Error).message);
-      return { ok: true, buffer: rendered.buffer, spec: current, attempts, verify: "skipped" };
+      return { ok: true, buffer: rendered.buffer, spec: current, category, engine: "satori", attempts, verify: "skipped" };
     }
     if (verdict.status === "pass") {
-      return { ok: true, buffer: rendered.buffer, spec: current, attempts, verify: "pass" };
+      return { ok: true, buffer: rendered.buffer, spec: current, category, engine: "satori", attempts, verify: "pass" };
     }
 
     issues = verdict.issues;
@@ -448,7 +607,9 @@ export function tightenSpec(
     notes: [...spec.notes],
     cards: [...spec.cards],
     chart: spec.chart ? { ...spec.chart, points: spec.chart.points.map((p) => ({ ...p })) } : undefined,
+    messages: spec.messages ? spec.messages.map((m) => ({ ...m })) : undefined,
   };
+  const dropMessages = new Set<number>();
   const dropNodes = new Set<number>();
   const dropCards = new Set<number>();
   const dropPoints = new Set<number>();
@@ -470,6 +631,11 @@ export function tightenSpec(
       if (s.chart) s.chart = { ...s.chart, note: undefined };
       continue;
     }
+    if (field === "chatWith") {
+      // The window then reads "Chat": a role is a nicety, the messages are the content.
+      s.chatWith = "";
+      continue;
+    }
     // "chart.points[i].label" -> "points[i].label", the same shape as the lists.
     const m = INDEXED.exec(field.startsWith("chart.") ? field.slice("chart.".length) : field);
     if (!m) continue; // requiredText[i]: unmapped, handled by the frame-level fallback below
@@ -486,6 +652,11 @@ export function tightenSpec(
       const shorter = round === 1 ? shorten(s.cards[i] ?? "") : null;
       if (shorter) s.cards[i] = shorter;
       else dropCards.add(i);
+    } else if (list === "messages" && s.messages) {
+      const m = s.messages[i];
+      const shorter = m && round === 1 ? shorten(m.text) : null;
+      if (m && shorter) s.messages[i] = { ...m, text: shorter };
+      else dropMessages.add(i);
     } else if (list === "sideLabels") {
       // Both or neither (clampSideLabels): the layout falls back to BEFORE / AFTER.
       s.sideLabels = undefined;
@@ -508,6 +679,11 @@ export function tightenSpec(
   for (const i of Array.from(dropCards).sort((a, b) => b - a)) {
     if (i < s.cards.length) s.cards.splice(i, 1);
   }
+  if (s.messages && dropMessages.size > 0) {
+    const kept = s.messages.filter((_, i) => !dropMessages.has(i));
+    // Fewer than two lines is not a conversation: an empty window under the headline.
+    s.messages = kept.length >= 2 ? kept : [];
+  }
   if (s.chart && dropPoints.size > 0) {
     const points = s.chart.points.filter((_, i) => !dropPoints.has(i));
     // A chart needs two points to compare; with fewer the layout shows the headline alone.
@@ -520,6 +696,7 @@ export function tightenSpec(
     // important content instead.
     const t: ImageSpec = { ...next, nodes: [...next.nodes], icons: [...next.icons], notes: [...next.notes], cards: [...next.cards] };
     if (t.subheadline) t.subheadline = "";
+    else if ((t.messages?.length ?? 0) > 2) t.messages = t.messages!.slice(0, -1);
     else if (t.nodes.length > 2) {
       t.nodes.pop();
       if (t.icons.length > t.nodes.length) t.icons.length = t.nodes.length;
@@ -538,8 +715,9 @@ function sameContent(a: ImageSpec, b: ImageSpec): boolean {
     a.headline === b.headline &&
     a.subheadline === b.subheadline &&
     a.bodyText === b.bodyText &&
-    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null]) ===
-      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null])
+    (a.chatWith ?? "") === (b.chatWith ?? "") &&
+    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null, a.messages ?? []]) ===
+      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null, b.messages ?? []])
   );
 }
 

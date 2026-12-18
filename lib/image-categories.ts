@@ -63,11 +63,12 @@ export interface ImageCategory {
    *               is on (routeFor()). Only styles that need a picture (photo,
    *               cartoon, illustration) and have no honest code layout.
    *   "satori"  - lib/render-card.tsx, $0, deterministic.
-   *   "browser" - a trusted HTML template rendered by headless Chromium, with
-   *               the satori layout as its fallback.
+   *   "browser" - a trusted HTML template (lib/render/templates) rendered by
+   *               headless Chromium in the image-renderer service. Its satori
+   *               stand-in draws it when the browser cannot: its own satori
+   *               layout, or SATORI_STYLE_FOR's style when it has none.
    *   "photo"   - the user's own uploaded photo, framed by a code template.
-   * "browser" and "photo" are reserved: no style uses them until their
-   * renderers exist (image-engine plan, Phases B and E).
+   *               Reserved: no style uses it until Phase E of the image-engine plan.
    */
   strategy: RenderStrategy;
   /**
@@ -288,7 +289,8 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   },
   {
     id: "social-screenshot",
-    strategy: "satori",
+    strategy: "browser",
+    templateVersion: 2,
     paletteFamilies: ["neutral", "cool"],
     label: "Social Media Screenshot",
     group: GROUP_CARD,
@@ -298,6 +300,19 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "A believable single social-post card - avatar, handle, body, meta row - reproducing the post's key line verbatim, correctly spelled, never a garbled fake.",
     imageDirection:
       "a convincing screenshot of one social post - X, LinkedIn or a Reddit thread: real UI chrome, an avatar circle, a handle row, a like and reply row, correct corner radii and spacing. It should look captured from a phone, not drawn.",
+  },
+  {
+    id: "chat-mockup",
+    strategy: "browser",
+    paletteFamilies: ["cool", "neutral"],
+    label: "Chat Conversation Mockup",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "device-mockup",
+    briefGuidance:
+      "A short chat exchange (2 to 5 messages) between the author and a role - a recruiter, a client, a manager, a new hire - that lands the post's point in its last message. For posts built on a conversation, a question someone asked, or a reply that changed things.",
+    imageDirection:
+      "a generic messaging window with alternating speech bubbles under a bold headline: one side neutral, the author's side in the accent colour, no app logo or real person's name.",
   },
   {
     id: "ui-mockup",
@@ -429,10 +444,11 @@ export function isResolvableImageStyle(raw: string | null | undefined): boolean 
 }
 
 /**
- * The styles the code renderer (lib/render-card.tsx) draws well - exactly the
- * entries with renderer "code". These are drawn on the server by satori, $0 per
- * image. The other seven (renderer "model") go to the Gemini image model while
- * the AI route is on (routeFor()); with it off, only these nine are offered.
+ * The styles satori (lib/render-card.tsx) has a layout for, $0 per image. Every
+ * "satori" style, plus the "browser" styles whose stand-in is their own satori
+ * layout. The seven "gemini" styles go to the Gemini image model while the AI
+ * route is on (routeFor()); a browser style with no layout here (chat-mockup)
+ * is drawn by its SATORI_STYLE_FOR style when the browser cannot.
  *
  * Each id maps to its own layout in render-card's Layout():
  *   infographic         -> Infographic (icon tiles)
@@ -477,6 +493,15 @@ const CODE_STYLE_FOR: Record<string, string> = {
 };
 
 /**
+ * Browser styles with no satori layout of their own, mapped to the satori
+ * style that carries the same post when the browser renderer is off or fails.
+ * The spec is converted by toSatoriSpec() (lib/image-spec.ts).
+ */
+const SATORI_STYLE_FOR: Record<string, string> = {
+  "chat-mockup": "social-screenshot",
+};
+
+/**
  * The registry's rules, checked once when this module loads. Every rule below
  * once failed silently somewhere - a missing default crashed lookups, a model
  * style without a code stand-in fell to the default layout - so a broken edit
@@ -492,10 +517,23 @@ function registryProblems(): string[] {
   for (const c of IMAGE_CATEGORIES) {
     // Persisted in Post.imageStyle and matched by canonicalId(): lower-case words joined by "-".
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(c.id)) problems.push(`style id "${c.id}" is not kebab-case`);
-    const drawnByCode = c.strategy !== "gemini";
-    if (drawnByCode !== codeIds.has(c.id)) problems.push(`"${c.id}": strategy ${c.strategy} disagrees with CODE_RENDER_STYLE_IDS`);
-    if (!drawnByCode && !codeIds.has(CODE_STYLE_FOR[c.id] ?? "")) problems.push(`"${c.id}" has no code style to fall back on`);
+    if (c.strategy === "photo") problems.push(`"${c.id}": the photo strategy has no renderer yet`);
+    if (c.strategy === "satori" && !codeIds.has(c.id)) problems.push(`"${c.id}" is a satori style missing from CODE_RENDER_STYLE_IDS`);
+    if (c.strategy === "gemini") {
+      if (codeIds.has(c.id)) problems.push(`"${c.id}" is a gemini style listed in CODE_RENDER_STYLE_IDS`);
+      if (!codeIds.has(CODE_STYLE_FOR[c.id] ?? "")) problems.push(`"${c.id}" has no code style to fall back on`);
+    }
+    if (c.strategy === "browser") {
+      // Exactly one stand-in: its own satori layout, or a mapped one.
+      const own = codeIds.has(c.id);
+      const mapped = SATORI_STYLE_FOR[c.id];
+      if (own === !!mapped) problems.push(`"${c.id}" needs exactly one satori stand-in (own layout or SATORI_STYLE_FOR)`);
+      if (mapped && !codeIds.has(mapped)) problems.push(`"${c.id}" falls back to "${mapped}", which has no satori layout`);
+    }
     if (c.templateVersion < 1 || c.variants < 1) problems.push(`"${c.id}": templateVersion and variants start at 1`);
+  }
+  for (const id of Object.keys(SATORI_STYLE_FOR)) {
+    if (getStrategy(id) !== "browser") problems.push(`SATORI_STYLE_FOR maps "${id}", which is not a browser style`);
   }
   for (const id of CODE_RENDER_STYLE_IDS) if (!known.has(id)) problems.push(`CODE_RENDER_STYLE_IDS names unknown "${id}"`);
   for (const id of Object.keys(CODE_STYLE_FOR)) {
@@ -535,6 +573,35 @@ export function isAiImageRouteEnabled(): boolean {
   return !(flag === "off" || flag === "0" || flag === "false");
 }
 
+/**
+ * Whether "browser" styles may use the image-renderer service. Needs
+ * IMAGE_RENDERER_URL (set by compose.yaml on the box; unset on Vercel and in a
+ * plain `npm run dev`), and IMAGE_BROWSER_RENDER=off|0|false is the kill
+ * switch. Off = every browser style is drawn by its satori stand-in and the
+ * styles with no satori layout of their own are not offered. Server-only in
+ * effect, like isAiImageRouteEnabled().
+ */
+export function isBrowserRenderEnabled(): boolean {
+  if (typeof process === "undefined" || !process.env) return false;
+  if (!(process.env.IMAGE_RENDERER_URL || "").trim()) return false;
+  const flag = (process.env.IMAGE_BROWSER_RENDER ?? "").trim().toLowerCase();
+  return !(flag === "off" || flag === "0" || flag === "false");
+}
+
+/** A style that only the browser can draw: browser strategy, no satori layout of its own. */
+function needsBrowser(id: string): boolean {
+  return id in SATORI_STYLE_FOR;
+}
+
+/**
+ * The satori style that draws a category when the browser cannot. A browser
+ * style with its own satori layout, and every satori style, is its own.
+ */
+export function satoriStandInFor(category: ImageCategory): ImageCategory {
+  const mapped = SATORI_STYLE_FOR[category.id];
+  return mapped ? getImageCategory(mapped) : category;
+}
+
 /** Which renderer draws this category right now (kill switch applied). */
 export function routeFor(category: ImageCategory): "model" | "code" {
   return category.renderer === "model" && isAiImageRouteEnabled() ? "model" : "code";
@@ -551,7 +618,10 @@ export function usesCodeRender(category: ImageCategory): boolean {
  */
 export function codeFallbackFor(category: ImageCategory): ImageCategory {
   const mapped = CODE_STYLE_FOR[category.id];
-  return mapped ? getImageCategory(mapped) : category;
+  if (mapped) return getImageCategory(mapped);
+  // A browser-only style with the browser off is written for its satori
+  // stand-in from the start, so the spec asks only for what will be drawn.
+  return needsBrowser(category.id) && !isBrowserRenderEnabled() ? satoriStandInFor(category) : category;
 }
 
 /** Look up a style, mapping legacy ids forward, else the safe default. */
@@ -576,14 +646,15 @@ export function resolveImageCategory(id: string | null | undefined): ImageCatego
 }
 
 /**
- * The style ids the posts model may choose from right now: all 16 with the AI
- * route on, only the 9 code-renderable ones with it off. Single source for the
- * taxonomy block, the prompt's id list and clampImageStyle().
+ * The style ids the posts model may choose from right now: the gemini styles
+ * only with the AI route on, the browser-only styles only with the browser
+ * renderer on, everything else always. Single source for the taxonomy block,
+ * the prompt's id list and clampImageStyle().
  */
 export function offeredImageStyleIds(): string[] {
-  return isAiImageRouteEnabled()
-    ? IMAGE_CATEGORIES.map((c) => c.id)
-    : [...CODE_RENDER_STYLE_IDS];
+  const ai = isAiImageRouteEnabled();
+  const browser = isBrowserRenderEnabled();
+  return IMAGE_CATEGORIES.filter((c) => (c.strategy === "gemini" ? ai : needsBrowser(c.id) ? browser : true)).map((c) => c.id);
 }
 
 /**
@@ -593,8 +664,9 @@ export function offeredImageStyleIds(): string[] {
  */
 export function clampImageStyle(raw: unknown): string {
   const id = canonicalId(raw as string) ?? DEFAULT_IMAGE_CATEGORY;
-  if (isAiImageRouteEnabled()) return id;
-  return CODE_STYLE_FOR[id] ?? id;
+  if (!isAiImageRouteEnabled() && CODE_STYLE_FOR[id]) return CODE_STYLE_FOR[id];
+  if (!isBrowserRenderEnabled() && SATORI_STYLE_FOR[id]) return SATORI_STYLE_FOR[id];
+  return id;
 }
 
 export function getImageCategoryLabel(id: string | null | undefined): string {
@@ -615,8 +687,8 @@ export function getImageCategoryColor(id: string | null | undefined): string {
 
 /**
  * Grouped "- id: guidance" block injected into the posts prompt so flash can
- * choose. Offers exactly offeredImageStyleIds() - all 16 with the AI route on,
- * the 9 code-renderable ones with it off.
+ * choose. Offers exactly offeredImageStyleIds() (AI route and browser renderer
+ * applied).
  */
 export function imageStyleTaxonomyBlock(): string {
   const offered = new Set(offeredImageStyleIds());
