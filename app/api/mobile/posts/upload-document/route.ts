@@ -2,7 +2,7 @@
  * POST /api/mobile/posts/upload-document  (multipart/form-data)
  * Fields: postId, document (a PDF file)
  *
- * Uploads a PDF to Blob storage and saves it on the post as documentUrl +
+ * Uploads a PDF to file storage and saves it on the post as documentUrl +
  * documentName. The post then publishes to LinkedIn as a document/carousel
  * post (swipeable PDF), same as LinkedIn's native document posts.
  *
@@ -10,7 +10,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { put } from "@vercel/blob";
+import { putFile } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 
@@ -54,10 +54,11 @@ export async function POST(req: NextRequest) {
       );
 
     const safeName = (file.name || "document.pdf").replace(/[^\w.\-]+/g, "_");
-    const blob = await put(`documents/doc-${postId}-${Date.now()}.pdf`, file, {
-      access: "public",
-      contentType: "application/pdf",
-    });
+    const blob = await putFile(
+      `documents/doc-${postId}-${Date.now()}.pdf`,
+      file,
+      "application/pdf",
+    );
 
     await prisma.post.update({
       where: { id: postId },

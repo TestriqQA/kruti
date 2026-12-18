@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { put } from "@vercel/blob";
+import { putFile } from "@/lib/storage";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   SUPPORT_BLOB_PREFIX,
@@ -69,10 +69,10 @@ export async function POST(req: NextRequest) {
     // Same hardening the document upload uses on user-supplied names.
     const safeName = file.name.replace(/[^\w.\-]+/g, "_").slice(0, 120) || "screenshot.png";
 
-    const blob = await put(
+    const blob = await putFile(
       `${SUPPORT_BLOB_PREFIX}${session.user.id}-${Date.now()}-${safeName}`,
       file,
-      { access: "public", contentType: file.type }
+      file.type
     );
 
     return NextResponse.json({ url: blob.url, name: safeName, size: file.size });

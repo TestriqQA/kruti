@@ -19,7 +19,7 @@ export default function PrivacyPolicyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 15, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 17, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -250,9 +250,14 @@ export default function PrivacyPolicyPage() {
             the contents of the message we send you.
           </li>
           <li>
-            <strong>Vercel Inc.:</strong> Hosting and file storage. Every generated image, uploaded
-            document and support screenshot is stored with Vercel, and our application and server
-            logs run on their platform.
+            <strong>Amazon Web Services (AWS):</strong> Hosting and file storage. Our application
+            and server logs run on their servers in Mumbai, India, and generated images, uploaded
+            documents and support screenshots are being moved to their storage in the same region.
+          </li>
+          <li>
+            <strong>Vercel Inc.:</strong> File storage, domain name service and the mobile app&rsquo;s
+            server. Until the move to AWS is finished, generated images, uploaded documents and
+            support screenshots may be stored with Vercel, with AWS, or with both.
           </li>
           <li>
             <strong>Supabase:</strong> Managed PostgreSQL hosting for our database, which holds
@@ -332,7 +337,8 @@ export default function PrivacyPolicyPage() {
             and the deletion cascades through all related records &mdash; including the LinkedIn
             tokens held against your account. We also delete the files themselves: generated
             images, carousel frames, uploaded documents and support screenshots are removed from
-            our file storage as part of the same operation.
+            our file storage as part of the same operation. A file deleted from our AWS storage can
+            be recovered by us for about a week, to undo mistakes, and is then gone for good.
           </li>
           <li>
             <strong>Payment records:</strong> Razorpay may retain transaction records in accordance

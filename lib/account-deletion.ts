@@ -1,6 +1,6 @@
-import { del } from "@vercel/blob";
 import { parseImageHistory } from "@/lib/image-history";
 import { prisma } from "@/lib/prisma";
+import { deleteFile, isOurFile } from "@/lib/storage";
 import { parseAttachments } from "@/lib/support";
 
 /**
@@ -92,9 +92,9 @@ async function collectBlobUrls(userId: string): Promise<string[]> {
     }
   }
 
-  // Only files in our own blob store, never an arbitrary URL that happened to be
+  // Only files in our own storage, never an arbitrary URL that happened to be
   // stored in one of these columns.
-  return Array.from(urls).filter((u) => u.includes(".public.blob.vercel-storage.com"));
+  return Array.from(urls).filter(isOurFile);
 }
 
 export async function eraseUserCompletely(userId: string): Promise<ErasureResult> {
@@ -110,7 +110,7 @@ export async function eraseUserCompletely(userId: string): Promise<ErasureResult
   let blobsFailed = 0;
   for (const url of urls) {
     try {
-      await del(url);
+      await deleteFile(url);
       blobsDeleted++;
     } catch (err) {
       blobsFailed++;
