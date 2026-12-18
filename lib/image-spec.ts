@@ -8,6 +8,7 @@ import {
 import {
   routeFor,
   codeFallbackFor,
+  satoriStandInFor,
   getImageCategory,
   type ImageCategory,
 } from "@/lib/image-categories";
@@ -46,6 +47,12 @@ import type { ChartSpec, DesignBrief } from "@/lib/render-card";
  */
 
 export type SpecRenderer = "model" | "code";
+
+/** One chat line (chat-mockup). "me" is the author. */
+export interface ChatMessage {
+  from: "them" | "me";
+  text: string;
+}
 export type AccentTarget = "headline" | "nodes" | "cards" | "chart" | "none";
 
 export interface ColorUsage {
@@ -94,6 +101,10 @@ export interface ImageSpec extends DesignBrief {
   heroIcon: string;
   chart?: ChartSpec;
   sideLabels?: [string, string];
+  /** chat-mockup: who the author is talking to, as a role ("Recruiter"). */
+  chatWith?: string;
+  /** chat-mockup: the exchange, in order. */
+  messages?: ChatMessage[];
 
   // ── Model route: art direction ──
   /** 45-80 word composition for the image model. */
@@ -211,6 +222,7 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
     bodyText: false,
     chart: false,
     sideLabels: false,
+    messages: false,
   };
   switch (category.id) {
     case "infographic":
@@ -228,6 +240,8 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
     case "quote-card":
     case "social-screenshot":
       return { ...none, bodyText: true };
+    case "chat-mockup":
+      return { ...none, messages: true };
     default:
       // A future code style without an entry here still gets the common
       // shape every node layout handles.
@@ -320,6 +334,19 @@ export function imageSpecSchema(category: ImageCategory, route: SpecRenderer, me
     };
   }
   if (f.sideLabels) properties.sideLabels = { type: "array", items: STR, minItems: 2, maxItems: 2 };
+  if (f.messages) {
+    properties.chatWith = STR;
+    properties.messages = {
+      type: "array",
+      minItems: 2,
+      maxItems: MAX_CHAT_MESSAGES,
+      items: {
+        type: "object",
+        properties: { from: { type: "string", enum: ["them", "me"] }, text: STR },
+        required: ["from", "text"],
+      },
+    };
+  }
   if (f.cards) properties.cards = STR_LIST(4);
   properties.heroIcon = STR;
   Object.assign(properties, commonProperties(menuIds, "code"));
@@ -390,6 +417,8 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     cards: f.cards ? spec.cards : [],
     chart: f.chart ? spec.chart : undefined,
     sideLabels: f.sideLabels ? spec.sideLabels : undefined,
+    chatWith: f.messages ? spec.chatWith : undefined,
+    messages: f.messages ? spec.messages : undefined,
   };
 
   if (NODE_LAYOUTS.has(category.id) && s.nodes.length === 0) {
@@ -420,6 +449,8 @@ function codeRequiredText(s: ImageSpec, category: ImageCategory): string[] {
   out.push(...s.notes.filter(Boolean));
   out.push(...s.cards);
   if (s.sideLabels) out.push(...s.sideLabels);
+  if (s.chatWith) out.push(s.chatWith);
+  for (const m of s.messages ?? []) out.push(m.text);
   if (s.chart) {
     for (const p of s.chart.points) out.push(p.label, p.display);
     if (s.chart.note) out.push(s.chart.note);
@@ -518,8 +549,35 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
     heroIcon: clampHeadline(String(raw.heroIcon ?? ""), 24),
     chart: clampChart(raw.chart),
     sideLabels: clampSideLabels(raw.sideLabels),
+    chatWith: clampHeadline(String(raw.chatWith ?? ""), 24),
+    messages: clampMessages(raw.messages),
   };
   return normalizeSpecForLayout(spec, category);
+}
+
+const MAX_CHAT_MESSAGES = 5;
+const MAX_CHAT_MESSAGE_CHARS = 90;
+
+/**
+ * A chat of 2 to 5 lines, each cut to whole words at 90 characters, empty and
+ * repeated lines dropped. Fewer than two is not a conversation: [] and the
+ * template draws the headline over an empty window - verify still passes on
+ * what IS drawn, and the tightening never has to invent a line.
+ */
+export function clampMessages(raw: unknown): ChatMessage[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatMessage[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length === MAX_CHAT_MESSAGES) break;
+    const r = (item && typeof item === "object" ? item : {}) as { from?: unknown; text?: unknown };
+    const text = clampHeadline(String(r.text ?? ""), MAX_CHAT_MESSAGE_CHARS);
+    const key = text.toLowerCase();
+    if (!text || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ from: r.from === "me" ? "me" : "them", text });
+  }
+  return out.length >= 2 ? out : [];
 }
 
 /** Everything but letters, digits, the "+" / "#" of C++ and C#, and "~" (see nameTokens). Built at runtime: tsconfig's target rejects a /u literal. */
@@ -716,6 +774,30 @@ export function toCodeFallbackSpec(spec: ImageSpec, category: ImageCategory): { 
   return { spec: codeSpec, category: codeCategory };
 }
 
+/**
+ * The satori version of a browser-drawn spec, for when the browser renderer is
+ * off, down, or could not pass verification. A style with its own satori
+ * layout keeps its spec; chat-mockup becomes a social card carrying the line
+ * that lands the point (the author's last message, else the last one).
+ */
+export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
+  const target = satoriStandInFor(category);
+  if (target.id === category.id) return { spec: normalizeSpecForLayout(spec, category), category };
+  const messages = spec.messages ?? [];
+  const landing = [...messages].reverse().find((m) => m.from === "me") ?? messages[messages.length - 1];
+  const converted = normalizeSpecForLayout(
+    {
+      ...spec,
+      categoryId: target.id,
+      bodyText: clampBodyText(landing?.text ?? ""),
+      chatWith: undefined,
+      messages: undefined,
+    },
+    target
+  );
+  return { spec: converted, category: target };
+}
+
 /** Post.imagePrompt summary - the words actually set, as describeDesignBrief does. */
 export function describeImageSpec(spec: ImageSpec): string {
   const category = getImageCategory(spec.categoryId);
@@ -729,6 +811,7 @@ export function describeImageSpec(spec: ImageSpec): string {
   const chips = spec.renderer === "model" ? spec.chips ?? [] : spec.cards;
   if (chips.length > 0) parts.push(`| chips: ${chips.join(", ")}`);
   if (spec.sideLabels) parts.push(`| sides: ${spec.sideLabels.join(" vs ")}`);
+  if (spec.messages?.length) parts.push(`| chat with ${spec.chatWith || "someone"}: ${spec.messages.map((m) => `${m.from}: ${m.text}`).join(" / ")}`);
   if (spec.chart) parts.push(`| ${spec.chart.kind} chart: ${spec.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);
   if (spec.layout) parts.push(`| layout: ${spec.layout}`);
   parts.push(`| theme: ${spec.themeId}`);

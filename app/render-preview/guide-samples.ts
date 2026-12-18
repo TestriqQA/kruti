@@ -54,8 +54,16 @@ export const GUIDE_SAMPLES: GuideSample[] = [
     title: "C. Chat screenshot",
     categoryId: "chat-mockup",
     themeId: "arctic",
-    pending: "Needs the chat-mockup style, which arrives with the browser renderer (Phase B).",
-    fields: {},
+    fields: {
+      headline: "The Question That Changed My Reviews",
+      chatWith: "New Teammate",
+      messages: [
+        { from: "them", text: "Why do you ask why on every pull request?" },
+        { from: "me", text: "Because the code shows what changed, not why it had to." },
+        { from: "them", text: "So the description matters more than the diff?" },
+        { from: "me", text: "For the next person reading it, yes. Every time." },
+      ],
+    },
   },
   {
     title: "D. 3D-inspired character illustration",

@@ -575,6 +575,8 @@ const DESIGN_FIELD_GUIDE = {
   - "kind": "line" ONLY for one measure over time, points in time order; "donut" ONLY for percentages of one whole (a single percentage, or shares that add up to 100 or less); otherwise "bar".
   - "note": the context or source of the figures as the post states it, at most 70 characters, or "".
   - If the post contains no figure at all, return "chart": null and put the single most important claim in "bodyText".`,
+  chatWith: `- "chatWith": who the author is talking to, as a ROLE in 1 to 3 words, at most 24 characters, Title Case ("Recruiter", "New Client", "My Manager", "Junior Dev"). Never a person's name, a company or a brand.`,
+  messages: `- "messages": the chat itself, 2 to 5 messages in order. Each is {"from": "them" | "me", "text": ...}; "me" is the author. Each text one short, natural chat line from the post's own content, at most 90 characters, sentence case, no hashtags. The exchange builds to the post's point, landing it in the LAST message. Never invent facts, figures or names the post does not state.`,
   sideLabels: `- "sideLabels": EXACTLY 2 short labels naming the two sides the way THIS post frames them, same order as "nodes" - e.g. ["Before", "After"], ["Myth", "Fact"], ["Old Way", "New Way"], ["Problem", "Fix"], ["Amateur", "Pro"]. Each 1 to 2 words, at most 12 characters, the two different from each other.`,
 } as const;
 
@@ -994,6 +996,8 @@ export interface ImageSpecFieldSet {
   bodyText: boolean;
   chart: boolean;
   sideLabels: boolean;
+  /** chat-mockup: chatWith + messages. */
+  messages: boolean;
 }
 
 export interface ImageSpecPromptInput {
@@ -1124,6 +1128,8 @@ RULES:
       ? `${DESIGN_FIELD_GUIDE.chart}\n  - In this response, "no figure" means "chart": { "kind": "bar", "points": [] } rather than null.`
       : "",
     fields.sideLabels ? DESIGN_FIELD_GUIDE.sideLabels : "",
+    fields.messages ? DESIGN_FIELD_GUIDE.chatWith : "",
+    fields.messages ? DESIGN_FIELD_GUIDE.messages : "",
   ]
     .filter(Boolean)
     .join("\n");

@@ -1,0 +1,41 @@
+import { IMAGE_CATEGORIES, type ImageCategory } from "@/lib/image-categories";
+import { renderDocument } from "@/lib/render/document";
+import { socialPost } from "@/lib/render/templates/social-post";
+import { chat } from "@/lib/render/templates/chat";
+import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templates/types";
+
+/**
+ * The browser renderer's templates, one per "browser" strategy style.
+ *
+ * Server-only in practice (the pipeline and /render-preview import it), but
+ * free of server imports, like the registry it reads.
+ */
+const TEMPLATES: Record<string, BrowserTemplate> = {
+  "social-screenshot": socialPost,
+  "chat-mockup": chat,
+};
+
+// Checked once at load, like the registry's own rules: a browser style with no
+// template would always fall back to satori, which looks like a working style
+// that silently never uses its design.
+{
+  const missing = IMAGE_CATEGORIES.filter((c) => c.strategy === "browser" && !TEMPLATES[c.id]).map((c) => c.id);
+  const stray = Object.keys(TEMPLATES).filter((id) => IMAGE_CATEGORIES.find((c) => c.id === id)?.strategy !== "browser");
+  if (missing.length > 0 || stray.length > 0) {
+    throw new Error(
+      `Browser templates out of step with the registry: missing ${missing.join(", ") || "none"}; not browser styles ${stray.join(", ") || "none"}`
+    );
+  }
+}
+
+export function hasBrowserTemplate(category: ImageCategory): boolean {
+  return category.strategy === "browser" && !!TEMPLATES[category.id];
+}
+
+/** The complete HTML page for one image, every spec string escaped. */
+export function buildBrowserHtml(category: ImageCategory, input: Omit<BrowserTemplateInput, "canvas">): string {
+  const template = TEMPLATES[category.id];
+  if (!template) throw new Error(`no browser template for "${category.id}"`);
+  const { css, body } = template({ ...input, canvas: category.canvas });
+  return renderDocument({ width: category.canvas.width, height: category.canvas.height, theme: input.theme, css, body });
+}
