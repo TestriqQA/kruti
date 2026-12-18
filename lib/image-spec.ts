@@ -56,10 +56,19 @@ export interface ColorUsage {
 }
 
 /**
+ * Version of the ImageSpec shape. Bump it when a field changes meaning or a
+ * required field is added, so a spec written by older code can be recognised
+ * (logs, fixtures, anything that ever stores one) instead of misread.
+ */
+export const IMAGE_SPEC_SCHEMA_VERSION = 1;
+
+/**
  * A superset of render-card's DesignBrief (so the code renderer accepts it as
  * is) and imagen's ArtBriefInput (so the model prompt builder does too).
  */
 export interface ImageSpec extends DesignBrief {
+  /** IMAGE_SPEC_SCHEMA_VERSION at the time the spec was built. Set by code. */
+  schemaVersion: number;
   /** Who draws it. Set by code (routeFor), never by the model. */
   renderer: SpecRenderer;
   /**
@@ -469,6 +478,7 @@ function defaultAlignment(category: ImageCategory): "left" | "center" {
 
 function emptySpec(category: ImageCategory, renderer: SpecRenderer, themeId: string): ImageSpec {
   return {
+    schemaVersion: IMAGE_SPEC_SCHEMA_VERSION,
     renderer,
     categoryId: category.id,
     themeId,
@@ -607,6 +617,29 @@ function clampModelSpec(
     labels,
     brands: clampLabels(raw.brands, 4, 30).filter((b) => postNames(postText, b)),
   };
+  spec.requiredText = modelRequiredText(spec);
+  return spec;
+}
+
+/**
+ * A complete spec from hand-written fields, for fixed dev fixtures
+ * (/render-preview) that exercise the real renderer and verifier without a
+ * model call. A code spec is finished as a parsed one is (normalizeSpecForLayout);
+ * a model spec only gets its computed requiredText - none of clampModelSpec's
+ * clamps run, so keep fixture text within them. Production specs always come
+ * from getImageSpec / getCarouselSpecPlan.
+ */
+export function specFromFields(category: ImageCategory, themeId: string, fields: Partial<ImageSpec>): ImageSpec {
+  const route: SpecRenderer = category.renderer;
+  const spec: ImageSpec = {
+    ...emptySpec(category, route, themeId),
+    ...fields,
+    schemaVersion: IMAGE_SPEC_SCHEMA_VERSION,
+    renderer: route,
+    categoryId: category.id,
+    themeId,
+  };
+  if (route === "code") return normalizeSpecForLayout(spec, category);
   spec.requiredText = modelRequiredText(spec);
   return spec;
 }
