@@ -1,8 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
-import { put } from "@vercel/blob";
 import type { ImageCategory } from "@/lib/image-categories";
 import { renderDesignedImage, type DesignBrief, type RenderOptions } from "@/lib/render-card";
 import type { ImageSpec, ColorUsage } from "@/lib/image-spec";
+import { putFile } from "@/lib/storage";
 import { resolveVisualStyle, resolvePageLayout } from "@/lib/image-styles";
 import { assignTheme, assignThemeFrom, type ImageTheme } from "@/lib/image-themes";
 import {
@@ -530,11 +530,12 @@ export async function storeImageBuffer(
       ? `post-${postId}${slideTag}${drawTag}-${Date.now()}.${buf.ext}`
       : // A code render is always PNG, whatever the caller passed.
         `card-${postId}${slideTag}${drawTag}-${Date.now()}.png`;
-  const blob = await put(`generated/${filename}`, buf.buffer, {
-    access: "public",
-    contentType: kind === "model" ? buf.contentType : "image/png",
-  });
-  return blob.url;
+  const { url } = await putFile(
+    `generated/${filename}`,
+    buf.buffer,
+    kind === "model" ? buf.contentType : "image/png"
+  );
+  return url;
 }
 
 /**

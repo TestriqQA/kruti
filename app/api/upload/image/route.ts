@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { put } from "@vercel/blob";
+import { putFile } from "@/lib/storage";
 import { appendImageHistory } from "@/lib/image-history";
 
 export async function POST(req: NextRequest) {
@@ -49,13 +49,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Generate unique filename and upload to Vercel Blob
-    const ext = file.name.split(".").pop() || "png";
+    // Generate unique filename and upload it. The extension is cleaned
+    // because it comes from the user's file name and ends up in the stored path.
+    const ext = (file.name.split(".").pop() ?? "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "png";
     const filename = `upload-${postId}-${Date.now()}.${ext}`;
-    const blob = await put(`uploads/${filename}`, file, {
-      access: "public",
-      contentType: file.type,
-    });
+    const blob = await putFile(`uploads/${filename}`, file, file.type);
 
     // Update the post with the new image URL (and keep it in the reusable history)
     await prisma.post.update({

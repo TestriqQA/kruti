@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { put } from "@vercel/blob";
+import { putFile } from "@/lib/storage";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
@@ -72,10 +72,10 @@ export async function POST(req: NextRequest) {
     // Same hardening the document upload uses on user-supplied names.
     const safeName = file.name.replace(/[^\w.\-]+/g, "_").slice(0, 120) || "screenshot.png";
 
-    const blob = await put(
+    const blob = await putFile(
       `${SUPPORT_BLOB_PREFIX}${userId}-${Date.now()}-${safeName}`,
       file,
-      { access: "public", contentType: file.type },
+      file.type,
     );
 
     // "type" is in the response because the app shows a per-file icon before

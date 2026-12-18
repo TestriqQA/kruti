@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { put } from "@vercel/blob";
+import { putFile } from "@/lib/storage";
 import { cropOnePixelBorder } from "@/lib/image-edit";
 import { replaceImageHistoryGroup } from "@/lib/image-history";
 
@@ -17,8 +17,8 @@ async function cropAndReupload(url: string, postId: string, idx: number): Promis
   const input = Buffer.from(await res.arrayBuffer());
   const { buffer, ext, contentType } = await cropOnePixelBorder(input);
   const filename = `cropped-${postId}-${idx}-${Date.now()}.${ext}`;
-  const blob = await put(`generated/${filename}`, buffer, { access: "public", contentType });
-  return blob.url;
+  const { url: stored } = await putFile(`generated/${filename}`, buffer, contentType);
+  return stored;
 }
 
 export async function POST(req: NextRequest) {

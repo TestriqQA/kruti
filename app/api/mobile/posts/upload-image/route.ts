@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { put } from "@vercel/blob";
+import { putFile } from "@/lib/storage";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { appendImageHistory } from "@/lib/image-history";
@@ -84,10 +84,11 @@ export async function POST(req: NextRequest) {
     }
 
     const ext = (file.name.split(".").pop() ?? "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "png";
-    const blob = await put(`uploads/upload-${post.id}-${Date.now()}.${ext}`, file, {
-      access: "public",
-      contentType: file.type,
-    });
+    const blob = await putFile(
+      `uploads/upload-${post.id}-${Date.now()}.${ext}`,
+      file,
+      file.type,
+    );
 
     await prisma.post.update({
       where: { id: post.id },

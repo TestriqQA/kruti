@@ -127,8 +127,9 @@ COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 
 # Box runtime helpers. The cron service runs this same image with
 # docker/cron-runner.mjs, which reads its schedules from vercel.json - so both
-# have to be in the image. healthcheck.mjs is the probe below.
-COPY --from=builder --chown=nextjs:nodejs /app/docker/cron-runner.mjs /app/docker/healthcheck.mjs /app/docker/ocr-check.mjs ./docker/
+# have to be in the image. healthcheck.mjs is the probe below. storage-migrate.mjs
+# is run by hand for the move from Vercel Blob to S3.
+COPY --from=builder --chown=nextjs:nodejs /app/docker/cron-runner.mjs /app/docker/healthcheck.mjs /app/docker/ocr-check.mjs /app/docker/storage-migrate.mjs ./docker/
 COPY --from=builder --chown=nextjs:nodejs /app/vercel.json ./vercel.json
 
 USER nextjs
@@ -136,6 +137,10 @@ USER nextjs
 # Start the OCR worker once from the files this image actually ships. At run
 # time a missing file only shows up as "text check skipped" in the logs.
 RUN node docker/ocr-check.mjs
+
+# lib/storage.ts loads the S3 client on the first S3 call, so a copy the tracer
+# missed would surface as a failed upload instead of a failed build.
+RUN node -e "require('@aws-sdk/client-s3')"
 
 EXPOSE 3000
 
