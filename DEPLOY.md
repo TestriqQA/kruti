@@ -208,9 +208,13 @@ migrate() { docker compose run --rm --no-deps -T -u "$(id -u)" -v ~/kruti-storag
 
 **Switch — ek hi din me, isi kram me:**
 
-0. Jab tak Vercel wali copy rollback ke liye rakhi hai: usme bhi yahi code, paancho `S3_*` aur
-   `STORAGE_PROVIDER=s3` ho, aur redeploy. Warna "DNS wapas Vercel" karne pe images nahi dikhengi.
-1. `.env` me paancho `S3_*` (live bucket) aur `STORAGE_PROVIDER=s3`. `IMAGE_CLEANUP_ENABLED` khaali.
+0. Jab tak Vercel wali copy rollback ke liye rakhi hai: usme bhi yahi code ho (`main` redeploy).
+   Wahan S3 ki values **nahi** — Vercel ke paas S3 ki ijazat nahi hai. Us waqt bhi S3 ki images
+   dikhengi aur nayi Blob me jayengi; bas S3 ki files wahan se mitengi nahi, to rollback chhota rakho.
+1. `.env` me `S3_BUCKET`, `S3_REGION=ap-south-1`, `S3_PUBLIC_BASE_URL=https://media.kruti.io` aur
+   `STORAGE_PROVIDER=s3`. **Koi key nahi** — box ka IAM role ijazat deta hai (EC2 metadata hop
+   limit 2, taaki container tak pahunche). `IMAGE_CLEANUP_ENABLED` khaali.
+   Pehli upload pe log: `docker compose logs kruti | grep "\[Storage\]"` → `via the default AWS credentials`.
 2. Ek nayi image banao: address `https://media.kruti.io/...` ho, aur purani images bhi dikhein.
 3. `migrate status`
 4. `migrate copy --out /out` (sirf ginti), phir `migrate copy --out /out --apply`
@@ -230,7 +234,7 @@ nahi chalta jab tak har file naye address pe na khule. Blob se kuch nahi mitta.
 | `links` se pehle | `STORAGE_PROVIDER=blob` |
 | `links` ke baad | `migrate undo-links --out /out --apply`, phir `STORAGE_PROVIDER=blob` |
 
-Dono me `S3_*` values **lagi rehne do** — switch ke baad bani files sirf S3 me hai. Is feature se
+Dono me `S3_*` values aur box ka role **lage rehne do** — switch ke baad bani files sirf S3 me hai. Is feature se
 purani Docker image (ya purane Vercel deploy) pe wapas mat jao: wo `media.kruti.io` ki images
 nahi dikhata.
 

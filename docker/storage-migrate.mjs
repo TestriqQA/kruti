@@ -85,16 +85,21 @@ const storeId = token.split("_")[3];
 if (!storeId) die("BLOB_READ_WRITE_TOKEN does not look like a Blob token");
 const OLD_BASE = `https://${storeId.toLowerCase()}.public.blob.vercel-storage.com`;
 
+function keysIfAny() {
+  const id = process.env.S3_ACCESS_KEY_ID?.trim();
+  const secret = process.env.S3_SECRET_ACCESS_KEY?.trim();
+  if (!id !== !secret) die("set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither (IAM role)");
+  return id ? { credentials: { accessKeyId: id, secretAccessKey: secret } } : {};
+}
+
 const { PrismaClient } = require("@prisma/client");
 const { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } =
   require("@aws-sdk/client-s3");
 const prisma = new PrismaClient();
 const s3 = new S3Client({
   region: env("S3_REGION"),
-  credentials: {
-    accessKeyId: env("S3_ACCESS_KEY_ID"),
-    secretAccessKey: env("S3_SECRET_ACCESS_KEY"),
-  },
+  // Same rule as lib/storage.ts: no keys on the box, the IAM role gives access.
+  ...keysIfAny(),
   // Without throwOnRequestTimeout the SDK only logs a warning and keeps waiting.
   requestHandler: { connectionTimeout: 5_000, requestTimeout: 120_000, throwOnRequestTimeout: true },
 });
