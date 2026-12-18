@@ -47,30 +47,40 @@ export function storageProvider(): StorageProvider {
 interface S3Config {
   bucket: string;
   region: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+  /** Null means no keys: the SDK finds credentials itself (the box's IAM role). */
+  keys: { accessKeyId: string; secretAccessKey: string } | null;
   /** "https://media.kruti.io" - scheme and host only, no trailing slash. */
   publicBaseUrl: string;
 }
 
-// Own names, not AWS_*: Vercel sets AWS_REGION to wherever the function runs, and
-// the SDK's default lookup would fall back to the box's instance role when a key
-// is missing instead of failing.
-const S3_VARS = [
-  "S3_BUCKET",
-  "S3_REGION",
-  "S3_ACCESS_KEY_ID",
-  "S3_SECRET_ACCESS_KEY",
-  "S3_PUBLIC_BASE_URL",
-] as const;
+// Own names, not AWS_*: Vercel sets AWS_REGION to wherever the function runs.
+const S3_VARS = ["S3_BUCKET", "S3_REGION", "S3_PUBLIC_BASE_URL"] as const;
+
+/**
+ * Keys are OPTIONAL. On the AWS box there are none: the box's IAM role gives
+ * access, and the SDK picks it up from the instance metadata by itself (for a
+ * container that needs the instance's metadata hop limit at 2). On a laptop the
+ * SDK reads a signed-in AWS profile (AWS_PROFILE, e.g. an SSO login) the same
+ * way. Keys here are only a last resort, and then both are needed.
+ */
+const S3_KEY_VARS = ["S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] as const;
 
 /** The S3 settings, or null when this deployment has none (or only some). */
 function s3Config(): S3Config | null {
-  const [bucket, region, accessKeyId, secretAccessKey, base] = S3_VARS.map(
-    (name) => process.env[name]?.trim() ?? ""
-  );
-  if (!bucket || !region || !accessKeyId || !secretAccessKey || !base) return null;
-  return { bucket, region, accessKeyId, secretAccessKey, publicBaseUrl: base.replace(/\/+$/, "") };
+  const [bucket, region, base] = S3_VARS.map((name) => process.env[name]?.trim() ?? "");
+  if (!bucket || !region || !base) return null;
+  const [accessKeyId, secretAccessKey] = S3_KEY_VARS.map((name) => process.env[name]?.trim() ?? "");
+  return {
+    bucket,
+    region,
+    keys: accessKeyId && secretAccessKey ? { accessKeyId, secretAccessKey } : null,
+    publicBaseUrl: base.replace(/\/+$/, ""),
+  };
+}
+
+/** One key without the other is a mistake, not a request for the role. */
+function halfKeys(): boolean {
+  return S3_KEY_VARS.filter((name) => process.env[name]?.trim()).length === 1;
 }
 
 function requireS3Config(): S3Config {
@@ -78,6 +88,9 @@ function requireS3Config(): S3Config {
   if (!config) {
     const missing = S3_VARS.filter((name) => !process.env[name]?.trim());
     throw new Error(`S3 storage is not fully configured. Missing: ${missing.join(", ")}`);
+  }
+  if (halfKeys()) {
+    throw new Error("Set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither (IAM role)");
   }
   // This goes into every saved address. A missing scheme or an extra path would
   // save links that do not open and that isOurFile() does not recognise.
@@ -94,14 +107,24 @@ function requireS3Config(): S3Config {
 let _s3: Promise<{ sdk: typeof import("@aws-sdk/client-s3"); client: S3Client }> | null = null;
 function s3(config: S3Config) {
   if (!_s3) {
+    if (halfKeys()) {
+      return Promise.reject(
+        new Error("Set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither (IAM role)")
+      );
+    }
+    // Once per process, and never a secret: which bucket, and where access comes from.
+    console.log(
+      `[Storage] S3 bucket ${config.bucket} (${config.region}) via ${
+        config.keys ? "access keys" : "the default AWS credentials (IAM role / AWS profile)"
+      }`
+    );
     _s3 = import("@aws-sdk/client-s3").then((sdk) => ({
       sdk,
       client: new sdk.S3Client({
         region: config.region,
-        credentials: {
-          accessKeyId: config.accessKeyId,
-          secretAccessKey: config.secretAccessKey,
-        },
+        // Omitted = the SDK's own lookup: environment, AWS profile, then the
+        // instance role.
+        ...(config.keys ? { credentials: config.keys } : {}),
         // A stalled connection must fail, so the caller can refund or report it:
         // nothing on the box ends a request that hangs. Without throwOnRequestTimeout
         // the SDK only logs a warning and keeps waiting.
