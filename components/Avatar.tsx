@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useImageFallback } from "@/hooks/useImageFallback";
 import { cn } from "@/lib/utils";
 
 /**
@@ -24,10 +24,8 @@ export default function Avatar({
   className?: string;
   fallbackClassName?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-
-  // Reset the error state if the URL changes (e.g. after a profile refresh).
-  useEffect(() => setFailed(false), [src]);
+  // Per URL, so a refreshed profile picture gets a fresh try.
+  const { failed, ref, onError } = useImageFallback(src);
 
   const initial = (name?.trim()?.charAt(0) ?? "U").toUpperCase();
   const dims = { width: size, height: size };
@@ -41,7 +39,8 @@ export default function Avatar({
         width={size}
         height={size}
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
+        ref={ref}
+        onError={onError}
         className={cn("rounded-full object-cover flex-shrink-0", className)}
         style={dims}
       />
