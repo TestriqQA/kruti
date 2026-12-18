@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useImageFallback } from "@/hooks/useImageFallback";
 import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +21,7 @@ export default function PostImage({
   src,
   alt = "",
   className,
+  fallbackClassName,
   iconClassName = "w-5 h-5",
   label,
   loading,
@@ -29,17 +30,19 @@ export default function PostImage({
   src?: string | null;
   alt?: string;
   className?: string;
+  /**
+   * Extra classes for the fallback tile only. For an <img> sized by its content
+   * (max-h, no width), the tile has no content and would collapse to nothing.
+   */
+  fallbackClassName?: string;
   iconClassName?: string;
   /** Optional caption, for surfaces big enough to show it. */
   label?: string;
   loading?: "lazy" | "eager";
   title?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-
-  // Reset when the URL changes (carousel prev/next, history restore) so one dead
-  // slide does not poison every slide shown after it.
-  useEffect(() => setFailed(false), [src]);
+  // Per URL, so one dead slide does not poison every slide shown after it.
+  const { failed, ref, onError } = useImageFallback(src);
 
   if (src && !failed) {
     return (
@@ -49,7 +52,8 @@ export default function PostImage({
         alt={alt}
         loading={loading}
         title={title}
-        onError={() => setFailed(true)}
+        ref={ref}
+        onError={onError}
         className={className}
       />
     );
@@ -59,7 +63,8 @@ export default function PostImage({
     <div
       className={cn(
         "flex flex-col items-center justify-center gap-1 bg-card-muted text-text-3",
-        className
+        className,
+        fallbackClassName
       )}
       role="img"
       aria-label="Image no longer available"
