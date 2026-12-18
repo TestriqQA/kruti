@@ -12,9 +12,13 @@
  * publicly reachable and would let anyone burn CPU rendering images.
  */
 import { notFound } from "next/navigation";
-import { getImageCategory } from "@/lib/image-categories";
+import { getImageCategory, routeFor } from "@/lib/image-categories";
 import { renderDesignedImage, type DesignBrief } from "@/lib/render-card";
 import { resolveTheme } from "@/lib/image-themes";
+import { specFromFields, toCodeFallbackSpec } from "@/lib/image-spec";
+import { buildModelImagePrompt } from "@/lib/imagen";
+import { renderVerifiedCode } from "@/lib/generation/image-pipeline";
+import { GUIDE_SAMPLES } from "./guide-samples";
 
 export const dynamic = "force-dynamic";
 
@@ -353,8 +357,76 @@ export default async function RenderPreviewPage() {
 
   const failed = results.filter((r) => r.error).length;
 
+  // The guide's five reference outputs, drawn the production way: a code spec
+  // through renderVerifiedCode (renderer + verifier, nothing uploaded), a model
+  // spec only as the prompt it would send - no image model call, no cost.
+  const guide = await Promise.all(
+    GUIDE_SAMPLES.map(async (g) => {
+      // A pending sample names a style that does not exist yet, so it must not
+      // go through getImageCategory(), which would quietly map it to another.
+      if (g.pending) return { title: g.title, meta: `${g.categoryId} · not built yet`, note: g.pending };
+      const styled = getImageCategory(g.categoryId);
+      const size =
+        styled.strategy === "gemini" ? "size from IMAGE_SIZE" : `${styled.canvas.width}×${styled.canvas.height}`;
+      const base = {
+        title: g.title,
+        meta: `${styled.id} · ${styled.strategy} · template v${styled.templateVersion} · ${size}`,
+      };
+      const theme = resolveTheme(g.themeId);
+      const styledSpec = specFromFields(styled, theme.id, g.fields);
+      if (routeFor(styled) === "model") {
+        return { ...base, prompt: buildModelImagePrompt(styledSpec, styled, theme) };
+      }
+      // AI route off (IMAGE_AI_ROUTE / no key): show what production draws
+      // instead - the mapped code style - not a prompt nothing would send.
+      const { spec, category } =
+        styled.renderer === "model" ? toCodeFallbackSpec(styledSpec, styled) : { spec: styledSpec, category: styled };
+      try {
+        const res = await renderVerifiedCode(category, spec, theme, "guide-sample", {
+          author: { name: "Product Engineering Notes", headline: "Engineering team" },
+          deadline: Date.now() + 60_000,
+        });
+        if (!res.ok) return { ...base, error: `verify ${res.reason}: ${res.issues.join("; ")}` };
+        return {
+          ...base,
+          src: `data:image/png;base64,${res.buffer.toString("base64")}`,
+          verdict: `verify ${res.verify} after ${res.attempts} attempt${res.attempts === 1 ? "" : "s"}`,
+        };
+      } catch (err) {
+        console.error(`[render-preview] guide sample ${category.id} failed:`, err);
+        return { ...base, error: (err as Error).message };
+      }
+    })
+  );
+
   return (
     <div style={{ padding: 24, fontFamily: "system-ui, sans-serif", background: "#111", color: "#eee" }}>
+      <h2 style={{ fontSize: 16, marginBottom: 4 }}>Guide samples</h2>
+      <p style={{ fontSize: 12, color: "#aaa", marginBottom: 12 }}>
+        The image-engine plan&apos;s five reference outputs. Code styles go through the real renderer and verifier; AI
+        styles show the prompt they would send.
+      </p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 20, marginBottom: 32 }}>
+        {guide.map((g, i) => (
+          <div key={i} style={{ border: "1px solid #333", borderRadius: 8, padding: 10 }}>
+            <div style={{ fontSize: 13, marginBottom: 2 }}>{g.title}</div>
+            <div style={{ fontSize: 11, marginBottom: 6, color: "#888" }}>{g.meta}</div>
+            {"src" in g && g.src ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={g.src} alt={g.title} style={{ width: "100%", display: "block", borderRadius: 4 }} />
+                <div style={{ fontSize: 11, marginTop: 6, color: "#4ade80" }}>{g.verdict}</div>
+              </>
+            ) : "prompt" in g ? (
+              <pre style={{ fontSize: 11, whiteSpace: "pre-wrap", color: "#ccc", maxHeight: 360, overflow: "auto" }}>{g.prompt}</pre>
+            ) : "note" in g ? (
+              <p style={{ fontSize: 12, color: "#fbbf24" }}>{g.note}</p>
+            ) : (
+              <pre style={{ color: "#f87171", fontSize: 11, whiteSpace: "pre-wrap" }}>{"error" in g ? g.error : ""}</pre>
+            )}
+          </div>
+        ))}
+      </div>
       <h1 style={{ fontSize: 20, marginBottom: 4 }}>Render preview</h1>
       <p style={{ fontSize: 13, color: failed ? "#f87171" : "#4ade80", marginBottom: 20 }}>
         {results.length - failed}/{results.length} rendered

@@ -57,15 +57,57 @@ export interface ImageCategory {
   /** True = a representative scene with people, never a fabricated portrait. */
   personal?: boolean;
   /**
-   * Who draws this style when the AI route is on (see routeFor()):
-   *   "model" - the Gemini image model, from an ImageSpec. Only styles that need
-   *             a picture (photo, cartoon, illustration) and have no honest code
-   *             layout of their own.
-   *   "code"  - satori (lib/render-card.tsx), $0, deterministic.
-   * Set per entry, never inferred, so adding a style forces the decision.
+   * How this style is drawn. Set per entry, never inferred, so adding a style
+   * forces the decision:
+   *   "gemini"  - the Gemini image model, from an ImageSpec, while the AI route
+   *               is on (routeFor()). Only styles that need a picture (photo,
+   *               cartoon, illustration) and have no honest code layout.
+   *   "satori"  - lib/render-card.tsx, $0, deterministic.
+   *   "browser" - a trusted HTML template rendered by headless Chromium, with
+   *               the satori layout as its fallback.
+   *   "photo"   - the user's own uploaded photo, framed by a code template.
+   * "browser" and "photo" are reserved: no style uses them until their
+   * renderers exist (image-engine plan, Phases B and E).
+   */
+  strategy: RenderStrategy;
+  /**
+   * The older two-way split, derived from `strategy` (gemini = "model", every
+   * other strategy = "code"). Kept because routing, the spec and the events
+   * all speak it; it is never written by hand.
    */
   renderer: "model" | "code";
+  /**
+   * Bumped whenever the style's drawn design changes on purpose, so a change
+   * in its output can be told apart from an accidental one.
+   */
+  templateVersion: number;
+  /** Distinct layouts this style can draw (1 = one fixed layout today). */
+  variants: number;
+  /**
+   * Output size of the code-drawn image, in pixels: the 1080 square for every
+   * style today. A gemini style is drawn at resolveImageSize() (IMAGE_SIZE,
+   * 2K by default) instead; this is only its size when it falls back to code.
+   */
+  canvas: ImageCanvas;
 }
+
+export type RenderStrategy = "gemini" | "satori" | "browser" | "photo";
+
+export interface ImageCanvas {
+  width: number;
+  height: number;
+}
+
+/**
+ * The size every code-drawn image is today: render-card's IMAGE_SIZE. Square
+ * like the Gemini call's 1:1 aspect ratio. A second canvas is added alongside
+ * this, never by changing it - the verifiers and the saved images assume square.
+ */
+export const SQUARE_CANVAS: Readonly<ImageCanvas> = Object.freeze({ width: 1080, height: 1080 });
+
+/** What an entry in IMAGE_CATEGORY_DEFS spells out; the rest is derived. */
+type ImageCategoryDef = Omit<ImageCategory, "renderer" | "templateVersion" | "variants" | "canvas"> &
+  Partial<Pick<ImageCategory, "templateVersion" | "variants" | "canvas">>;
 
 export const GROUP_PHOTO = "Photographic & Human";
 export const GROUP_DATA = "Data & Structure";
@@ -79,11 +121,11 @@ export const GROUP_CARD = "Cards & Product";
  */
 export const DEFAULT_IMAGE_CATEGORY = "infographic";
 
-export const IMAGE_CATEGORIES: ImageCategory[] = [
+const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   // ── Photographic & Human ──────────────────────────────────────────────────
   {
     id: "photorealistic-photo",
-    renderer: "model",
+    strategy: "gemini",
     paletteFamilies: ["neutral", "natural"],
     label: "Photorealistic Photo",
     group: GROUP_PHOTO,
@@ -97,7 +139,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "meme-humor",
-    renderer: "model",
+    strategy: "gemini",
     paletteFamilies: ["vivid", "warm"],
     label: "Meme / Relatable Humor",
     group: GROUP_PHOTO,
@@ -110,7 +152,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "comic-strip",
-    renderer: "model",
+    strategy: "gemini",
     paletteFamilies: ["vivid", "warm"],
     label: "Comic Strip / Editorial Cartoon",
     group: GROUP_PHOTO,
@@ -125,7 +167,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   // ── Data & Structure ──────────────────────────────────────────────────────
   {
     id: "infographic",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["cool", "vivid"],
     label: "Infographic / Cheat Sheet",
     group: GROUP_DATA,
@@ -138,7 +180,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "data-chart",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["cool", "neutral"],
     label: "Data Chart / Statistical Visual",
     group: GROUP_DATA,
@@ -151,7 +193,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "flowchart-framework",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["cool", "natural"],
     label: "Flowchart / Process / Framework",
     group: GROUP_DATA,
@@ -164,7 +206,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "mind-map",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["vivid", "natural"],
     label: "Mind Map / Concept Map",
     group: GROUP_DATA,
@@ -177,7 +219,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "before-after",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["neutral", "cool"],
     label: "Comparison / Before & After",
     group: GROUP_DATA,
@@ -192,7 +234,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   // ── Illustration & Sketch ─────────────────────────────────────────────────
   {
     id: "vector-illustration",
-    renderer: "model",
+    strategy: "gemini",
     paletteFamilies: ["vivid", "warm"],
     label: "Vector Illustration / Flat 2D",
     group: GROUP_ILLUSTRATION,
@@ -205,7 +247,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "isometric-3d",
-    renderer: "model",
+    strategy: "gemini",
     paletteFamilies: ["cool", "vivid"],
     label: "3D Isometric / Rendered",
     group: GROUP_ILLUSTRATION,
@@ -218,7 +260,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "handwritten-sketch",
-    renderer: "model",
+    strategy: "gemini",
     paletteFamilies: ["warm", "neutral"],
     label: "Handwritten Note / Whiteboard",
     group: GROUP_ILLUSTRATION,
@@ -233,7 +275,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   // ── Cards & Product ───────────────────────────────────────────────────────
   {
     id: "quote-card",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["neutral", "warm"],
     label: "Quote / Typography Card",
     group: GROUP_CARD,
@@ -246,7 +288,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "social-screenshot",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["neutral", "cool"],
     label: "Social Media Screenshot",
     group: GROUP_CARD,
@@ -259,7 +301,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "ui-mockup",
-    renderer: "model",
+    strategy: "gemini",
     paletteFamilies: ["cool", "neutral"],
     label: "UI Mockup / Dashboard / Device",
     group: GROUP_CARD,
@@ -272,7 +314,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "playbook-cover",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["warm", "neutral"],
     label: "Book / Playbook / Checklist Mockup",
     group: GROUP_CARD,
@@ -285,7 +327,7 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
   },
   {
     id: "event-banner",
-    renderer: "code",
+    strategy: "satori",
     paletteFamilies: ["vivid", "cool"],
     label: "Event / Webinar / Announcement",
     group: GROUP_CARD,
@@ -297,6 +339,20 @@ export const IMAGE_CATEGORIES: ImageCategory[] = [
       "a promotional event banner: one confident title locked to the centre of the 1:1 safe area, a supporting detail line, and one clear call-to-action element shaped like a button or ribbon. Celebratory and brand-forward, with the title dominant.",
   },
 ];
+
+/**
+ * The live registry: every definition above with its derived fields filled in.
+ * `renderer` is derived from `strategy` rather than written twice, so the two
+ * can never disagree; the defaults keep each entry to the decisions that are
+ * actually per-style.
+ */
+export const IMAGE_CATEGORIES: ImageCategory[] = IMAGE_CATEGORY_DEFS.map((def): ImageCategory => ({
+  ...def,
+  renderer: def.strategy === "gemini" ? "model" : "code",
+  templateVersion: def.templateVersion ?? 1,
+  variants: def.variants ?? 1,
+  canvas: def.canvas ?? SQUARE_CANVAS,
+}));
 
 export const IMAGE_CATEGORY_IDS = new Set(IMAGE_CATEGORIES.map((c) => c.id));
 
@@ -419,6 +475,48 @@ const CODE_STYLE_FOR: Record<string, string> = {
   "handwritten-sketch": "flowchart-framework",
   "ui-mockup": "playbook-cover",
 };
+
+/**
+ * The registry's rules, checked once when this module loads. Every rule below
+ * once failed silently somewhere - a missing default crashed lookups, a model
+ * style without a code stand-in fell to the default layout - so a broken edit
+ * now fails the build (Next imports this module while building) instead of a
+ * user's image. A few dozen comparisons; nothing per request.
+ */
+function registryProblems(): string[] {
+  const problems: string[] = [];
+  const ids = IMAGE_CATEGORIES.map((c) => c.id);
+  const known = new Set(ids);
+  const codeIds = new Set<string>(CODE_RENDER_STYLE_IDS);
+  if (known.size !== ids.length) problems.push("duplicate style id");
+  for (const c of IMAGE_CATEGORIES) {
+    // Persisted in Post.imageStyle and matched by canonicalId(): lower-case words joined by "-".
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(c.id)) problems.push(`style id "${c.id}" is not kebab-case`);
+    const drawnByCode = c.strategy !== "gemini";
+    if (drawnByCode !== codeIds.has(c.id)) problems.push(`"${c.id}": strategy ${c.strategy} disagrees with CODE_RENDER_STYLE_IDS`);
+    if (!drawnByCode && !codeIds.has(CODE_STYLE_FOR[c.id] ?? "")) problems.push(`"${c.id}" has no code style to fall back on`);
+    if (c.templateVersion < 1 || c.variants < 1) problems.push(`"${c.id}": templateVersion and variants start at 1`);
+  }
+  for (const id of CODE_RENDER_STYLE_IDS) if (!known.has(id)) problems.push(`CODE_RENDER_STYLE_IDS names unknown "${id}"`);
+  for (const id of Object.keys(CODE_STYLE_FOR)) {
+    if (getStrategy(id) !== "gemini") problems.push(`CODE_STYLE_FOR maps "${id}", which is not a gemini style`);
+  }
+  for (const [old, to] of Object.entries(LEGACY_STYLE_MAP)) {
+    if (known.has(old)) problems.push(`legacy id "${old}" is a live id again`);
+    if (!known.has(to)) problems.push(`legacy id "${old}" points at unknown "${to}"`);
+  }
+  if (!known.has(DEFAULT_IMAGE_CATEGORY)) problems.push(`DEFAULT_IMAGE_CATEGORY "${DEFAULT_IMAGE_CATEGORY}" is not a style`);
+  return problems;
+
+  function getStrategy(id: string): RenderStrategy | undefined {
+    return IMAGE_CATEGORIES.find((c) => c.id === id)?.strategy;
+  }
+}
+
+{
+  const problems = registryProblems();
+  if (problems.length > 0) throw new Error(`Image style registry is invalid: ${problems.join("; ")}`);
+}
 
 /**
  * Kill switch for the AI image route. ON by default; IMAGE_AI_ROUTE=off|0|false
