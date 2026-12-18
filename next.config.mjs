@@ -47,6 +47,8 @@ const IMAGE_HOSTS = Array.from(
 );
 
 /** @type {import('next').NextConfig} */
+const GA_HOSTS = "https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com";
+
 const nextConfig = {
   /**
    * Standalone output: a self-contained server.js plus only the node_modules
@@ -122,15 +124,19 @@ const nextConfig = {
           },
           {
             key: "Content-Security-Policy",
+            // GA_HOSTS: Google Analytics 4 (app/layout.tsx loads gtag.js). The
+            // host list is Google's own CSP guidance for GA4: the script from
+            // googletagmanager.com, hits to the regional *.google-analytics.com
+            // and *.analytics.google.com endpoints, and pixel fallbacks.
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com",
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com https://*.googletagmanager.com",
               "style-src 'self' 'unsafe-inline'",
               `img-src 'self' data: blob: https://media.licdn.com https://*.linkedin.com ${IMAGE_HOSTS.map(
                 (host) => `https://${host}`
-              ).join(" ")}`,
+              ).join(" ")} ${GA_HOSTS}`,
               "font-src 'self'",
-              "connect-src 'self' https://api.razorpay.com https://lux.razorpay.com",
+              `connect-src 'self' https://api.razorpay.com https://lux.razorpay.com ${GA_HOSTS}`,
               "frame-src https://api.razorpay.com https://checkout.razorpay.com",
               "object-src 'none'",
               "base-uri 'self'",
