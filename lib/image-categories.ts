@@ -232,7 +232,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   },
   {
     id: "before-after",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["neutral", "cool"],
     label: "Comparison / Before & After",
     group: GROUP_DATA,
@@ -374,7 +376,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   // ── Cards & Product ───────────────────────────────────────────────────────
   {
     id: "quote-card",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["neutral", "warm"],
     label: "Quote / Typography Card",
     group: GROUP_CARD,
@@ -539,7 +543,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   },
   {
     id: "playbook-cover",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["warm", "neutral"],
     label: "Book / Playbook / Checklist Mockup",
     group: GROUP_CARD,
@@ -552,7 +558,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   },
   {
     id: "event-banner",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["vivid", "cool"],
     label: "Event / Webinar / Announcement",
     group: GROUP_CARD,
