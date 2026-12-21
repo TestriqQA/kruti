@@ -172,7 +172,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   // ── Data & Structure ──────────────────────────────────────────────────────
   {
     id: "infographic",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["cool", "vivid"],
     label: "Infographic / Cheat Sheet",
     group: GROUP_DATA,
@@ -185,7 +187,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   },
   {
     id: "data-chart",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["cool", "neutral"],
     label: "Data Chart / Statistical Visual",
     group: GROUP_DATA,
@@ -198,7 +202,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   },
   {
     id: "flowchart-framework",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["cool", "natural"],
     label: "Flowchart / Process / Framework",
     group: GROUP_DATA,
@@ -211,7 +217,9 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
   },
   {
     id: "mind-map",
-    strategy: "satori",
+    strategy: "browser",
+    variants: 3,
+    templateVersion: 2,
     paletteFamilies: ["vivid", "natural"],
     label: "Mind Map / Concept Map",
     group: GROUP_DATA,

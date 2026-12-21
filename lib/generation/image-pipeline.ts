@@ -384,7 +384,8 @@ export async function renderVerifiedCode(
   let drawn = category;
   let current = spec;
 
-  if (category.strategy === "browser") {
+  // Carousel slides are designed for satori: numbered, and drawn as a set.
+  if (category.strategy === "browser" && !opts.slide) {
     if (hasBrowserTemplate(category) && hasBrowserContent(spec, category) && browserRendererAvailable()) {
       const res = await renderVerifiedBrowser(category, spec, theme, postId, { ...opts, attemptOffset: offset, announced });
       if (res.ok) return res;

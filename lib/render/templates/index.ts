@@ -16,6 +16,10 @@ import { audiogram } from "@/lib/render/templates/audiogram";
 import { receipt } from "@/lib/render/templates/receipt";
 import { editorialCover } from "@/lib/render/templates/editorial";
 import { annotatedPage } from "@/lib/render/templates/annotated";
+import { infographic } from "@/lib/render/templates/infographic";
+import { dataChart } from "@/lib/render/templates/data-chart";
+import { flowchart } from "@/lib/render/templates/flowchart";
+import { mindMap } from "@/lib/render/templates/mind-map";
 import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templates/types";
 
 /**
@@ -41,6 +45,10 @@ const TEMPLATES: Record<string, BrowserTemplate> = {
   "receipt-mockup": receipt,
   "editorial-cover": editorialCover,
   "annotated-page": annotatedPage,
+  infographic,
+  "data-chart": dataChart,
+  "flowchart-framework": flowchart,
+  "mind-map": mindMap,
 };
 
 // Checked once at load, like the registry's own rules: a browser style with no
