@@ -26,7 +26,7 @@ HUMAN MODE ACTIVE - ADDITIONAL AUTHENTICITY RULES:
 
 /** Which posts suit the browser-drawn styles. Added only when they are on offer (imageStyleTaxonomyBlock). */
 const BROWSER_STYLE_HINTS =
-  "timeline-road for a journey or plan with stages in time; iceberg for hidden effort, causes or costs behind something visible; sticky-notes for lessons, reminders or quick tips in a personal voice; code-snippet ONLY when the post is about specific code, a query, a config or a command; typography-poster for one strong opinion; chat-mockup for an exchange between two people; venn-matrix for a sweet spot between two or three things or for sorting on two axes; red-flags for warning signs to spot; starter-pack for a warm, funny look at a role; notes-page for a framework or notes worth saving; notification-mockup for interruptions, reminders or a message that changed things.";
+  "timeline-road for a journey or plan with stages in time; iceberg for hidden effort, causes or costs behind something visible; sticky-notes for lessons, reminders or quick tips in a personal voice; code-snippet ONLY when the post is about specific code, a query, a config or a command; typography-poster for one strong opinion; chat-mockup for an exchange between two people; venn-matrix for a sweet spot between two or three things or for sorting on two axes; red-flags for warning signs to spot; starter-pack for a warm, funny look at a role; notes-page for a framework or notes worth saving; notification-mockup for interruptions, reminders or a message that changed things; audiogram for one line worth hearing out loud; receipt-mockup ONLY when the post gives a cost for each of several things; editorial-cover for a trend, an announcement or a big opinion with several points; annotated-page for an argument or lesson where the exact words matter.";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -599,7 +599,10 @@ const DESIGN_FIELD_GUIDE = {
  * the DESIGN_FIELD_GUIDE line of the same name; every cap here is the one
  * lib/image-spec.ts enforces, or tighter.
  */
-const STYLE_FIELD_GUIDE: Record<string, { nodes: string; notes?: string; core?: string; axes?: string; headline?: string }> = {
+const STYLE_FIELD_GUIDE: Record<
+  string,
+  { nodes?: string; notes?: string; core?: string; axes?: string; headline?: string; markers?: string; bodyText?: string; emphasis?: string; passage?: string }
+> = {
   "venn-matrix": {
     nodes: `- FIRST decide which diagram the post calls for. VENN: the post is about 2 or 3 things coming together. MATRIX: the post sorts or prioritises things on two scales. When unsure, use VENN.
 - "nodes": for a VENN, the 2 or 3 things that overlap. For a MATRIX, EXACTLY 4 quadrant names in this order: top left (low on the first axis, high on the second), top right (high on both), bottom left (low on both), bottom right (high on the first axis, low on the second). Check that each name is true of its corner. Each 1 to 3 words, at most 24 characters.`,
@@ -622,6 +625,29 @@ const STYLE_FIELD_GUIDE: Record<string, { nodes: string; notes?: string; core?: 
   "notification-mockup": {
     nodes: `- "nodes": the TITLES of 2 to 4 notifications, in the order they arrived. Each is what a generic app would show on its first line - a sender's role or the event ("Calendar Reminder", "Client", "Build Failed"), 1 to 4 words, at most 28 characters. No real person, company or app name.`,
     notes: `- "notes": the message line of EACH notification, same order and same length, written AS the notification, not about it: "Starts in 10 minutes, no agenda yet", never "a reminder for a meeting with no agenda". Short, natural, at most 52 characters, first word capitalised, no ending period. The LAST one lands the post's point. From the post, never invented.`,
+  },
+  audiogram: {
+    headline: `- "headline": the topic of the clip, like the title of a podcast episode. 2 to 6 words, at most 34 characters, Title Case. Not a repeat of the spoken line. No quotation marks, no hashtags.`,
+    bodyText: `- "bodyText": the ONE spoken line, in the author's voice: the strongest sentence of the post, as close to its own words as possible, 8 to 24 words, at most 140 characters. It must make sense to someone who has read nothing else. Without quotation marks.`,
+    emphasis: `- "emphasis": the 1 to 4 words, side by side, in "bodyText" that the voice would lean on, copied exactly as they stand there.`,
+  },
+  "receipt-mockup": {
+    headline: `- "headline": what this is the bill for, e.g. "The Bill For One Bad Hire". 3 to 7 words, at most 40 characters, Title Case. No quotation marks, no hashtags.`,
+    nodes: `- "nodes": 2 to 5 line items: the things that were paid for, in the post's order. ONLY items whose amount the post states. Each 1 to 4 words, at most 26 characters.`,
+    markers: `- "markers": the amount for EACH entry in "nodes", same order and same length, exactly as the post gives it, in ONE unit throughout ("$1,200", "3 hours", "2 people"). At most 12 characters each. If the post does not state an amount for EVERY entry, return []. Never invent, estimate or convert one.`,
+    core: `- "core": the total, in the same unit as "markers", at most 14 characters. It MUST be the exact sum of the amounts above: add them up and check.`,
+  },
+  "editorial-cover": {
+    headline: `- "headline": the cover story, the post's boldest claim worded like a cover line. 3 to 8 words, at most 48 characters, Title Case. Never the post title copied verbatim. No quotation marks, no hashtags.`,
+    core: `- "core": the name of the imaginary publication, made from the post's topic in the form "The ... Issue", "The ... Report" or "The ... Times" ("The Hiring Issue"). 3 or 4 words, at most 22 characters. Never the name of a real newspaper, magazine or company.`,
+    nodes: `- "nodes": 2 to 4 smaller cover lines, each one other point the post makes, worded to make a reader curious ("Why Fast Replies Backfire"). Each 3 to 6 words, at most 36 characters, Title Case. Drawn strictly from the post, never invented.`,
+  },
+  "annotated-page": {
+    headline: `- "headline": the title of the page, stating what the text argues. 2 to 7 words, at most 42 characters, Title Case. No quotation marks, no hashtags.`,
+    passage: `- "passage": 3 or 4 sentences that carry the post's argument, in order, so that they read as one short text. Each entry is {"text", "mark", "note"}.
+  - "text": one complete sentence, the post's own words or as close to them as possible, at most 120 characters.
+  - "mark": the 2 to 6 words, side by side, in "text" that matter most, copied exactly as they stand there. Use "" for a sentence with nothing to mark; mark at least 2 sentences.
+  - "note": what a careful reader would write in the margin beside the marked words: a reaction, a question or the point in plain words, at most 40 characters, no ending period. Use "" when "mark" is "". It must add something, not repeat the sentence.`,
   },
 };
 
@@ -1043,18 +1069,20 @@ export interface ImageSpecFieldSet {
   sideLabels: boolean;
   /** chat-mockup: chatWith + messages. */
   messages: boolean;
-  /** timeline-road: a date or period per node. */
+  /** A short value per node: a date (timeline-road) or an amount (receipt-mockup). */
   markers: boolean;
   /** iceberg: the visible items; `nodes` and `sideLabels` are then worded for an iceberg. */
   tip: boolean;
   /** code-snippet: file, lines and the line to highlight. */
   code: boolean;
-  /** typography-poster: the word to stress; the headline is then the whole poster. */
+  /** The word to stress: in the headline, which is then the whole poster (typography-poster), or in bodyText when the style has one (audiogram). */
   emphasis: boolean;
-  /** venn-matrix, notes-page: the one line set apart. */
+  /** The one line set apart (see ImageSpec.core). */
   core: boolean;
   /** venn-matrix: the two axes of a 2x2. */
   axes: boolean;
+  /** annotated-page: the sentences, their marked phrases and margin notes. */
+  passage: boolean;
 }
 
 export interface ImageSpecPromptInput {
@@ -1173,16 +1201,18 @@ RULES:
   const fieldLines = [
     `- "themeId": one id from the palette list above.`,
     own?.headline ?? (fields.emphasis ? DESIGN_FIELD_GUIDE.posterLine : DESIGN_FIELD_GUIDE.headline),
-    fields.emphasis ? DESIGN_FIELD_GUIDE.emphasis : "",
+    fields.emphasis && !fields.bodyText ? DESIGN_FIELD_GUIDE.emphasis : "",
     DESIGN_FIELD_GUIDE.subheadline,
     fields.code ? DESIGN_FIELD_GUIDE.code : "",
     fields.tip ? DESIGN_FIELD_GUIDE.tip : "",
-    fields.bodyText ? DESIGN_FIELD_GUIDE.bodyText : "",
+    fields.bodyText ? own?.bodyText ?? DESIGN_FIELD_GUIDE.bodyText : "",
+    fields.emphasis && fields.bodyText ? own?.emphasis ?? "" : "",
+    fields.passage ? own?.passage ?? "" : "",
     fields.nodes ? own?.nodes ?? (fields.tip ? DESIGN_FIELD_GUIDE.hiddenNodes : DESIGN_FIELD_GUIDE.nodes) : "",
     fields.nodes ? DESIGN_FIELD_GUIDE.icons : "",
     DESIGN_FIELD_GUIDE.heroIcon,
     fields.cards ? DESIGN_FIELD_GUIDE.cards : "",
-    fields.markers ? DESIGN_FIELD_GUIDE.markers : "",
+    fields.markers ? own?.markers ?? DESIGN_FIELD_GUIDE.markers : "",
     fields.notes ? own?.notes ?? DESIGN_FIELD_GUIDE.notes : "",
     fields.core ? own?.core ?? "" : "",
     fields.axes ? own?.axes ?? "" : "",
@@ -1222,7 +1252,7 @@ ${fieldLines}
 RULES:
 - Everything must come from the post. Invent no facts, figures, statistics, claims or brand names.
 - Spell every word correctly. These strings are rendered as-is, so a typo ships.
-- Prefer fewer, larger words over many small ones: if a label needs more than 4 words, cut it down.
+- Prefer fewer, larger words over many small ones: if a label runs longer than its field allows, cut it down.
 - Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.
 - Single-line plain text in every string, with no double-quote characters inside any value${fields.code ? " except inside code, where the language needs them" : ""}.`;
 }

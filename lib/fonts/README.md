@@ -12,8 +12,9 @@ the `Dockerfile` both copy this folder; move them together.
 | `NotoEmoji-500.ttf` | Noto Emoji (monochrome) | Google Fonts css2 (v65), **patched** | SIL OFL 1.1 |
 | `Kalam-{400,700}.ttf` | Kalam (handwriting, Latin + Devanagari) | github.com/google/fonts `ofl/kalam` | SIL OFL 1.1 |
 | `JetBrainsMono-VF.ttf` | JetBrains Mono (variable weight) | github.com/google/fonts `ofl/jetbrainsmono` | SIL OFL 1.1 |
+| `Newsreader-VF.ttf` | Newsreader (serif, variable weight and optical size) | github.com/google/fonts `ofl/newsreader` | SIL OFL 1.1 |
 
-Kalam and JetBrains Mono are used only by the browser renderer's templates
+Kalam, JetBrains Mono and Newsreader are used only by the browser renderer's templates
 (`lib/render/document.ts`); Satori never loads them.
 
 Inter is the primary face. The Noto files sit behind it in the same font list,

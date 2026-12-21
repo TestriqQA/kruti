@@ -12,6 +12,10 @@ import { redFlags } from "@/lib/render/templates/red-flags";
 import { starterPack } from "@/lib/render/templates/starter-pack";
 import { notesPage } from "@/lib/render/templates/notes-page";
 import { notificationMockup } from "@/lib/render/templates/notifications";
+import { audiogram } from "@/lib/render/templates/audiogram";
+import { receipt } from "@/lib/render/templates/receipt";
+import { editorialCover } from "@/lib/render/templates/editorial";
+import { annotatedPage } from "@/lib/render/templates/annotated";
 import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templates/types";
 
 /**
@@ -33,6 +37,10 @@ const TEMPLATES: Record<string, BrowserTemplate> = {
   "starter-pack": starterPack,
   "notes-page": notesPage,
   "notification-mockup": notificationMockup,
+  audiogram,
+  "receipt-mockup": receipt,
+  "editorial-cover": editorialCover,
+  "annotated-page": annotatedPage,
 };
 
 // Checked once at load, like the registry's own rules: a browser style with no

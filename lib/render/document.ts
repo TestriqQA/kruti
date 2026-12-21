@@ -22,6 +22,9 @@ export const HAND_STACK = `"Kalam", "Noto Sans Devanagari", "Noto Emoji", sans-s
 /** Code. */
 export const MONO_STACK = `"JetBrains Mono", "Noto Sans Devanagari", "Noto Emoji", monospace`;
 
+/** Newspaper and article type. */
+export const SERIF_STACK = `"Newsreader", "Noto Sans Devanagari", "Noto Emoji", serif`;
+
 const FONT_FACES = [400, 600, 800]
   .flatMap((w) => [
     `@font-face{font-family:"Inter";font-weight:${w};font-style:normal;src:url("${FONT_ORIGIN}Inter-${w}.woff") format("woff")}`,
@@ -31,7 +34,8 @@ const FONT_FACES = [400, 600, 800]
   // lines would measure as overlapping: the overrides give its real extent.
   .concat(
     [400, 700].map((w) => `@font-face{font-family:"Kalam";font-weight:${w};src:url("${FONT_ORIGIN}Kalam-${w}.ttf") format("truetype");ascent-override:90%;descent-override:32%;line-gap-override:0%}`),
-    `@font-face{font-family:"JetBrains Mono";font-weight:100 800;src:url("${FONT_ORIGIN}JetBrainsMono-VF.ttf") format("truetype")}`
+    `@font-face{font-family:"JetBrains Mono";font-weight:100 800;src:url("${FONT_ORIGIN}JetBrainsMono-VF.ttf") format("truetype")}`,
+    `@font-face{font-family:"Newsreader";font-weight:200 800;src:url("${FONT_ORIGIN}Newsreader-VF.ttf") format("truetype")}`
   )
   .concat(`@font-face{font-family:"Noto Emoji";font-weight:100 900;src:url("${FONT_ORIGIN}NotoEmoji-500.ttf") format("truetype")}`)
   .join("\n");

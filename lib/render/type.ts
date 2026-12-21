@@ -54,6 +54,14 @@ export function fitText(text: string, o: FitOptions): { size: number; lines: str
   }
 }
 
+/** Anything past Latin letters and punctuation. */
+const TALL = new RegExp("[^\\u0000-\\u024F\\u2010-\\u2027]");
+
+/** Tight line heights are cut for Latin: Hindi has marks above and below the line and needs more. */
+export function lineHeightFor(text: string, latin: number, tall = latin + 0.16): number {
+  return TALL.test(text) ? tall : latin;
+}
+
 /** Font size for a wrapped headline: the largest that fits `width` x `height`. */
 export function headlinePx(text: string, width: number, height: number, max = 78, min = 40): number {
   return fitText(text, { width, height, min, max, lineHeight: 1.08, letterSpacingEm: -0.025 }).size;
