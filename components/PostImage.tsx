@@ -5,9 +5,9 @@ import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * Post media that degrades gracefully. Blob images are removed once a post passes its
- * retention window (and can go missing for other reasons - a failed upload, a manual
- * blob delete), while the DB may still hold the URL. A plain <img> would then show the
+ * Post media that degrades gracefully. A file can be gone while the DB still holds its
+ * URL: cleanup used to delete a post's old images (it no longer does, see
+ * lib/image-cleanup.ts), an upload can fail, a file can be deleted by hand. A plain <img> would then show the
  * browser's broken-image icon, so this swaps in a designed "image no longer available"
  * tile on any load error.
  *

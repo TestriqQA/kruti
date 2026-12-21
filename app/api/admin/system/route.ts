@@ -81,8 +81,8 @@ export async function POST() {
     message: result.skipped
       ? "Cleanup is turned off on this deployment (IMAGE_CLEANUP_ENABLED)"
       : result.refused
-      ? `Cleanup stopped before the unlinked files: ${result.refused}`
-      : `Cleanup complete: ${result.deleted} images deleted, ${result.errors} errors`,
+      ? `Cleanup deleted nothing: ${result.refused}`
+      : `Cleanup complete: ${result.deleted} unused files deleted, ${result.errors} errors`,
     ...result,
   });
 }

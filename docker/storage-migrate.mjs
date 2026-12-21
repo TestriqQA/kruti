@@ -381,7 +381,7 @@ async function undoLinks() {
 /**
  * Lock the rows, save them to a file, change them, count again, and commit only
  * if the numbers add up. Raw SQL on purpose: Prisma would move `updatedAt`, which
- * the image cleanup uses to decide how long ago a post was published.
+ * the publish lock and the auto-post retry wait both read.
  */
 async function rewrite({ base, target, update, keep = () => false, beforeCommit }) {
   return prisma.$transaction(
