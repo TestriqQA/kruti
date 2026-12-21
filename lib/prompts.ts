@@ -26,7 +26,7 @@ HUMAN MODE ACTIVE - ADDITIONAL AUTHENTICITY RULES:
 
 /** Which posts suit the browser-drawn styles. Added only when they are on offer (imageStyleTaxonomyBlock). */
 const BROWSER_STYLE_HINTS =
-  "timeline-road for a journey or plan with stages in time; iceberg for hidden effort, causes or costs behind something visible; sticky-notes for lessons, reminders or quick tips in a personal voice; code-snippet ONLY when the post is about specific code, a query, a config or a command; typography-poster for one strong opinion; chat-mockup for an exchange between two people.";
+  "timeline-road for a journey or plan with stages in time; iceberg for hidden effort, causes or costs behind something visible; sticky-notes for lessons, reminders or quick tips in a personal voice; code-snippet ONLY when the post is about specific code, a query, a config or a command; typography-poster for one strong opinion; chat-mockup for an exchange between two people; venn-matrix for a sweet spot between two or three things or for sorting on two axes; red-flags for warning signs to spot; starter-pack for a warm, funny look at a role; notes-page for a framework or notes worth saving; notification-mockup for interruptions, reminders or a message that changed things.";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -595,6 +595,37 @@ const DESIGN_FIELD_GUIDE = {
 } as const;
 
 /**
+ * Field wording for styles whose content is not a plain list of steps. Replaces
+ * the DESIGN_FIELD_GUIDE line of the same name; every cap here is the one
+ * lib/image-spec.ts enforces, or tighter.
+ */
+const STYLE_FIELD_GUIDE: Record<string, { nodes: string; notes?: string; core?: string; axes?: string; headline?: string }> = {
+  "venn-matrix": {
+    nodes: `- FIRST decide which diagram the post calls for. VENN: the post is about 2 or 3 things coming together. MATRIX: the post sorts or prioritises things on two scales. When unsure, use VENN.
+- "nodes": for a VENN, the 2 or 3 things that overlap. For a MATRIX, EXACTLY 4 quadrant names in this order: top left (low on the first axis, high on the second), top right (high on both), bottom left (low on both), bottom right (high on the first axis, low on the second). Check that each name is true of its corner. Each 1 to 3 words, at most 24 characters.`,
+    notes: `- "notes": ONE short explanation for EACH entry in "nodes", same order and same length: what that circle brings, or what to do with that quadrant. 3 to 7 words, at most 44 characters, sentence case, no ending period. Drawn from the post, never invented.`,
+    core: `- "core": VENN only: what you get where ALL the circles overlap, the point of the post, 1 to 3 words, at most 24 characters. For a MATRIX, the name of the ONE quadrant the post tells the reader to act on or watch, copied exactly from "nodes".`,
+    axes: `- "axes": MATRIX only: EXACTLY 2 names, first the scale that grows to the RIGHT, second the scale that grows UPWARDS, e.g. ["Effort", "Impact"]. Each 1 to 2 words, at most 16 characters. Use [] for a VENN.`,
+  },
+  "red-flags": {
+    nodes: `- "nodes": 3 to 5 warning signs, worded as people really say or show them ("We are like a family", "No written scope"). Each 2 to 5 words, at most 30 characters, a complete phrase, without quotation marks. Each must read as a sign on its own: "Blames Past Freelancers", not "Previous Freelancers". Drawn strictly from the post, never invented.`,
+    notes: `- "notes": what EACH sign really means or leads to, same order and same length. Plain and direct, 3 to 8 words, at most 52 characters, sentence case, no ending period. From the post, never invented.`,
+  },
+  "starter-pack": {
+    headline: `- "headline": names whose starter pack this is and ends with the words Starter Pack, e.g. "First-Time Manager Starter Pack". 3 to 6 words, at most 44 characters, Title Case. No quotation marks, no hashtags.`,
+    nodes: `- "nodes": 4 or 5 things in the pack: objects, habits or phrases that people in this role will recognise at once, taken from the post. Concrete and visual ("Cold Coffee", "37 Open Tabs"), each 1 to 4 words, at most 24 characters.`,
+  },
+  "notes-page": {
+    nodes: DESIGN_FIELD_GUIDE.nodes,
+    core: `- "core": the one takeaway worth highlighting at the end of the page, a complete sentence of at most 80 characters, not a repeat of the headline or subheadline. Use "" if the post has none.`,
+  },
+  "notification-mockup": {
+    nodes: `- "nodes": the TITLES of 2 to 4 notifications, in the order they arrived. Each is what a generic app would show on its first line - a sender's role or the event ("Calendar Reminder", "Client", "Build Failed"), 1 to 4 words, at most 28 characters. No real person, company or app name.`,
+    notes: `- "notes": the message line of EACH notification, same order and same length, written AS the notification, not about it: "Starts in 10 minutes, no agenda yet", never "a reminder for a meeting with no agenda". Short, natural, at most 52 characters, first word capitalised, no ending period. The LAST one lands the post's point. From the post, never invented.`,
+  },
+};
+
+/**
  * The carousel's narrative arc, per-slide field guidance and rules, read by
  * buildCarouselSpecPrompt.
  */
@@ -1020,6 +1051,10 @@ export interface ImageSpecFieldSet {
   code: boolean;
   /** typography-poster: the word to stress; the headline is then the whole poster. */
   emphasis: boolean;
+  /** venn-matrix, notes-page: the one line set apart. */
+  core: boolean;
+  /** venn-matrix: the two axes of a 2x2. */
+  axes: boolean;
 }
 
 export interface ImageSpecPromptInput {
@@ -1134,20 +1169,23 @@ RULES:
 - Plain hyphens only, never em-dashes. No emojis. Single-line plain text in every string, with no double-quote characters inside any value.`;
   }
 
+  const own = STYLE_FIELD_GUIDE[category.id];
   const fieldLines = [
     `- "themeId": one id from the palette list above.`,
-    fields.emphasis ? DESIGN_FIELD_GUIDE.posterLine : DESIGN_FIELD_GUIDE.headline,
+    own?.headline ?? (fields.emphasis ? DESIGN_FIELD_GUIDE.posterLine : DESIGN_FIELD_GUIDE.headline),
     fields.emphasis ? DESIGN_FIELD_GUIDE.emphasis : "",
     DESIGN_FIELD_GUIDE.subheadline,
     fields.code ? DESIGN_FIELD_GUIDE.code : "",
     fields.tip ? DESIGN_FIELD_GUIDE.tip : "",
     fields.bodyText ? DESIGN_FIELD_GUIDE.bodyText : "",
-    fields.nodes ? (fields.tip ? DESIGN_FIELD_GUIDE.hiddenNodes : DESIGN_FIELD_GUIDE.nodes) : "",
+    fields.nodes ? own?.nodes ?? (fields.tip ? DESIGN_FIELD_GUIDE.hiddenNodes : DESIGN_FIELD_GUIDE.nodes) : "",
     fields.nodes ? DESIGN_FIELD_GUIDE.icons : "",
     DESIGN_FIELD_GUIDE.heroIcon,
     fields.cards ? DESIGN_FIELD_GUIDE.cards : "",
     fields.markers ? DESIGN_FIELD_GUIDE.markers : "",
-    fields.notes ? DESIGN_FIELD_GUIDE.notes : "",
+    fields.notes ? own?.notes ?? DESIGN_FIELD_GUIDE.notes : "",
+    fields.core ? own?.core ?? "" : "",
+    fields.axes ? own?.axes ?? "" : "",
     // JSON-schema mode has no null for an object field here, so the "return
     // null" instruction in the shared guide is restated as an empty list.
     fields.chart

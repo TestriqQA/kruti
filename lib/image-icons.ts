@@ -1,4 +1,16 @@
 import {
+  BatteryLow,
+  Camera,
+  Coffee,
+  Gift,
+  Headphones,
+  House,
+  Laptop,
+  Moon,
+  Plane,
+  Presentation,
+  Smile,
+  Video,
   Activity, AlertTriangle, ArrowRight, Award, BarChart3, Bell, BookOpen, Bot, Brain,
   Briefcase, Building2, Calendar, CheckCircle2, ClipboardList, Clock, Cloud, Code2,
   Compass, Cpu, Database, DollarSign, Eye, FileText, Filter, Flag, Flame, Folder,
@@ -126,6 +138,20 @@ export const ICONS: Record<string, LucideIcon> = {
   writing: PenLine,
   checklist: ClipboardList,
   magic: Sparkles,
+
+  // Everyday things
+  coffee: Coffee,
+  laptop: Laptop,
+  headphones: Headphones,
+  meeting: Video,
+  presentation: Presentation,
+  tired: BatteryLow,
+  night: Moon,
+  travel: Plane,
+  home: House,
+  camera: Camera,
+  happy: Smile,
+  gift: Gift,
 };
 
 export const ICON_KEYS = Object.keys(ICONS);

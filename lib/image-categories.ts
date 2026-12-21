@@ -264,6 +264,34 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
     imageDirection:
       "an iceberg cut by a waterline: a small tip with the visible results, a far larger mass below holding the hidden work.",
   },
+  {
+    id: "venn-matrix",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["cool", "vivid"],
+    label: "Venn Diagram / 2x2 Matrix",
+    group: GROUP_DATA,
+    genApproach: "diagram",
+    visualStyle: "isometric-scene",
+    briefGuidance:
+      "Either a Venn diagram - 2 or 3 things and what sits where they overlap - or a 2x2 matrix that sorts four kinds of thing on two axes, such as effort and impact. For posts about a sweet spot, a combination of skills, or how to prioritise and choose.",
+    imageDirection:
+      "overlapping circles with the shared idea in the middle, or a square split into four quadrants by two labelled axes.",
+  },
+  {
+    id: "red-flags",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["warm", "neutral"],
+    label: "Red Flags",
+    group: GROUP_DATA,
+    genApproach: "diagram",
+    visualStyle: "flat-cartoon",
+    briefGuidance:
+      "3 to 5 warning signs, each a phrase people really say or a sign you can spot, with what it actually means. For posts about bad job descriptions, difficult clients, unhealthy teams, weak vendors or mistakes to spot early.",
+    imageDirection:
+      "a list of warning signs marked with red flags, each beside its real meaning.",
+  },
 
   // ── Illustration & Sketch ─────────────────────────────────────────────────
   {
@@ -319,6 +347,20 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "3 to 5 handwritten sticky notes or index cards under one headline, each note one short thought with an optional explanation. For lessons learned, reminders, a retro, principles or quick tips in a personal voice. Each note must be complete advice on its own and keep the post's meaning: shorten 'Never skip a code review' to 'Always Review Code', not to 'Skip Code Review'.",
     imageDirection:
       "paper notes with handwriting on a board or desk, slightly tilted, one idea per note.",
+  },
+  {
+    id: "starter-pack",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["warm", "vivid"],
+    label: "Starter Pack",
+    group: GROUP_ILLUSTRATION,
+    genApproach: "designed-infographic",
+    visualStyle: "flat-cartoon",
+    briefGuidance:
+      "A light-hearted starter pack: 4 or 5 objects, habits or phrases everyone in a role or situation will recognise, each with one icon. For relatable posts about a job, a career stage or a type of person - warm, never mocking.",
+    imageDirection:
+      "a set of recognisable items laid out like a boxed kit, each with a short label.",
   },
 
   // ── Cards & Product ───────────────────────────────────────────────────────
@@ -389,6 +431,34 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "One bold statement of 3 to 9 words set so large it fills the poster, with its key word emphasised. For a strong opinion, a principle or a rallying line - the words are the whole picture.",
     imageDirection:
       "a poster made only of very large type filling the frame, with one word in a contrasting treatment.",
+  },
+  {
+    id: "notes-page",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["neutral", "natural"],
+    label: "Notes / Doc Page",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "flat-cartoon",
+    briefGuidance:
+      "A clean page from a notes app: a title, 3 to 5 points with a line each, and one highlighted takeaway. For frameworks, meeting or book notes, working documents and how-I-do-it posts. A generic notes app, never a real product's name or logo.",
+    imageDirection:
+      "a tidy digital document page with a title, short list and one highlighted callout.",
+  },
+  {
+    id: "notification-mockup",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["cool", "vivid"],
+    label: "Notifications / Reminders",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "flat-cartoon",
+    briefGuidance:
+      "2 to 4 phone or desktop notifications that tell the story by themselves: the ping that started it, the reminder ignored, the message that changed the day. For posts about interruptions, focus, workload, deadlines or a surprising moment. Generic apps only, never a real one.",
+    imageDirection:
+      "a small stack of generic app notifications on a phone or desktop screen.",
   },
   {
     id: "ui-mockup",
@@ -580,6 +650,11 @@ const SATORI_STYLE_FOR: Record<string, string> = {
   "sticky-notes": "infographic",
   "code-snippet": "quote-card",
   "typography-poster": "quote-card",
+  "venn-matrix": "infographic",
+  "red-flags": "infographic",
+  "starter-pack": "infographic",
+  "notes-page": "infographic",
+  "notification-mockup": "infographic",
 };
 
 /**
