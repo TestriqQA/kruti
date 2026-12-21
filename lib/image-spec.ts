@@ -12,7 +12,7 @@ import {
   getImageCategory,
   type ImageCategory,
 } from "@/lib/image-categories";
-import { themeMenuFrom, type ImageTheme } from "@/lib/image-themes";
+import { layoutVariantFor, themeMenuFrom, type ImageTheme } from "@/lib/image-themes";
 import { resolveVisualStyle, resolvePageLayout, PAGE_LAYOUT_IDS, pageLayoutMenuBlock } from "@/lib/image-styles";
 import { iconMenuBlock } from "@/lib/image-icons";
 import {
@@ -52,6 +52,16 @@ export type SpecRenderer = "model" | "code";
 export interface ChatMessage {
   from: "them" | "me";
   text: string;
+}
+
+/** The code on a code-snippet image. */
+export interface CodeSnippet {
+  /** Tab title: a file name or "Terminal". "" when there is none. */
+  file: string;
+  /** Every line as written, indentation kept. */
+  lines: string[];
+  /** Index of the one line to highlight, -1 for none. */
+  focus: number;
 }
 export type AccentTarget = "headline" | "nodes" | "cards" | "chart" | "none";
 
@@ -105,6 +115,16 @@ export interface ImageSpec extends DesignBrief {
   chatWith?: string;
   /** chat-mockup: the exchange, in order. */
   messages?: ChatMessage[];
+  /** Which of the style's layouts to draw, 0-based. Set by code (layoutVariantFor), never by the model. */
+  variant?: number;
+  /** timeline-road: when each node happened, parallel to `nodes`; [] when the post does not say. */
+  markers?: string[];
+  /** iceberg: what everyone sees above the water. `nodes` are the hidden part. */
+  tip?: string[];
+  /** code-snippet: the code. */
+  code?: CodeSnippet;
+  /** typography-poster: the word or short phrase of the headline to stress. */
+  emphasis?: string;
 
   // ── Model route: art direction ──
   /** 45-80 word composition for the image model. */
@@ -223,6 +243,10 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
     chart: false,
     sideLabels: false,
     messages: false,
+    markers: false,
+    tip: false,
+    code: false,
+    emphasis: false,
   };
   switch (category.id) {
     case "infographic":
@@ -242,6 +266,16 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
       return { ...none, bodyText: true };
     case "chat-mockup":
       return { ...none, messages: true };
+    case "sticky-notes":
+      return { ...none, nodes: true, notes: true };
+    case "timeline-road":
+      return { ...none, nodes: true, notes: true, markers: true };
+    case "iceberg":
+      return { ...none, nodes: true, tip: true, sideLabels: true };
+    case "code-snippet":
+      return { ...none, code: true };
+    case "typography-poster":
+      return { ...none, emphasis: true };
     default:
       // A future code style without an entry here still gets the common
       // shape every node layout handles.
@@ -308,11 +342,21 @@ export function imageSpecSchema(category: ImageCategory, route: SpecRenderer, me
 
   const f = specFieldsFor(category);
   const properties: Record<string, unknown> = { headline: STR, subheadline: STR };
+  if (f.emphasis) properties.emphasis = STR;
+  if (f.code) {
+    properties.code = {
+      type: "object",
+      properties: { file: STR, lines: STR_LIST(MAX_CODE_LINES), focus: { type: "integer" } },
+      required: ["file", "lines", "focus"],
+    };
+  }
   if (f.bodyText) properties.bodyText = STR;
+  if (f.tip) properties.tip = STR_LIST(3);
   if (f.nodes) {
     properties.nodes = STR_LIST(5);
     properties.icons = STR_LIST(5);
   }
+  if (f.markers) properties.markers = STR_LIST(5);
   if (f.notes) properties.notes = STR_LIST(5);
   if (f.chart) {
     properties.chart = {
@@ -384,7 +428,7 @@ function carouselSpecSchema(count: number, menuIds: string[]): object {
 /** The colorUsage every code spec carries - see normalizeSpecForLayout. */
 const CODE_COLOR_USAGE: ColorUsage = { accentOn: "headline", background: "bg" };
 
-const NODE_LAYOUTS = new Set(["infographic", "flowchart-framework", "mind-map", "playbook-cover", "before-after", "event-banner"]);
+const NODE_LAYOUTS = new Set(["infographic", "flowchart-framework", "mind-map", "playbook-cover", "before-after", "event-banner", "sticky-notes", "timeline-road", "iceberg"]);
 
 /**
  * Make a CODE spec say exactly what its layout will draw, then list the words
@@ -419,6 +463,11 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     sideLabels: f.sideLabels ? spec.sideLabels : undefined,
     chatWith: f.messages ? spec.chatWith : undefined,
     messages: f.messages ? spec.messages : undefined,
+    markers: f.markers ? spec.markers : undefined,
+    tip: f.tip ? spec.tip : undefined,
+    code: f.code ? spec.code : undefined,
+    // Tightening may have shortened the headline past the stressed words.
+    emphasis: f.emphasis ? wordsWithin(spec.headline, spec.emphasis) : undefined,
   };
 
   if (NODE_LAYOUTS.has(category.id) && s.nodes.length === 0) {
@@ -427,6 +476,8 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     s.icons = [];
   }
   if (s.notes.length !== s.nodes.length || !s.notes.some(Boolean)) s.notes = [];
+  // All or none: dates on three milestones out of five read as two mistakes.
+  if (s.markers && (s.markers.length !== s.nodes.length || !s.markers.every(Boolean))) s.markers = [];
   if (category.id === "before-after" && s.bodyText) s.cards = [];
   if (category.id === "event-banner") s.cards = s.cards.slice(0, 1);
   if (category.id === "data-chart" && s.chart && s.chart.points.length > 0) {
@@ -449,6 +500,9 @@ function codeRequiredText(s: ImageSpec, category: ImageCategory): string[] {
   out.push(...s.notes.filter(Boolean));
   out.push(...s.cards);
   if (s.sideLabels) out.push(...s.sideLabels);
+  if (s.markers) out.push(...s.markers);
+  if (s.tip) out.push(...s.tip);
+  if (s.code) out.push(s.code.file, ...s.code.lines);
   if (s.chatWith) out.push(s.chatWith);
   for (const m of s.messages ?? []) out.push(m.text);
   if (s.chart) {
@@ -533,7 +587,8 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
   // As in the design brief: a headline is the only hard requirement - every
   // layout degrades gracefully when the rest is missing.
   if (!headline) return null;
-  const { nodes, icons, notes } = clampNodeSet(raw.nodes, raw.icons, raw.notes, 5, 28);
+  const { nodes, icons, notes, kept } = clampNodeSet(raw.nodes, raw.icons, raw.notes, 5, 28);
+  const markers = Array.isArray(raw.markers) ? raw.markers : [];
   const spec: ImageSpec = {
     // colorUsage / alignment stay at emptySpec's defaults: the code schema no
     // longer asks for them (the layouts decide both), and a stray value in the
@@ -551,8 +606,59 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
     sideLabels: clampSideLabels(raw.sideLabels),
     chatWith: clampHeadline(String(raw.chatWith ?? ""), 24),
     messages: clampMessages(raw.messages),
+    // Too long is dropped, not cut: "2019 to present" cut short says "2019".
+    markers: kept.map((i) => {
+      const when = clampHeadline(String(markers[i] ?? ""), 60);
+      return when.length <= 14 ? when : "";
+    }),
+    tip: clampLabels(raw.tip, 3, 24),
+    code: clampCode(raw.code),
+    emphasis: String(raw.emphasis ?? ""),
   };
   return normalizeSpecForLayout(spec, category);
+}
+
+const MAX_CODE_LINES = 12;
+/** What still fits one row at the smallest code size (lib/render/templates/code.ts). */
+const MAX_CODE_LINE_CHARS = 60;
+
+/**
+ * The snippet, whole or not at all. Code cut at a length is broken code, so a
+ * line or a list that is too long makes the snippet unusable (undefined) and
+ * the image is drawn by the style's stand-in instead. Only blank lines at the
+ * ends, a shared indent and trailing spaces are removed.
+ */
+export function clampCode(raw: unknown): CodeSnippet | undefined {
+  const r = (raw && typeof raw === "object" ? raw : {}) as { file?: unknown; lines?: unknown; focus?: unknown };
+  if (!Array.isArray(r.lines)) return undefined;
+  // A model sometimes packs several lines into one string.
+  const lines = r.lines.flatMap((l) => String(l ?? "").replace(/\t/g, "  ").split(/\r?\n/)).map((l) => l.replace(/\s+$/, ""));
+  let first = 0;
+  while (first < lines.length && !lines[first]) first++;
+  let last = lines.length;
+  while (last > first && !lines[last - 1]) last--;
+  const kept = lines.slice(first, last);
+  const indent = Math.min(...kept.filter(Boolean).map((l) => l.length - l.trimStart().length));
+  const code = kept.map((l) => l.slice(indent));
+  if (code.length === 0 || code.length > MAX_CODE_LINES || code.some((l) => l.length > MAX_CODE_LINE_CHARS)) return undefined;
+  const focus = Math.round(Number(r.focus)) - 1 - first;
+  return {
+    file: clampHeadline(String(r.file ?? ""), 28),
+    lines: code,
+    focus: focus >= 0 && focus < code.length && code[focus] ? focus : -1,
+  };
+}
+
+/** `phrase` as it stands in `text` (whole words, any case), or "" when it is not there or is all of it. */
+function wordsWithin(text: string, phrase: string | undefined): string {
+  const bare = (w: string) => w.toLowerCase().replace(/[.,!?;:"']+$|^["']+/g, "");
+  const want = (phrase ?? "").split(/\s+/).map(bare).filter(Boolean);
+  const words = text.split(/\s+/).filter(Boolean);
+  if (want.length === 0 || want.length >= words.length) return "";
+  for (let i = 0; i + want.length <= words.length; i++) {
+    if (want.every((w, j) => bare(words[i + j]) === w)) return words.slice(i, i + want.length).join(" ");
+  }
+  return "";
 }
 
 const MAX_CHAT_MESSAGES = 5;
@@ -775,20 +881,46 @@ export function toCodeFallbackSpec(spec: ImageSpec, category: ImageCategory): { 
 }
 
 /**
+ * Whether a spec carries the one thing its browser design is built from. A
+ * code window with no code or an iceberg with nothing under it is worse than
+ * the stand-in, which only needs the headline.
+ */
+export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boolean {
+  switch (category.id) {
+    case "code-snippet":
+      return !!spec.code && spec.code.lines.length > 0;
+    case "iceberg":
+      return spec.nodes.length >= 2 && (spec.tip?.length ?? 0) >= 1;
+    case "sticky-notes":
+    case "timeline-road":
+      return spec.nodes.length >= 2;
+    default:
+      return true;
+  }
+}
+
+/**
  * The satori version of a browser-drawn spec, for when the browser renderer is
  * off, down, or could not pass verification. A style with its own satori
  * layout keeps its spec; chat-mockup becomes a social card carrying the line
- * that lands the point (the author's last message, else the last one).
+ * that lands the point (the author's last message, else the last one). The
+ * other styles share their node list with the stand-in; a milestone's date
+ * moves into its explanation.
  */
 export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
   const target = satoriStandInFor(category);
   if (target.id === category.id) return { spec: normalizeSpecForLayout(spec, category), category };
   const messages = spec.messages ?? [];
   const landing = [...messages].reverse().find((m) => m.from === "me") ?? messages[messages.length - 1];
+  const dated = (spec.markers ?? []).map((when, i) => {
+    const note = spec.notes[i] ? `${when}: ${spec.notes[i]}` : when;
+    return note.length <= 72 ? note : spec.notes[i];
+  });
   const converted = normalizeSpecForLayout(
     {
       ...spec,
       categoryId: target.id,
+      notes: dated.length > 0 ? dated : spec.notes,
       bodyText: clampBodyText(landing?.text ?? ""),
       chatWith: undefined,
       messages: undefined,
@@ -812,6 +944,10 @@ export function describeImageSpec(spec: ImageSpec): string {
   if (chips.length > 0) parts.push(`| chips: ${chips.join(", ")}`);
   if (spec.sideLabels) parts.push(`| sides: ${spec.sideLabels.join(" vs ")}`);
   if (spec.messages?.length) parts.push(`| chat with ${spec.chatWith || "someone"}: ${spec.messages.map((m) => `${m.from}: ${m.text}`).join(" / ")}`);
+  if (spec.markers?.length) parts.push(`| dates: ${spec.markers.join(" / ")}`);
+  if (spec.tip?.length) parts.push(`| visible: ${spec.tip.join(" / ")}`);
+  if (spec.code) parts.push(`| code: ${spec.code.file || "snippet"}, ${spec.code.lines.length} lines`);
+  if (category.variants > 1) parts.push(`| layout: ${(spec.variant ?? 0) + 1}/${category.variants}`);
   if (spec.chart) parts.push(`| ${spec.chart.kind} chart: ${spec.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);
   if (spec.layout) parts.push(`| layout: ${spec.layout}`);
   parts.push(`| theme: ${spec.themeId}`);
@@ -905,6 +1041,7 @@ export async function getImageSpec(
   // post keeps the colours its own style would have had.
   const menu = themeMenuFor(category, opts.seed, opts.themeOffset);
   const style = resolveVisualStyle(effective.visualStyle, opts.seed);
+  const variant = layoutVariantFor(opts.seed, opts.themeOffset, effective.variants);
 
   const prompt = buildImageSpecPrompt({
     title: post.title,
@@ -925,13 +1062,13 @@ export async function getImageSpec(
     const theme = pickTheme(menu, raw.themeId);
     const spec =
       route === "model" ? clampModelSpec(raw, effective, theme, opts.seed, `${post.title}\n${post.body}`) : clampCodeSpec(raw, effective, theme);
-    return spec ? { spec, theme } : null;
+    return spec ? { spec: { ...spec, variant }, theme } : null;
   });
 
   if (result.value) return { spec: result.value.spec, theme: result.value.theme, degraded: false };
   const theme = menu[0];
   return {
-    spec: fallbackSpec(post, effective, route, theme, userProfile?.headline),
+    spec: { ...fallbackSpec(post, effective, route, theme, userProfile?.headline), variant },
     theme,
     degraded: true,
     degradedReason: result.reason,

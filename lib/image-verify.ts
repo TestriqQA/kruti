@@ -169,6 +169,10 @@ function specFieldEntries(spec: ImageSpec): Array<{ field: string; text: string 
   (spec.notes ?? []).forEach((t, i) => add(`notes[${i}]`, t));
   (spec.cards ?? []).forEach((t, i) => add(`cards[${i}]`, t));
   (spec.sideLabels ?? []).forEach((t, i) => add(`sideLabels[${i}]`, t));
+  (spec.markers ?? []).forEach((t, i) => add(`markers[${i}]`, t));
+  (spec.tip ?? []).forEach((t, i) => add(`tip[${i}]`, t));
+  add("code.file", spec.code?.file);
+  (spec.code?.lines ?? []).forEach((t, i) => add(`code.lines[${i}]`, t));
   add("chatWith", spec.chatWith);
   (spec.messages ?? []).forEach((m, i) => add(`messages[${i}]`, m.text));
   (spec.chips ?? []).forEach((t, i) => add(`chips[${i}]`, t));
@@ -424,15 +428,20 @@ function checkLaidOutText(texts: TextBox[], spec: ImageSpec, frame: { width: num
   return { status: issues.length === 0 ? "pass" : "fail", issues: dedupeIssues(issues), failing: Array.from(failing.values()) };
 }
 
-/** A run of consecutive text elements whose joined text equals `r`. */
+/**
+ * A run of consecutive text elements whose joined text equals `r`. Spaces are
+ * ignored: a coloured line of code is one element per token, and where the
+ * tokens touch ("db.query(") there is no space to join them with.
+ */
 function findSplitRun(texts: TextBox[], r: string): TextBox[] | null {
+  const want = r.replace(/ /g, "");
   for (let s = 0; s < texts.length; s++) {
-    if (!r.startsWith(texts[s].norm)) continue;
-    let joined = texts[s].norm;
-    for (let e = s + 1; e < texts.length && joined.length < r.length; e++) {
-      joined = `${joined} ${texts[e].norm}`;
-      if (joined === r) return texts.slice(s, e + 1);
-      if (!r.startsWith(joined)) break;
+    let joined = texts[s].norm.replace(/ /g, "");
+    if (!want.startsWith(joined)) continue;
+    for (let e = s + 1; e < texts.length && joined.length < want.length; e++) {
+      joined += texts[e].norm.replace(/ /g, "");
+      if (joined === want) return texts.slice(s, e + 1);
+      if (!want.startsWith(joined)) break;
     }
   }
   return null;

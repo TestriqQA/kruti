@@ -20,6 +20,7 @@ import { buildModelImagePrompt } from "@/lib/imagen";
 import { renderVerifiedCode, renderVerifiedStandIn } from "@/lib/generation/image-pipeline";
 import { browserRendererUrl } from "@/lib/render/browser-client";
 import { GUIDE_SAMPLES } from "./guide-samples";
+import { STYLE_SAMPLES } from "./style-samples";
 
 export const dynamic = "force-dynamic";
 
@@ -405,30 +406,37 @@ export default async function RenderPreviewPage() {
   // a user would get if the image-renderer service were down.
   const browserOn = browserRendererUrl();
   const author = { name: "Product Engineering Notes", headline: "Engineering team" };
-  const pairs = await Promise.all(
-    IMAGE_CATEGORIES.filter((c) => c.strategy === "browser").flatMap((category) => {
-      const sample = GUIDE_SAMPLES.find((g) => g.categoryId === category.id);
-      return ["arctic", "midnight"].map(async (themeId) => {
-        const theme = resolveTheme(themeId);
-        const spec = specFromFields(category, theme.id, sample?.fields ?? { headline: category.label });
-        const opts = { author, deadline: Date.now() + 60_000 };
-        const show = (res: Awaited<ReturnType<typeof renderVerifiedCode>>, wanted: "browser" | "satori") =>
-          !res.ok
-            ? { error: `verify ${res.reason}: ${res.issues.join("; ")}` }
-            : res.engine !== wanted
-              ? { error: `browser renderer did not draw it (${browserOn ? "service down or failed - see server log" : "IMAGE_RENDERER_URL not set"})` }
-              : {
-                  src: `data:image/png;base64,${res.buffer.toString("base64")}`,
-                  verdict: `${res.engine}${res.category.id !== category.id ? ` (as ${res.category.id})` : ""} · verify ${res.verify} · ${res.attempts} attempt${res.attempts === 1 ? "" : "s"}`,
-                };
-        const [browser, satori] = await Promise.all([
-          renderVerifiedCode(category, spec, theme, "preview-browser", opts).then((r) => show(r, "browser")),
-          renderVerifiedStandIn(category, spec, theme, "preview-satori", opts).then((r) => show(r, "satori")),
-        ]);
-        return { title: `${category.label} · ${themeId}`, browser, satori };
-      });
-    })
-  );
+  const jobs = IMAGE_CATEGORIES.filter((c) => c.strategy === "browser").flatMap((category) => {
+    const sample = STYLE_SAMPLES[category.id];
+    const guideFields = GUIDE_SAMPLES.find((g) => g.categoryId === category.id)?.fields;
+    // A style with several layouts shows each one once; the others, light and dark.
+    return sample
+      ? sample.themes.map((themeId, variant) => ({ category, themeId, fields: { ...sample.fields, variant } }))
+      : ["arctic", "midnight"].map((themeId) => ({ category, themeId, fields: guideFields ?? { headline: category.label } }));
+  });
+  const drawPair = async ({ category, themeId, fields }: (typeof jobs)[number]) => {
+    const theme = resolveTheme(themeId);
+    const spec = specFromFields(category, theme.id, fields);
+    const opts = { author, deadline: Date.now() + 60_000 };
+    const show = (res: Awaited<ReturnType<typeof renderVerifiedCode>>, wanted: "browser" | "satori") =>
+      !res.ok
+        ? { error: `verify ${res.reason}: ${res.issues.join("; ")}` }
+        : res.engine !== wanted
+          ? { error: `browser renderer did not draw it (${browserOn ? "service down or failed - see server log" : "IMAGE_RENDERER_URL not set"})` }
+          : {
+              src: `data:image/png;base64,${res.buffer.toString("base64")}`,
+              verdict: `${res.engine}${res.category.id !== category.id ? ` (as ${res.category.id})` : ""} · verify ${res.verify} · ${res.attempts} attempt${res.attempts === 1 ? "" : "s"}`,
+            };
+    const [browser, satori] = await Promise.all([
+      renderVerifiedCode(category, spec, theme, "preview-browser", opts).then((r) => show(r, "browser")),
+      renderVerifiedStandIn(category, spec, theme, "preview-satori", opts).then((r) => show(r, "satori")),
+    ]);
+    const layout = category.variants > 1 ? ` · layout ${(spec.variant ?? 0) + 1} of ${category.variants}` : "";
+    return { title: `${category.label}${layout} · ${themeId}`, browser, satori };
+  };
+  // One after another: the service draws one page at a time and refuses a long queue.
+  const pairs: Awaited<ReturnType<typeof drawPair>>[] = [];
+  for (const job of jobs) pairs.push(await drawPair(job));
 
   return (
     <div style={{ padding: 24, fontFamily: "system-ui, sans-serif", background: "#111", color: "#eee" }}>

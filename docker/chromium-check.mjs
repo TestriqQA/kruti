@@ -42,6 +42,10 @@ const faces = [400, 600, 800]
     `@font-face{font-family:"Inter";font-weight:${w};src:url("${O}Inter-${w}.woff") format("woff")}`,
     `@font-face{font-family:"Noto Sans Devanagari";font-weight:${w};src:url("${O}NotoSansDevanagari-${w}.ttf") format("truetype")}`,
   ])
+  .concat(
+    [400, 700].map((w) => `@font-face{font-family:"Kalam";font-weight:${w};src:url("${O}Kalam-${w}.ttf") format("truetype")}`),
+    `@font-face{font-family:"JetBrains Mono";font-weight:100 800;src:url("${O}JetBrainsMono-VF.ttf") format("truetype")}`
+  )
   .concat(`@font-face{font-family:"Noto Emoji";font-weight:100 900;src:url("${O}NotoEmoji-500.ttf") format("truetype")}`)
   .join("\n");
 const html = `<!doctype html><html><head><style>
@@ -51,8 +55,9 @@ h1{font-weight:800;font-size:48px;padding:40px 40px 0}
 p{font-size:24px;padding:0 40px}
 </style></head><body><h1>Renderer check</h1>
 <p style="font-weight:400">काम ₹ 🚀</p><p style="font-weight:600">काम छोटा</p><p style="font-weight:800">असर बड़ा</p>
+<p style="font:400 24px Kalam">Note</p><p style="font:700 24px Kalam">Note</p><p style="font-family:JetBrains Mono">code</p>
 <img src="https://example.com/blocked.png"></body></html>`;
-const EXPECTED = [400, 600, 800].flatMap((w) => [`Inter ${w} loaded`, `Noto Sans Devanagari ${w} loaded`]).concat("Noto Emoji 100 900 loaded");
+const EXPECTED = [400, 600, 800].flatMap((w) => [`Inter ${w} loaded`, `Noto Sans Devanagari ${w} loaded`]).concat("Kalam 400 loaded", "Kalam 700 loaded", "JetBrains Mono 100 800 loaded", "Noto Emoji 100 900 loaded");
 
 try {
   await waitForHealth();

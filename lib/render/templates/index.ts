@@ -2,6 +2,11 @@ import { IMAGE_CATEGORIES, type ImageCategory } from "@/lib/image-categories";
 import { renderDocument } from "@/lib/render/document";
 import { socialPost } from "@/lib/render/templates/social-post";
 import { chat } from "@/lib/render/templates/chat";
+import { codeSnippet } from "@/lib/render/templates/code";
+import { iceberg } from "@/lib/render/templates/iceberg";
+import { stickyNotes } from "@/lib/render/templates/sticky-notes";
+import { timeline } from "@/lib/render/templates/timeline";
+import { typographyPoster } from "@/lib/render/templates/typography";
 import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templates/types";
 
 /**
@@ -13,6 +18,11 @@ import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templat
 const TEMPLATES: Record<string, BrowserTemplate> = {
   "social-screenshot": socialPost,
   "chat-mockup": chat,
+  "timeline-road": timeline,
+  iceberg,
+  "sticky-notes": stickyNotes,
+  "code-snippet": codeSnippet,
+  "typography-poster": typographyPoster,
 };
 
 // Checked once at load, like the registry's own rules: a browser style with no
