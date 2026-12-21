@@ -16,7 +16,8 @@ import {
 } from "@/lib/image-spec";
 import { verifyBrowserRender, verifyCodeRender, verifyModelImage } from "@/lib/image-verify";
 import { browserRendererAvailable, renderHtmlInBrowser } from "@/lib/render/browser-client";
-import { buildBrowserHtml, hasBrowserTemplate } from "@/lib/render/templates";
+import { buildBrowserHtml, buildSlideHtml, hasBrowserTemplate } from "@/lib/render/templates";
+import type { DeckSlide } from "@/lib/render/templates/deck";
 import { warmUpOcr } from "@/lib/ocr";
 import { clampHeadline } from "@/lib/image-brief";
 import { promptField } from "@/lib/preview-tools";
@@ -37,7 +38,7 @@ import type { StreamEvent } from "@/lib/ndjson";
  *   -> upload ONLY the buffer that passed.
  *
  * Shared by the editor's single image and the bulk run; the carousel uses
- * renderVerifiedCode() per slide. Nothing here writes to the database or
+ * renderVerifiedSlide() per slide. Nothing here writes to the database or
  * decides policy (refuse vs skip a degraded spec, cancel vs charge) - those
  * stay with the callers, which already own the post row and the events.
  *
@@ -347,7 +348,21 @@ async function runModelRoute(
   );
 }
 
-// ─── Code route (also the carousel's per-slide path) ─────────────────────────
+// ─── Code route (single images and carousel slides) ─────────────────────────
+
+interface CodeRenderOpts {
+  author?: { name?: string | null; headline?: string | null };
+  deadline: number;
+  signal?: AbortSignal;
+  onStage?: StageEmitter;
+  /** Attempts already spent by the caller (the model route), for event numbering. */
+  attemptOffset?: number;
+  /** The caller already announced this render (the model fallback's "retry"). */
+  announced?: boolean;
+}
+
+/** A carousel slide's options: its place in the deck and the deck's design. */
+type SlideRenderOpts = CodeRenderOpts & { slide: DeckSlide };
 
 /**
  * Render a code spec, verify the laid-out text, and on failure TIGHTEN the
@@ -366,17 +381,7 @@ export async function renderVerifiedCode(
   spec: ImageSpec,
   theme: ImageTheme,
   postId: string,
-  opts: {
-    author?: { name?: string | null; headline?: string | null };
-    slide?: { index: number; total: number };
-    deadline: number;
-    signal?: AbortSignal;
-    onStage?: StageEmitter;
-    /** Attempts already spent by the caller (the model route), for event numbering. */
-    attemptOffset?: number;
-    /** The caller already announced this render (the model fallback's "retry"). */
-    announced?: boolean;
-  }
+  opts: CodeRenderOpts
 ): Promise<CodeRenderResult> {
   const emit = opts.onStage ?? (() => {});
   let offset = opts.attemptOffset ?? 0;
@@ -384,8 +389,7 @@ export async function renderVerifiedCode(
   let drawn = category;
   let current = spec;
 
-  // Carousel slides are designed for satori: numbered, and drawn as a set.
-  if (category.strategy === "browser" && !opts.slide) {
+  if (category.strategy === "browser") {
     if (hasBrowserTemplate(category) && hasBrowserContent(spec, category) && browserRendererAvailable()) {
       const res = await renderVerifiedBrowser(category, spec, theme, postId, { ...opts, attemptOffset: offset, announced });
       if (res.ok) return res;
@@ -408,8 +412,6 @@ export async function renderVerifiedCode(
   return { ...res, attempts: res.attempts + browserAttempts };
 }
 
-type CodeRenderOpts = Parameters<typeof renderVerifiedCode>[4];
-
 /**
  * What a browser style looks like when the browser cannot draw it: its satori
  * stand-in, verified the same way. Production reaches this through
@@ -427,7 +429,27 @@ export async function renderVerifiedStandIn(
 }
 
 /**
- * The browser half of renderVerifiedCode: render in the image-renderer
+ * One carousel slide in ONE engine, verified and tightened, with no hand-over
+ * to the other: a deck drawn half in each would not look like a set. The
+ * caller draws the whole deck in the browser and, if any slide fails there,
+ * the whole deck again in satori (lib/generation/carousel.ts).
+ */
+export async function renderVerifiedSlide(
+  engine: "browser" | "satori",
+  category: ImageCategory,
+  spec: ImageSpec,
+  theme: ImageTheme,
+  postId: string,
+  opts: SlideRenderOpts
+): Promise<CodeRenderResult> {
+  if (engine === "satori") return renderVerifiedSatori(category, spec, theme, postId, opts);
+  const res = await renderVerifiedBrowser(category, spec, theme, postId, opts);
+  if (res.ok) return res;
+  return { ok: false, reason: "failed", attempts: res.attempts, issues: res.cancelled ? ["Cancelled"] : res.issues };
+}
+
+/**
+ * The browser half of the two above: render in the image-renderer
  * service, verify its text boxes, tighten and retry. Never throws; reports
  * whether it gave up because verification kept failing (worth telling the
  * user) or because the service could not render (silent hand-over).
@@ -437,7 +459,7 @@ async function renderVerifiedBrowser(
   spec: ImageSpec,
   theme: ImageTheme,
   postId: string,
-  opts: CodeRenderOpts
+  opts: CodeRenderOpts & { slide?: DeckSlide }
 ): Promise<
   | Extract<CodeRenderResult, { ok: true }>
   | { ok: false; cancelled: boolean; verifyFailed: boolean; attempts: number; issues: string[] }
@@ -467,7 +489,9 @@ async function renderVerifiedBrowser(
     attempts++;
     let rendered: Awaited<ReturnType<typeof renderHtmlInBrowser>>;
     try {
-      const page = buildBrowserHtml(category, { spec: current, theme, author: opts.author });
+      const page = opts.slide
+        ? buildSlideHtml(category, current, theme, opts.slide)
+        : buildBrowserHtml(category, { spec: current, theme, author: opts.author });
       rendered = await renderHtmlInBrowser(page, category.canvas, {
         timeoutMs: Math.min(BROWSER_RENDER_TIMEOUT_MS, left),
         signal: opts.signal,
@@ -495,7 +519,8 @@ async function renderVerifiedBrowser(
     verifyFailed = true;
     console.warn(`[ImagePipeline] ${postId} browser render (${category.id}) round ${round} failed: ${issues.join("; ")}`);
     const tighter = tightenSpec(current, category, verdict.failing, round);
-    if (!tighter || !hasBrowserContent(tighter, category)) break;
+    // A slide needs no labels: without them it is a statement.
+    if (!tighter || (!opts.slide && !hasBrowserContent(tighter, category))) break;
     current = tighter;
     retryReason = issues[0] ?? "layout check failed";
   }
@@ -508,7 +533,7 @@ async function renderVerifiedSatori(
   spec: ImageSpec,
   theme: ImageTheme,
   postId: string,
-  opts: CodeRenderOpts
+  opts: CodeRenderOpts & { slide?: DeckSlide }
 ): Promise<CodeRenderResult> {
   const emit = opts.onStage ?? (() => {});
   const offset = opts.attemptOffset ?? 0;

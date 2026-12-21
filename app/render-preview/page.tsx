@@ -17,10 +17,11 @@ import { renderDesignedImage, type DesignBrief } from "@/lib/render-card";
 import { resolveTheme } from "@/lib/image-themes";
 import { specFromFields, toCodeFallbackSpec } from "@/lib/image-spec";
 import { buildModelImagePrompt } from "@/lib/imagen";
-import { renderVerifiedCode, renderVerifiedStandIn } from "@/lib/generation/image-pipeline";
+import { renderVerifiedCode, renderVerifiedSlide, renderVerifiedStandIn } from "@/lib/generation/image-pipeline";
 import { browserRendererUrl } from "@/lib/render/browser-client";
 import { GUIDE_SAMPLES } from "./guide-samples";
-import { CHART_SAMPLES, MATRIX_SAMPLE, STYLE_SAMPLES } from "./style-samples";
+import { DECK_VARIANTS } from "@/lib/render/templates/deck";
+import { CHART_SAMPLES, DECK_SAMPLE, MATRIX_SAMPLE, STYLE_SAMPLES } from "./style-samples";
 
 export const dynamic = "force-dynamic";
 
@@ -438,6 +439,24 @@ export default async function RenderPreviewPage() {
   const pairs: Awaited<ReturnType<typeof drawPair>>[] = [];
   for (const job of jobs) pairs.push(await drawPair(job));
 
+  // One carousel per deck design, drawn by the browser, then the same slides in
+  // satori: what a deck looks like when any slide of it fails in the browser.
+  const slideCategory = getImageCategory("infographic");
+  const decks: { title: string; slides: { src?: string; error?: string }[] }[] = [];
+  for (let variant = 0; variant <= DECK_VARIANTS; variant++) {
+    const engine = variant < DECK_VARIANTS ? "browser" : "satori";
+    const theme = resolveTheme(["arctic", "ember", "midnight", "arctic"][variant] ?? "arctic");
+    const slides: { src?: string; error?: string }[] = [];
+    for (let index = 0; index < DECK_SAMPLE.length; index++) {
+      const res = await renderVerifiedSlide(engine, slideCategory, specFromFields(slideCategory, theme.id, DECK_SAMPLE[index]), theme, "preview-deck", {
+        slide: { index, total: DECK_SAMPLE.length, variant },
+        deadline: Date.now() + 60_000,
+      });
+      slides.push(res.ok ? { src: `data:image/png;base64,${res.buffer.toString("base64")}` } : { error: res.issues.join("; ") });
+    }
+    decks.push({ title: `${engine === "browser" ? `Deck design ${variant + 1} of ${DECK_VARIANTS}` : "Satori backup"} · ${theme.id}`, slides });
+  }
+
   return (
     <div style={{ padding: 24, fontFamily: "system-ui, sans-serif", background: "#111", color: "#eee" }}>
       <h2 style={{ fontSize: 16, marginBottom: 4 }}>Browser renderer vs satori stand-in</h2>
@@ -467,6 +486,22 @@ export default async function RenderPreviewPage() {
           </div>
         ))}
       </div>
+      <h2 style={{ fontSize: 16, marginBottom: 12 }}>Carousel decks</h2>
+      {decks.map((d) => (
+        <div key={d.title} style={{ marginBottom: 20 }}>
+          <div style={{ fontSize: 13, marginBottom: 6 }}>{d.title}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+            {d.slides.map((s, i) =>
+              s.src ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={i} src={s.src} alt={`${d.title}, slide ${i + 1}`} style={{ width: "100%", display: "block" }} />
+              ) : (
+                <pre key={i} style={{ color: "#f87171", fontSize: 11, whiteSpace: "pre-wrap" }}>{s.error}</pre>
+              )
+            )}
+          </div>
+        </div>
+      ))}
       <h2 style={{ fontSize: 16, marginBottom: 4 }}>Guide samples</h2>
       <p style={{ fontSize: 12, color: "#aaa", marginBottom: 12 }}>
         The image-engine plan&apos;s five reference outputs. Code styles go through the real renderer and verifier; AI

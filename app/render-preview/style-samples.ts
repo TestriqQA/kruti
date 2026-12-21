@@ -389,3 +389,23 @@ export const MATRIX_SAMPLE: { themes: string[]; fields: Partial<ImageSpec> } = {
     core: "Quick Wins",
   },
 };
+
+/** One carousel: a hook, two points and a takeaway, drawn in every deck design. */
+export const DECK_SAMPLE: Partial<ImageSpec>[] = [
+  { headline: "Slow Queries Are Not Guesswork", subheadline: "How we cut a report from 9 seconds to 200 ms", heroIcon: "data" },
+  {
+    headline: "Read The Plan First",
+    subheadline: "The database already tells you where the time goes",
+    heroIcon: "search",
+    nodes: ["Run Explain Analyze", "Find The Seq Scan", "Check Row Estimates"],
+    icons: ["code", "search", "chart"],
+  },
+  {
+    headline: "Fix One Thing",
+    subheadline: "Change one index, then measure again",
+    heroIcon: "tools",
+    nodes: ["Add One Index", "Measure Again"],
+    icons: ["data", "time"],
+  },
+  { headline: "Measure, Then Touch The Code", subheadline: "Save this for your next slow page", heroIcon: "target" },
+];

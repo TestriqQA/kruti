@@ -3,11 +3,14 @@ import { storeImageBuffer } from "@/lib/imagen";
 import { getCarouselSpecPlan, type ImageSpec } from "@/lib/image-spec";
 import { getImageCategory, resolveImageCategory } from "@/lib/image-categories";
 import {
-  renderVerifiedCode,
+  renderVerifiedSlide,
   WEB_IMAGE_BUDGET_MS,
   CODE_RENDER_EXPECTED_MS,
 } from "@/lib/generation/image-pipeline";
-import { appendImageHistory } from "@/lib/image-history";
+import { browserRendererAvailable } from "@/lib/render/browser-client";
+import { DECK_VARIANTS } from "@/lib/render/templates/deck";
+import { layoutVariantFor } from "@/lib/image-themes";
+import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
@@ -253,12 +256,22 @@ export async function runCarouselGeneration(
       if (e.status === "retry") send({ type: "slide", index: planned, status: "retry", reason: e.reason });
     };
 
+    // One design for the whole deck, stepped by the decks this post already has
+    // (single images do not count), so making it again moves to the next design.
+    const decksBefore = parseImageHistory(post.imageHistory).filter((g) => g.length > 1).length;
+    const variant = layoutVariantFor(post.id, decksBefore, DECK_VARIANTS);
+    // And ONE engine: the browser when it can. If any slide fails there, every
+    // slide is drawn again in satori, so a saved deck never mixes the two.
+    let engine: "browser" | "satori" = browserRendererAvailable() ? "browser" : "satori";
+    // The browser stops early enough to leave satori time for the whole deck.
+    const engineDeadline = () => (engine === "browser" ? deadline - total * SLIDE_RESERVE_MS : deadline);
+
     let passing: Passing[] = [];
     for (let i = 0; i < total; i++) {
       if (signal?.aborted) break;
-      const res = await renderVerifiedCode(slideCategory, plan.slides[i], plan.theme, post.id, {
-        slide: { index: i, total },
-        deadline,
+      const res = await renderVerifiedSlide(engine, slideCategory, plan.slides[i], plan.theme, post.id, {
+        slide: { index: i, total, variant },
+        deadline: engineDeadline(),
         signal,
         announced: true,
         onStage: slideStage(i),
@@ -266,6 +279,13 @@ export async function runCarouselGeneration(
       // A cancel mid-render comes back as a failure; it is reported once, as a
       // cancel, below - not as this slide being unbuildable.
       if (signal?.aborted) break;
+      if (!res.ok && engine === "browser") {
+        console.warn(`[Carousel] ${post.id} slide ${i} failed in the browser - drawing the whole deck in satori: ${res.issues.join("; ")}`);
+        engine = "satori";
+        passing = [];
+        i = -1;
+        continue;
+      }
       if (!res.ok) {
         send({
           type: "slide",
@@ -292,6 +312,7 @@ export async function runCarouselGeneration(
       headlines = [];
       const uploaded: { planned: number; url: string; verify: "pass" | "skipped" }[] = [];
       let dropped = -1;
+      let switched = false;
 
       for (let j = 0; j < n; j++) {
         if (signal?.aborted) break;
@@ -302,14 +323,22 @@ export async function runCarouselGeneration(
             outOfTime = true;
             break;
           }
-          const res = await renderVerifiedCode(slideCategory, slide.spec, plan.theme, post.id, {
-            slide: { index: j, total: n },
-            deadline,
+          const res = await renderVerifiedSlide(engine, slideCategory, slide.spec, plan.theme, post.id, {
+            slide: { index: j, total: n, variant },
+            deadline: engineDeadline(),
             signal,
             announced: true,
             onStage: slideStage(slide.planned),
           });
           if (signal?.aborted) break; // reported as a cancel below, not a broken slide
+          if (!res.ok && engine === "browser") {
+            console.warn(`[Carousel] ${post.id} renumbering failed in the browser - drawing the whole deck in satori: ${res.issues.join("; ")}`);
+            engine = "satori";
+            // No place matches this one, so every slide is drawn again.
+            passing = passing.map((p) => ({ ...p, numbered: { index: -1, total: 0 } }));
+            switched = true;
+            break;
+          }
           if (!res.ok) {
             send({ type: "slide", index: slide.planned, status: "error", message: "Slide could not be built" });
             dropped = j;
@@ -339,6 +368,7 @@ export async function runCarouselGeneration(
       }
 
       if (outOfTime || signal?.aborted) break;
+      if (switched) continue;
       if (dropped >= 0) {
         passing = passing.filter((_, k) => k !== dropped);
         continue;
