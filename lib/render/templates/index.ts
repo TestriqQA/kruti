@@ -20,6 +20,10 @@ import { infographic } from "@/lib/render/templates/infographic";
 import { dataChart } from "@/lib/render/templates/data-chart";
 import { flowchart } from "@/lib/render/templates/flowchart";
 import { mindMap } from "@/lib/render/templates/mind-map";
+import { comparison } from "@/lib/render/templates/comparison";
+import { quoteCard } from "@/lib/render/templates/quote";
+import { playbook } from "@/lib/render/templates/playbook";
+import { eventBanner } from "@/lib/render/templates/event";
 import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templates/types";
 
 /**
@@ -49,6 +53,10 @@ const TEMPLATES: Record<string, BrowserTemplate> = {
   "data-chart": dataChart,
   "flowchart-framework": flowchart,
   "mind-map": mindMap,
+  "before-after": comparison,
+  "quote-card": quoteCard,
+  "playbook-cover": playbook,
+  "event-banner": eventBanner,
 };
 
 // Checked once at load, like the registry's own rules: a browser style with no

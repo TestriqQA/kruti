@@ -222,6 +222,100 @@ export const STYLE_SAMPLES: Record<string, { themes: string[]; fields: Partial<I
       cards: ["Calm", "Written Down"],
     },
   },
+  "before-after": {
+    themes: [
+      "arctic",
+      "ember",
+      "indigo"
+    ],
+    fields: {
+      headline: "Standup, Rebuilt",
+      subheadline: "Same meeting, fifteen minutes shorter",
+      heroIcon: "process",
+      nodes: [
+        "Round-Robin Updates",
+        "Blockers Only"
+      ],
+      icons: [
+        "team",
+        "writing"
+      ],
+      notes: [
+        "Everyone waits for their turn to speak",
+        "Written first, then we talk about two"
+      ],
+      cards: []
+    }
+  },
+  "quote-card": {
+    themes: [
+      "clay",
+      "ink",
+      "teal"
+    ],
+    fields: {
+      headline: "On Shipping",
+      subheadline: "Lesson from three platform rewrites",
+      heroIcon: "insight",
+      bodyText: "The rewrite was never the risk. Not deciding was.",
+      emphasis: "Not deciding"
+    }
+  },
+  "playbook-cover": {
+    themes: [
+      "sage",
+      "ember",
+      "indigo"
+    ],
+    fields: {
+      headline: "Before You Ship",
+      subheadline: "Five minutes that save a rollback",
+      heroIcon: "checklist",
+      nodes: [
+        "Migration Applied",
+        "Flags Default Off",
+        "Rollback Tested",
+        "Owner On Call"
+      ],
+      icons: [
+        "data",
+        "tooling",
+        "iterate",
+        "customer"
+      ],
+      cards: [
+        "Save This",
+        "5 Minutes"
+      ]
+    }
+  },
+  "event-banner": {
+    themes: [
+      "teal",
+      "indigo",
+      "ember"
+    ],
+    fields: {
+      headline: "Live Webinar: Hiring Without Regret",
+      subheadline: "What 200 interviews taught me about saying no",
+      heroIcon: "presentation",
+      nodes: [
+        "Thursday, 14 January",
+        "6:00 PM IST",
+        "On Zoom",
+        "For First-Time Founders"
+      ],
+      icons: [
+        "schedule",
+        "time",
+        "global",
+        "audience"
+      ],
+      cards: [
+        "Save Your Seat"
+      ]
+    }
+  },
   "mind-map": {
     themes: ["plum", "teal", "sand"],
     fields: {

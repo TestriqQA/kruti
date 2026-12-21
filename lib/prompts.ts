@@ -604,6 +604,16 @@ const STYLE_FIELD_GUIDE: Record<
   string,
   { nodes?: string; notes?: string; core?: string; axes?: string; headline?: string; markers?: string; bodyText?: string; emphasis?: string; passage?: string }
 > = {
+  "before-after": {
+    notes: `- "notes": what EACH side looks like in practice or leads to, same order and same length as "nodes": the concrete detail behind the label, not the label again. 4 to 9 words, at most 52 characters, sentence case, no ending period. Drawn from the post, never invented.`,
+  },
+  "quote-card": {
+    headline: DESIGN_FIELD_GUIDE.headline,
+    emphasis: `- "emphasis": the 1 to 4 words, side by side, in "bodyText" that carry its meaning, copied exactly as they stand there.`,
+  },
+  "event-banner": {
+    nodes: `- "nodes": 1 to 4 practical details a reader needs, exactly as the post gives them: the date, the time, the place or platform, who it is for. Each 1 to 4 words, at most 28 characters. If the post gives no such details, use what the announcement covers. Never invent a date, a place or a price.`,
+  },
   "venn-matrix": {
     nodes: `- FIRST decide which diagram the post calls for. VENN: the post is about 2 or 3 things coming together. MATRIX: the post sorts or prioritises things on two scales. When unsure, use VENN.
 - "nodes": for a VENN, the 2 or 3 things that overlap. For a MATRIX, EXACTLY 4 quadrant names in this order: top left (low on the first axis, high on the second), top right (high on both), bottom left (low on both), bottom right (high on the first axis, low on the second). Check that each name is true of its corner. Each 1 to 3 words, at most 24 characters.`,
