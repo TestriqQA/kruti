@@ -75,6 +75,34 @@ ENV PORT=3000
 RUN groupadd --system --gid 1001 nodejs \
  && useradd --system --uid 1001 --gid nodejs nextjs
 
+# Headless Chromium for the image-renderer service (docker/image-renderer.mjs),
+# which compose.yaml runs from this same image. Only the headless shell, not
+# full Chrome, and only the libraries Playwright lists for it on Debian 12 -
+# not `--with-deps`, which adds X11 and a dozen font packages. No system fonts:
+# templates use the bundled lib/fonts files, served from memory.
+# Early in the stage so this layer is rebuilt only when Playwright's version
+# changes, not on every code change. The app's own containers carry it too
+# (same image) but never start it.
+#
+# Emergency escape hatch: `--build-arg IMAGE_BROWSER=skip` builds without the
+# browser (no CDN download, no check), e.g. when Playwright's CDN is down and a
+# hotfix must ship. The app is unaffected - browser styles fall back to satori
+# - and the image-renderer container just fails its renders until the next
+# normal build.
+ARG IMAGE_BROWSER=install
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 \
+      libdbus-1-3 libdrm2 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 \
+      libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
+      libxkbcommon0 libxrandr2 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=deps /app/node_modules/playwright-core ./node_modules/playwright-core
+RUN if [ "$IMAGE_BROWSER" = "skip" ]; then echo "image browser: skipped"; \
+    else node node_modules/playwright-core/cli.js install --only-shell --no-progress chromium \
+      && chmod -R a+rX /ms-playwright; fi
+
 # The traced server and its node_modules subset.
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 # Static assets and public/ are not part of the trace and must come separately.
@@ -128,8 +156,9 @@ COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 # Box runtime helpers. The cron service runs this same image with
 # docker/cron-runner.mjs, which reads its schedules from vercel.json - so both
 # have to be in the image. healthcheck.mjs is the probe below. storage-migrate.mjs
-# is run by hand for the move from Vercel Blob to S3.
-COPY --from=builder --chown=nextjs:nodejs /app/docker/cron-runner.mjs /app/docker/healthcheck.mjs /app/docker/ocr-check.mjs /app/docker/storage-migrate.mjs ./docker/
+# is run by hand for the move from Vercel Blob to S3. image-renderer.mjs is the
+# image-renderer service; chromium-check.mjs is its build check below.
+COPY --from=builder --chown=nextjs:nodejs /app/docker/cron-runner.mjs /app/docker/healthcheck.mjs /app/docker/ocr-check.mjs /app/docker/storage-migrate.mjs /app/docker/image-renderer.mjs /app/docker/chromium-check.mjs ./docker/
 COPY --from=builder --chown=nextjs:nodejs /app/vercel.json ./vercel.json
 
 USER nextjs
@@ -137,6 +166,11 @@ USER nextjs
 # Start the OCR worker once from the files this image actually ships. At run
 # time a missing file only shows up as "text check skipped" in the logs.
 RUN node docker/ocr-check.mjs
+
+# Start the image-renderer service and render one page with a bundled font. A
+# missing library or browser would otherwise only show at run time, as every
+# browser-drawn image silently falling back to satori.
+RUN if [ "$IMAGE_BROWSER" = "skip" ]; then echo "chromium-check: skipped"; else node docker/chromium-check.mjs; fi
 
 # lib/storage.ts loads the S3 client on the first S3 call, so a copy the tracer
 # missed would surface as a failed upload instead of a failed build.

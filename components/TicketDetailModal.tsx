@@ -489,11 +489,13 @@ export default function TicketDetailModal({
                   <ChevronLeft className="h-5 w-5" />
                 </button>
               )}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              <PostImage
                 src={shots[lightbox].url}
                 alt={shots[lightbox].name}
                 className="max-h-[75vh] min-h-0 rounded-control object-contain"
+                fallbackClassName="h-64 w-80 max-w-full"
+                iconClassName="w-8 h-8"
+                label="Image no longer available"
               />
               {shots.length > 1 && (
                 <button
