@@ -276,11 +276,12 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
     case "event-banner":
       return { ...none, nodes: true, cards: true };
     case "before-after":
-      return { ...none, nodes: true, cards: true, bodyText: true, sideLabels: true };
+      return { ...none, nodes: true, notes: true, cards: true, bodyText: true, sideLabels: true };
     case "data-chart":
       // No chart -> StatHero, which is built on bodyText and shows chips.
       return { ...none, chart: true, bodyText: true, cards: true };
     case "quote-card":
+      return { ...none, bodyText: true, emphasis: true };
     case "social-screenshot":
       return { ...none, bodyText: true };
     case "chat-mockup":
@@ -521,7 +522,8 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
   };
 
   if (NODE_LAYOUTS.has(category.id) && s.nodes.length === 0) {
-    s.cards = [];
+    // The banner still sets its call to action.
+    if (category.id !== "event-banner") s.cards = [];
     s.notes = [];
     s.icons = [];
   }
@@ -538,7 +540,14 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     }
   }
   if (category.id === "before-after" && s.bodyText) s.cards = [];
-  if (category.id === "event-banner") s.cards = s.cards.slice(0, 1);
+  if (category.id === "event-banner") {
+    s.cards = s.cards.slice(0, 1);
+    // The call to action is a button; repeated among the details it would be set twice.
+    const cta = s.cards[0]?.toLowerCase();
+    const keep = s.nodes.map((x) => x.toLowerCase() !== cta);
+    s.nodes = s.nodes.filter((_, i) => keep[i]);
+    s.icons = s.icons.filter((_, i) => keep[i]);
+  }
   if (category.id === "data-chart" && s.chart && s.chart.points.length > 0) {
     s.cards = [];
     s.bodyText = "";
@@ -669,7 +678,7 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
     headline,
     subheadline: opened(clampSubhead(raw.subheadline)),
     // A spoken line is a quote: whole sentences, never cut mid-way like other body text.
-    bodyText: category.id === "audiogram" ? sentenceStart(clampSentence(plainLine(raw.bodyText), 200)) : clampBodyText(raw.bodyText),
+    bodyText: category.id === "audiogram" ? sentenceStart(clampSentence(plainLine(raw.bodyText), 200)) : category.id === "quote-card" ? sentenceStart(clampBodyText(raw.bodyText)) : clampBodyText(raw.bodyText),
     nodes: nodes.map(opened),
     icons,
     notes: notes.map(opened),
@@ -1112,9 +1121,12 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
       return !!spec.bodyText;
     case "annotated-page":
       return (spec.passage?.length ?? 0) >= 2 && spec.passage!.some((p) => p.mark);
+    case "before-after":
+      return spec.nodes.length === 2;
     case "infographic":
     case "flowchart-framework":
     case "mind-map":
+    case "playbook-cover":
     case "sticky-notes":
     case "timeline-road":
     case "red-flags":
@@ -1136,7 +1148,11 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
  */
 export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
   const target = satoriStandInFor(category);
-  if (target.id === category.id) return { spec: normalizeSpecForLayout({ ...spec, variant: undefined }, category), category };
+  if (target.id === category.id) {
+    // The satori comparison names each side and nothing more.
+    const notes = category.id === "before-after" ? [] : spec.notes;
+    return { spec: normalizeSpecForLayout({ ...spec, notes, variant: undefined }, category), category };
+  }
   const messages = spec.messages ?? [];
   const landing = [...messages].reverse().find((m) => m.from === "me") ?? messages[messages.length - 1];
   const dated = (spec.markers ?? []).map((when, i) => {
