@@ -173,6 +173,10 @@ function specFieldEntries(spec: ImageSpec): Array<{ field: string; text: string 
   (spec.tip ?? []).forEach((t, i) => add(`tip[${i}]`, t));
   add("core", spec.core);
   (spec.axes ?? []).forEach((t, i) => add(`axes[${i}]`, t));
+  (spec.passage ?? []).forEach((p, i) => {
+    add(`passage[${i}].text`, p.text);
+    add(`passage[${i}].note`, p.note);
+  });
   add("code.file", spec.code?.file);
   (spec.code?.lines ?? []).forEach((t, i) => add(`code.lines[${i}]`, t));
   add("chatWith", spec.chatWith);
@@ -341,12 +345,21 @@ function checkLaidOutText(texts: TextBox[], spec: ImageSpec, frame: { width: num
   // A string can land in one element (the usual case), inside a longer one
   // (a chart note with a prefix), or across consecutive elements (a label the
   // layout splits). Anything else was dropped or cut by the layout.
+  // Pieces of a string the layout splits: a marked phrase can read exactly like
+  // the headline ("Saying No" / "saying no") without being a second copy of it.
+  const pieces = new Set<number>();
+  for (const req of spec.requiredText) {
+    const r = normalizeText(req);
+    if (r && !texts.some((t) => t.norm === r)) findSplitRun(texts, r)?.forEach((t) => pieces.add(t.i));
+  }
   const carriersByReq: TextBox[][] = spec.requiredText.map((req, idx) => {
     const r = normalizeText(req);
     if (!r) return [];
     // Exact elements first, so a short chip ("AI") is matched to its own chip
     // and not to the headline that happens to contain the same word.
     const exact = texts.filter((t) => t.norm === r);
+    const own = exact.filter((t) => !pieces.has(t.i));
+    if (own.length > 0) return own;
     if (exact.length > 0) return exact;
     const whole = texts.filter((t) => containsPhrase(t.norm, r));
     if (whole.length > 0) return whole;
