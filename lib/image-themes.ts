@@ -535,6 +535,16 @@ export function themeMenuFrom(
   return Array.from({ length: n }, (_, i) => list[(start + i) % list.length]);
 }
 
+/**
+ * Which of a style's `count` layouts this image gets. Seeded by the post and
+ * stepped by the same offset as the palette, so a regenerate - or the next post
+ * in a bulk run - always moves on to a different layout. The seed is salted so
+ * the layout is not tied to the palette.
+ */
+export function layoutVariantFor(seed: string, offset: number, count: number): number {
+  return count > 1 ? (hash32(`${seed || ""}:layout`) + offset) % count : 0;
+}
+
 export function assignTheme(seed: string, offset = 0): ImageTheme {
   const i = (hash32(seed || "") + offset) % IMAGE_THEMES.length;
   return IMAGE_THEMES[i];

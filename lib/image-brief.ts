@@ -268,11 +268,18 @@ export function clampNodeSet(
   maxItems: number,
   maxLen: number,
   noteLen = 72
-): { nodes: string[]; icons: string[]; notes: string[] } {
+): {
+  nodes: string[];
+  icons: string[];
+  notes: string[];
+  /** For each kept node, its index in the raw list: how a caller aligns another parallel list. */
+  kept: number[];
+} {
   const nodes: string[] = [];
   const icons: string[] = [];
   const notes: string[] = [];
-  if (!Array.isArray(rawNodes)) return { nodes, icons, notes };
+  const kept: number[] = [];
+  if (!Array.isArray(rawNodes)) return { nodes, icons, notes, kept };
   const iconArr = Array.isArray(rawIcons) ? rawIcons : [];
   const noteArr = Array.isArray(rawNotes) ? rawNotes : [];
   const seen = new Set<string>();
@@ -283,10 +290,11 @@ export function clampNodeSet(
     if (!label || seen.has(key)) return;
     seen.add(key);
     nodes.push(label);
+    kept.push(i);
     icons.push(clampHeadline(String(iconArr[i] ?? ""), 24));
     notes.push(clampHeadline(String(noteArr[i] ?? ""), noteLen));
   });
-  return { nodes, icons, notes: notes.some(Boolean) ? notes : [] };
+  return { nodes, icons, notes: notes.some(Boolean) ? notes : [], kept };
 }
 
 /**
