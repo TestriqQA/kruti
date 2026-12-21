@@ -578,6 +578,7 @@ const DESIGN_FIELD_GUIDE = {
   - "points": 2 to 6 entries (a donut may have just 1). "label" names what the figure is, 1 to 3 words, at most 18 characters. "value" is the plain number (63 for 63%, 2.4 for $2.4M). "display" is the figure exactly as it should be printed, at most 9 characters ("63%", "$2.4M", "3x", "120").
   - "kind": "line" ONLY for one measure over time, points in time order; "donut" ONLY for percentages of one whole (a single percentage, or shares that add up to 100 or less); otherwise "bar".
   - "note": the context or source of the figures as the post states it, at most 70 characters, or "".
+  - If the post gives just ONE figure and it is not a percentage, return "chart": null and put that figure ALONE in "bodyText", as the post writes it, at most 14 characters ("40x", "$2.4M", "₹12 lakh").
   - If the post contains no figure at all, return "chart": null and put the single most important claim in "bodyText".`,
   chatWith: `- "chatWith": who the author is talking to, as a ROLE in 1 to 3 words, at most 24 characters, Title Case ("Recruiter", "New Client", "My Manager", "Junior Dev"). Never a person's name, a company or a brand.`,
   messages: `- "messages": the chat itself, 2 to 5 messages in order. Each is {"from": "them" | "me", "text": ...}; "me" is the author. Each text one short, natural chat line from the post's own content, at most 90 characters, sentence case, no hashtags. The exchange builds to the post's point, landing it in the LAST message. Never invent facts, figures or names the post does not state.`,

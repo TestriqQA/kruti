@@ -1112,6 +1112,9 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
       return !!spec.bodyText;
     case "annotated-page":
       return (spec.passage?.length ?? 0) >= 2 && spec.passage!.some((p) => p.mark);
+    case "infographic":
+    case "flowchart-framework":
+    case "mind-map":
     case "sticky-notes":
     case "timeline-road":
     case "red-flags":
@@ -1133,7 +1136,7 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
  */
 export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
   const target = satoriStandInFor(category);
-  if (target.id === category.id) return { spec: normalizeSpecForLayout(spec, category), category };
+  if (target.id === category.id) return { spec: normalizeSpecForLayout({ ...spec, variant: undefined }, category), category };
   const messages = spec.messages ?? [];
   const landing = [...messages].reverse().find((m) => m.from === "me") ?? messages[messages.length - 1];
   const dated = (spec.markers ?? []).map((when, i) => {
@@ -1149,6 +1152,8 @@ export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: 
     {
       ...spec,
       categoryId: target.id,
+      // Satori has one layout per style.
+      variant: undefined,
       subheadline: spec.axes ? spec.axes.join(" x ") : keyLine || spec.subheadline,
       notes: dated.length > 0 ? dated : spec.notes,
       bodyText: landing ? clampBodyText(landing.text) : quoted?.text ?? spec.bodyText,
@@ -1181,7 +1186,7 @@ export function describeImageSpec(spec: ImageSpec): string {
   if (spec.core) parts.push(`| key line: ${spec.core}`);
   if (spec.axes) parts.push(`| axes: ${spec.axes.join(" x ")}`);
   if (spec.code) parts.push(`| code: ${spec.code.file || "snippet"}, ${spec.code.lines.length} lines`);
-  if (category.variants > 1) parts.push(`| layout: ${(spec.variant ?? 0) + 1}/${category.variants}`);
+  if (category.variants > 1 && spec.variant !== undefined) parts.push(`| layout: ${spec.variant + 1}/${category.variants}`);
   if (spec.chart) parts.push(`| ${spec.chart.kind} chart: ${spec.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);
   if (spec.layout) parts.push(`| layout: ${spec.layout}`);
   parts.push(`| theme: ${spec.themeId}`);
@@ -1275,7 +1280,8 @@ export async function getImageSpec(
   // post keeps the colours its own style would have had.
   const menu = themeMenuFor(category, opts.seed, opts.themeOffset);
   const style = resolveVisualStyle(effective.visualStyle, opts.seed);
-  const variant = layoutVariantFor(opts.seed, opts.themeOffset, effective.variants);
+  // Set for the model route too: its code fallback draws one of these layouts.
+  const variant = layoutVariantFor(opts.seed, opts.themeOffset, codeFallbackFor(category).variants);
 
   const prompt = buildImageSpecPrompt({
     title: post.title,

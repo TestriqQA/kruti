@@ -169,7 +169,118 @@ export const STYLE_SAMPLES: Record<string, { themes: string[]; fields: Partial<I
       ],
     },
   },
+  infographic: {
+    themes: ["arctic", "ember", "indigo"],
+    fields: {
+      headline: "5 Checks Before You Ship",
+      subheadline: "The short list I run before every release",
+      heroIcon: "launch",
+      nodes: ["Smoke Test The Build", "Check The Rollback", "Read The Logs", "Tell Support", "Watch For An Hour"],
+      icons: ["approve", "iterate", "search", "message", "time"],
+      notes: [
+        "Open the five screens users see most",
+        "Know the exact command to undo it",
+        "Errors hide where nobody looks",
+        "They hear about bugs before you do",
+        "Most failures show up early",
+      ],
+      cards: ["10 Minutes", "No Surprises"],
+    },
+  },
+  "data-chart": {
+    themes: ["arctic", "indigo", "teal"],
+    fields: {
+      headline: "Where Our Bugs Come From",
+      subheadline: "Six months of production incidents, sorted",
+      heroIcon: "fix",
+      chart: {
+        kind: "bar",
+        points: [
+          { label: "Config", value: 42, display: "42" },
+          { label: "Code", value: 27, display: "27" },
+          { label: "Data", value: 19, display: "19" },
+          { label: "Network", value: 8, display: "8" },
+        ],
+        note: "96 incidents, January to June",
+      },
+    },
+  },
+  "flowchart-framework": {
+    themes: ["arctic", "sage", "teal"],
+    fields: {
+      headline: "How We Handle A Production Bug",
+      subheadline: "The same path every time, day or night",
+      heroIcon: "fix",
+      nodes: ["Reproduce It", "Find The Cause", "Write The Test", "Fix And Ship"],
+      icons: ["search", "question", "code", "launch"],
+      notes: [
+        "If you cannot see it, you cannot fix it",
+        "Follow the logs, not the guesses",
+        "It should fail before the fix",
+        "Small change, reviewed, same day",
+      ],
+      cards: ["Calm", "Written Down"],
+    },
+  },
+  "mind-map": {
+    themes: ["plum", "teal", "sand"],
+    fields: {
+      headline: "What Makes A Senior Engineer",
+      subheadline: "Only one of these is about code",
+      heroIcon: "growth",
+      nodes: ["Clear Writing", "Good Judgement", "Mentoring Others", "Owning Outcomes", "Deep Debugging"],
+      icons: ["writing", "balance", "team", "target", "search"],
+      cards: ["Not Years", "Habits"],
+    },
+  },
 };
+
+/** The charts data-chart draws besides bars, and the single figure it sets when a post has nothing to compare. */
+export const CHART_SAMPLES: { themes: string[]; fields: Partial<ImageSpec> }[] = [
+  {
+    themes: ["ember", "sage", "midnight"],
+    fields: {
+      headline: "Followers After One Year Of Posting",
+      heroIcon: "growth",
+      chart: {
+        kind: "line",
+        points: [
+          { label: "Jan", value: 400, display: "400" },
+          { label: "Apr", value: 1100, display: "1.1K" },
+          { label: "Jul", value: 2600, display: "2.6K" },
+          { label: "Oct", value: 4100, display: "4.1K" },
+          { label: "Dec", value: 7800, display: "7.8K" },
+        ],
+      },
+    },
+  },
+  {
+    themes: ["paper", "plum", "arctic"],
+    fields: {
+      headline: "How I Spend A Work Week",
+      subheadline: "Meetings won, as usual",
+      heroIcon: "time",
+      chart: {
+        kind: "donut",
+        points: [
+          { label: "Meetings", value: 45, display: "45%" },
+          { label: "Coding", value: 30, display: "30%" },
+          { label: "Reviews", value: 15, display: "15%" },
+        ],
+      },
+    },
+  },
+  {
+    themes: ["teal", "arctic", "midnight"],
+    fields: {
+      headline: "Faster After One Index",
+      subheadline: "The query was fine, the scan was not",
+      heroIcon: "speed",
+      bodyText: "40x",
+      cards: ["One Line", "No New Server"],
+    },
+  },
+];
 
 /** The other half of venn-matrix: four items on two axes draw as a 2x2 in the same three layout slots. */
 export const MATRIX_SAMPLE: { themes: string[]; fields: Partial<ImageSpec> } = {

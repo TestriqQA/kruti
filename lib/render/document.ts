@@ -86,6 +86,12 @@ export function initialsOf(name: string): string {
   );
 }
 
+/** `fill` moved `amount` (0-1) away from the colour of the text on it, so contrast only ever grows. */
+export function away(fill: string, ink: string, amount: number): string {
+  const sum = [1, 3, 5].reduce((n, at) => n + parseInt(ink.slice(at, at + 2), 16), 0);
+  return mix(fill, sum > 382 ? "#000000" : "#FFFFFF", amount);
+}
+
 /** `a` moved `amount` (0-1) of the way to `b`, as opaque hex: a tint the verifier can measure text against. */
 export function mix(a: string, b: string, amount: number): string {
   const ch = (hex: string, at: number) => parseInt(hex.replace("#", "").slice(at, at + 2), 16);
