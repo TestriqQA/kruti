@@ -1,11 +1,10 @@
 import { prisma } from "@/lib/prisma";
-import { parseCarouselImages, parseImageHistory } from "@/lib/image-history";
 import { deleteFile, listFiles, storageKey } from "@/lib/storage";
 
 const CLEANUP_AGE_DAYS = 7;
 
 /**
- * Where the orphan pass looks. NEVER add "support/" here: ticket screenshots are
+ * Where cleanup looks. NEVER add "support/" here: ticket screenshots are
  * not post media and are kept on purpose (see lib/support.ts).
  *  - generated/  AI images, code renders, carousel slides, web crops
  *  - uploads/    images the user uploaded
@@ -15,17 +14,19 @@ const CLEANUP_AGE_DAYS = 7;
  */
 const SWEPT_PREFIXES = ["generated/", "uploads/", "documents/", "cropped/"];
 
-/** The orphan pass may delete up to this many files whatever share they are. */
+/** One run may delete up to this many files whatever share they are. */
 const SWEEP_SMALL_BATCH = 10;
 /** Above that, a run that would delete more than this share of the files stops. */
 const SWEEP_MAX_SHARE = 0.5;
+/** Links are read again before every batch of this many deletions. */
+const DELETE_BATCH = 25;
 
 export interface CleanupResult {
   deleted: number;
   errors: number;
   /** Set when the run did nothing because cleanup is not enabled here. */
   skipped?: "disabled";
-  /** Set when the orphan pass stopped itself; the reason, for whoever looks. */
+  /** Set when the run stopped itself; the reason, for whoever looks. */
   refused?: string;
 }
 
@@ -44,7 +45,7 @@ export function isImageCleanupEnabled(): boolean {
 }
 
 /**
- * Why the orphan pass must not run, or null when it may. The second lock, for a
+ * Why the run must not delete anything, or null when it may. The second lock, for a
  * deployment that has cleanup enabled but points at the wrong database or store:
  * there almost every file looks unused. Refusing costs some storage; deleting
  * cannot be undone.
@@ -66,33 +67,78 @@ export function sweepRefusal(
   return null;
 }
 
-type PostImageFields = {
-  imageUrl: string | null;
-  carouselImages: string | null;
-  imageHistory: string | null;
-  documentUrl?: string | null;
-};
-
 /**
- * Every blob URL a post still points at: the main image, every carousel slide,
- * every past generation in imageHistory, and the uploaded PDF. The orphan pass
- * keeps all of these - keeping only imageUrl used to delete carousel slides
- * 2..N and the whole restore history of drafts a week after they were made.
+ * Every address inside a stored column: a bare URL, or JSON text of any shape
+ * (Post.carouselImages, Post.imageHistory, SupportTicket.screenshots).
+ *
+ * Deliberately not the parse helpers in lib/image-history.ts: those answer "no
+ * images" for text they cannot read, which is right for a gallery and wrong
+ * here, where "no images" means "delete the files". Text that is not valid JSON
+ * is searched for addresses instead.
  */
-function referencedUrls(post: PostImageFields): string[] {
-  const urls: string[] = [];
-  if (post.imageUrl) urls.push(post.imageUrl);
-  urls.push(...parseCarouselImages(post.carouselImages));
-  for (const group of parseImageHistory(post.imageHistory)) urls.push(...group);
-  if (post.documentUrl) urls.push(post.documentUrl);
-  return urls;
+export function linkedUrls(raw: string | null | undefined): string[] {
+  const text = raw?.trim();
+  if (!text) return [];
+  if (!/^[[{"]/.test(text)) return [text];
+  try {
+    const urls: string[] = [];
+    const walk = (value: unknown): void => {
+      if (typeof value === "string") {
+        if (value) urls.push(value);
+      } else if (value && typeof value === "object") {
+        Object.values(value).forEach(walk);
+      }
+    };
+    walk(JSON.parse(text));
+    return urls;
+  } catch {
+    return text.match(/https?:\/\/[^\s"'\\,[\]{}]+/g) ?? [];
+  }
+}
+
+/** The paths of every file this database still links. */
+async function linkedKeys(): Promise<Set<string>> {
+  const posts = await prisma.post.findMany({
+    where: {
+      OR: [
+        { imageUrl: { not: null } },
+        { carouselImages: { not: null } },
+        { imageHistory: { not: null } },
+        { documentUrl: { not: null } },
+      ],
+    },
+    select: { imageUrl: true, carouselImages: true, imageHistory: true, documentUrl: true },
+  });
+  const tickets = await prisma.supportTicket.findMany({
+    where: { screenshots: { not: null } },
+    select: { screenshots: true },
+  });
+
+  const keys = new Set<string>();
+  const add = (raw: string | null) => {
+    // By path, not full URL: see storageKey().
+    for (const url of linkedUrls(raw)) keys.add(storageKey(url));
+  };
+  for (const p of posts) {
+    add(p.imageUrl);
+    add(p.carouselImages);
+    add(p.imageHistory);
+    add(p.documentUrl);
+  }
+  for (const t of tickets) add(t.screenshots);
+  return keys;
 }
 
 /**
- * Deletes stored images for posts that were published 7+ days ago - the
- * main image, the carousel slides and the image history - and clears imageUrl
- * (the LinkedIn link is preserved via linkedinPostId). Also cleans up orphaned
- * blob files that no post references any more.
+ * Deletes stored files that are 7+ days old and that nothing links any more:
+ * replaced uploads and crops, abandoned generations, files of deleted posts.
+ *
+ * A file a post still links is NEVER deleted, whatever the post's age or status:
+ * the image, every carousel slide, the whole image history and the PDF. Cleanup
+ * used to delete a post's images a week after it was published; keeping them
+ * costs next to nothing, and users look back at old posts.
+ *
+ * It only deletes files. It never changes a row.
  *
  * Every caller (cron route, /api/scheduler, the admin route) comes through here,
  * so this is where the IMAGE_CLEANUP_ENABLED lock lives.
@@ -109,71 +155,8 @@ export async function cleanupOldImages(): Promise<CleanupResult> {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - CLEANUP_AGE_DAYS);
 
-  // Published posts older than the cutoff that still hold their image.
-  // imageUrl is the "not cleaned yet" marker: it is cleared below, so a post is
-  // picked up once, not every night.
-  const postsToClean = await prisma.post.findMany({
-    where: {
-      postedToLinkedIn: true,
-      imageUrl: { not: null },
-      updatedAt: { lt: cutoff },
-    },
-    select: {
-      id: true,
-      imageUrl: true,
-      carouselImages: true,
-      imageHistory: true,
-    },
-  });
-
-  for (const post of postsToClean) {
-    // documentUrl is deliberately not part of this pass (the PDF stays)
-    const urls = Array.from(new Set(referencedUrls(post)));
-
-    for (const url of urls) {
-      try {
-        await deleteFile(url);
-        console.log(`[Cleanup] Deleted blob: ${url}`);
-      } catch (err) {
-        console.error(`[Cleanup] Failed to delete blob for post ${post.id}:`, (err as Error).message);
-        errors++;
-      }
-    }
-
-    // Clear imageUrl (keep linkedinPostId). carouselImages and imageHistory
-    // keep their URLs on purpose: there is no image event table, and admin
-    // usage analytics (lib/usage-analytics.ts) counts images and cost from
-    // those URLs and the timestamps in their filenames.
-    try {
-      await prisma.post.update({
-        where: { id: post.id },
-        data: { imageUrl: null },
-      });
-      deleted++;
-    } catch (err) {
-      console.error(`[Cleanup] Failed to update post ${post.id}:`, (err as Error).message);
-      errors++;
-    }
-  }
-
-  // Clean up orphaned blobs - blobs under the post-media prefixes that no post
-  // references (SWEPT_PREFIXES).
   try {
-    const activePosts = await prisma.post.findMany({
-      where: {
-        OR: [
-          { imageUrl: { not: null } },
-          { carouselImages: { not: null } },
-          { imageHistory: { not: null } },
-          { documentUrl: { not: null } },
-        ],
-      },
-      select: { imageUrl: true, carouselImages: true, imageHistory: true, documentUrl: true },
-    });
-    const activeKeys = new Set<string>();
-    for (const p of activePosts) {
-      for (const url of referencedUrls(p)) activeKeys.add(storageKey(url));
-    }
+    const activeKeys = await linkedKeys();
 
     // List everything first and delete nothing yet: whether this run is safe can
     // only be judged from the whole picture.
@@ -186,7 +169,6 @@ export async function cleanupOldImages(): Promise<CleanupResult> {
         const page = await listFiles(prefix, cursor);
         for (const file of page.files) {
           listed++;
-          // By path, not full URL: see storageKey().
           if (activeKeys.has(storageKey(file.url))) inUse++;
           else if (file.uploadedAt < cutoff) orphans.push(file.url);
         }
@@ -206,18 +188,24 @@ export async function cleanupOldImages(): Promise<CleanupResult> {
       return { deleted, errors: errors + 1, refused: refusal };
     }
 
-    for (const url of orphans) {
-      try {
-        await deleteFile(url);
-        deleted++;
-        console.log(`[Cleanup] Deleted orphaned blob: ${storageKey(url)}`);
-      } catch (err) {
-        console.error(`[Cleanup] Failed to delete orphaned blob:`, (err as Error).message);
-        errors++;
+    for (let i = 0; i < orphans.length; i += DELETE_BATCH) {
+      // An open editor tab can put an old image back on its post while this
+      // runs, so nothing is deleted on the strength of an earlier read.
+      const linkedNow = await linkedKeys();
+      for (const url of orphans.slice(i, i + DELETE_BATCH)) {
+        if (linkedNow.has(storageKey(url))) continue;
+        try {
+          await deleteFile(url);
+          deleted++;
+          console.log(`[Cleanup] Deleted unlinked file: ${storageKey(url)}`);
+        } catch (err) {
+          console.error(`[Cleanup] Failed to delete unlinked file:`, (err as Error).message);
+          errors++;
+        }
       }
     }
   } catch (err) {
-    console.error("[Cleanup] Error cleaning orphaned blobs:", (err as Error).message);
+    console.error("[Cleanup] Stopped on an error:", (err as Error).message);
     errors++;
   }
 
