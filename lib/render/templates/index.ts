@@ -7,6 +7,11 @@ import { iceberg } from "@/lib/render/templates/iceberg";
 import { stickyNotes } from "@/lib/render/templates/sticky-notes";
 import { timeline } from "@/lib/render/templates/timeline";
 import { typographyPoster } from "@/lib/render/templates/typography";
+import { vennMatrix } from "@/lib/render/templates/venn";
+import { redFlags } from "@/lib/render/templates/red-flags";
+import { starterPack } from "@/lib/render/templates/starter-pack";
+import { notesPage } from "@/lib/render/templates/notes-page";
+import { notificationMockup } from "@/lib/render/templates/notifications";
 import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templates/types";
 
 /**
@@ -23,6 +28,11 @@ const TEMPLATES: Record<string, BrowserTemplate> = {
   "sticky-notes": stickyNotes,
   "code-snippet": codeSnippet,
   "typography-poster": typographyPoster,
+  "venn-matrix": vennMatrix,
+  "red-flags": redFlags,
+  "starter-pack": starterPack,
+  "notes-page": notesPage,
+  "notification-mockup": notificationMockup,
 };
 
 // Checked once at load, like the registry's own rules: a browser style with no

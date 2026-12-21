@@ -75,4 +75,69 @@ export const STYLE_SAMPLES: Record<string, { themes: string[]; fields: Partial<I
       subheadline: "Most wrong turns can be undone by Friday",
     },
   },
+  "venn-matrix": {
+    themes: ["arctic", "indigo", "teal"],
+    fields: {
+      headline: "Where Good Hires Come From",
+      subheadline: "Either one alone will cost you a year",
+      nodes: ["Can Do The Work", "Wants To Learn"],
+      icons: ["build", "learning"],
+      notes: ["Proof from a real project, not a quiz", "Asks why before asking how"],
+      core: "Hire Them",
+    },
+  },
+  "red-flags": {
+    themes: ["paper", "ember", "clay"],
+    fields: {
+      headline: "Red Flags In A Job Post",
+      subheadline: "Read these lines twice before you apply",
+      nodes: ["We Are Like A Family", "Must Handle Pressure", "Salary Discussed Later", "Wear Many Hats"],
+      notes: ["Saying no will feel personal", "The team is already short of people", "It is lower than you hope", "Three jobs on one payslip"],
+    },
+  },
+  "starter-pack": {
+    themes: ["ember", "plum", "citrus"],
+    fields: {
+      headline: "First-Time Manager Starter Pack",
+      subheadline: "Tag someone who just got promoted",
+      nodes: ["Back-To-Back Calls", "Cold Coffee", "A Book Never Finished", "37 Open Tabs"],
+      icons: ["meeting", "coffee", "learning", "layers"],
+    },
+  },
+  "notes-page": {
+    themes: ["paper", "sage", "slate"],
+    fields: {
+      headline: "How I Run A Weekly Review",
+      subheadline: "Thirty minutes every Friday, no slides",
+      heroIcon: "checklist",
+      nodes: ["Close Open Loops", "Read The Numbers", "Pick One Focus"],
+      icons: ["checklist", "metrics", "target"],
+      notes: ["Reply, delegate or delete", "Two figures, same two every week", "One outcome for the coming week"],
+      core: "If it takes more than thirty minutes, the week was the problem",
+    },
+  },
+  "notification-mockup": {
+    themes: ["midnight", "indigo", "arctic"],
+    fields: {
+      headline: "How A Focus Hour Really Goes",
+      subheadline: "Blocked in the calendar, never in real life",
+      nodes: ["Focus Time Started", "Quick Question", "Meeting Moved To Now"],
+      icons: ["schedule", "message", "alert"],
+      notes: ["Notifications paused for one hour", "Sorry, will only take two minutes", "Everyone else is already in the call"],
+    },
+  },
+};
+
+/** The other half of venn-matrix: four items on two axes draw as a 2x2 in the same three layout slots. */
+export const MATRIX_SAMPLE: { themes: string[]; fields: Partial<ImageSpec> } = {
+  themes: ["steel", "teal", "indigo"],
+  fields: {
+    headline: "What To Fix First",
+    subheadline: "Sort the backlog before you start it",
+    nodes: ["Quick Wins", "Big Bets", "Fill-Ins", "Time Sinks"],
+    icons: ["speedup", "launch", "checklist", "time"],
+    notes: ["Do these this week", "Plan these with care", "Only when there is a gap", "Say no, and say why"],
+    axes: ["Effort", "Impact"],
+    core: "Quick Wins",
+  },
 };
