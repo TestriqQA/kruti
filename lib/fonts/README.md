@@ -10,6 +10,11 @@ the `Dockerfile` both copy this folder; move them together.
 | `Inter-{400,600,800}.woff` | Inter | Google Fonts css2 | SIL OFL 1.1 |
 | `NotoSansDevanagari-{400,600,800}.ttf` | Noto Sans Devanagari | Google Fonts css2 (v33) | SIL OFL 1.1 |
 | `NotoEmoji-500.ttf` | Noto Emoji (monochrome) | Google Fonts css2 (v65), **patched** | SIL OFL 1.1 |
+| `Kalam-{400,700}.ttf` | Kalam (handwriting, Latin + Devanagari) | github.com/google/fonts `ofl/kalam` | SIL OFL 1.1 |
+| `JetBrainsMono-VF.ttf` | JetBrains Mono (variable weight) | github.com/google/fonts `ofl/jetbrainsmono` | SIL OFL 1.1 |
+
+Kalam and JetBrains Mono are used only by the browser renderer's templates
+(`lib/render/document.ts`); Satori never loads them.
 
 Inter is the primary face. The Noto files sit behind it in the same font list,
 and Satori uses them glyph by glyph for anything Inter lacks: Hindi, emoji, the

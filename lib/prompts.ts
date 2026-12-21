@@ -24,6 +24,10 @@ HUMAN MODE ACTIVE - ADDITIONAL AUTHENTICITY RULES:
 - Do NOT add deliberate misspellings - just natural human writing rhythm
 `.trim();
 
+/** Which posts suit the browser-drawn styles. Added only when they are on offer (imageStyleTaxonomyBlock). */
+const BROWSER_STYLE_HINTS =
+  "timeline-road for a journey or plan with stages in time; iceberg for hidden effort, causes or costs behind something visible; sticky-notes for lessons, reminders or quick tips in a personal voice; code-snippet ONLY when the post is about specific code, a query, a config or a command; typography-poster for one strong opinion; chat-mockup for an exchange between two people.";
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function getRules(humanMode: boolean): string {
@@ -372,7 +376,7 @@ IMAGE CATEGORY (pick the best-fit visual FORMAT for each post from its OWN conte
 ${imageStyleGuide}
 Read the strategy above and ALL ${postCount} post bodies you are about to write before you decide any of these, then give each post the one style that genuinely fits it. This choice is binding: it is stored on the post and it is what the image model is later told to draw, for a single image and for a carousel alike, so a wrong pick cannot be corrected later.
 
-Match the style to the post: meme-humor or comic-strip for a relatable or funny take; quote-card for one punchy line; before-after for a teardown or a myth; flowchart-framework for a process or model and mind-map for a set of relationships; data-chart ONLY when the post contains a real figure, never an invented one; photorealistic-photo for a human, story or behind-the-scenes moment (a tasteful REPRESENTATIVE scene, never a fabricated portrait); ui-mockup or social-screenshot when the post is about a product, an interface or a conversation; handwritten-sketch for a rough thinking-out-loud idea; playbook-cover for a checklist or a guide; event-banner for a launch, webinar or hiring push; vector-illustration or isometric-3d for a concept that needs a built scene rather than a photograph.
+Match the style to the post: meme-humor or comic-strip for a relatable or funny take; quote-card for one punchy line; before-after for a teardown or a myth; flowchart-framework for a process or model and mind-map for a set of relationships; data-chart ONLY when the post contains a real figure, never an invented one; photorealistic-photo for a human, story or behind-the-scenes moment (a tasteful REPRESENTATIVE scene, never a fabricated portrait); ui-mockup or social-screenshot when the post is about a product, an interface or a conversation; handwritten-sketch for a rough thinking-out-loud idea; playbook-cover for a checklist or a guide; event-banner for a launch, webinar or hiring push; vector-illustration or isometric-3d for a concept that needs a built scene rather than a photograph.${imageStyleGuide.includes("timeline-road") ? ` ${BROWSER_STYLE_HINTS}` : ""}
 
 SPREAD the choice across the ${postCount} posts: draw from at least three of the four groups, never give two posts the same imageStyle unless their content genuinely calls for the same shape, and never fall back to "infographic" as a default - pick it only when the post really is an explainer with several parts to lay out.
 
@@ -578,6 +582,16 @@ const DESIGN_FIELD_GUIDE = {
   chatWith: `- "chatWith": who the author is talking to, as a ROLE in 1 to 3 words, at most 24 characters, Title Case ("Recruiter", "New Client", "My Manager", "Junior Dev"). Never a person's name, a company or a brand.`,
   messages: `- "messages": the chat itself, 2 to 5 messages in order. Each is {"from": "them" | "me", "text": ...}; "me" is the author. Each text one short, natural chat line from the post's own content, at most 90 characters, sentence case, no hashtags. The exchange builds to the post's point, landing it in the LAST message. Never invent facts, figures or names the post does not state.`,
   sideLabels: `- "sideLabels": EXACTLY 2 short labels naming the two sides the way THIS post frames them, same order as "nodes" - e.g. ["Before", "After"], ["Myth", "Fact"], ["Old Way", "New Way"], ["Problem", "Fix"], ["Amateur", "Pro"]. Each 1 to 2 words, at most 12 characters, the two different from each other.`,
+  markers: `- "markers": WHEN each entry in "nodes" happens, same order and same length - the year, month, week or day exactly as the post gives it ("2019", "Week 2", "Day 30"), at most 12 characters. If the post does not give a time for EVERY entry, return []. Never invent or estimate one.`,
+  tip: `- "tip": 1 to 3 things everyone SEES, the visible part above the water, each 1 to 3 words, at most 22 characters, from the post.`,
+  hiddenNodes: `- "nodes": 3 to 5 HIDDEN things below the water - the work, causes or costs nobody sees, that make the visible part possible. Each 1 to 4 words, at most 28 characters. Drawn strictly from the post, never invented.`,
+  depthLabels: `- "sideLabels": EXACTLY 2 short labels, the first for the part above the water and the second for the part below - e.g. ["Visible", "Hidden"], ["They See", "You Do"], ["Symptom", "Cause"]. Each 1 to 2 words, at most 12 characters.`,
+  code: `- "code": the snippet the post is about.
+  - "lines": 3 to 10 lines, one array entry per line, at most 52 characters each, indented with 2 spaces. Real, correct code in the language, tool or shell the post names - the smallest piece that shows its point. Use the names and values the post gives; use plain placeholder names (users, orderId) for anything it does not. No secrets, keys, real hosts or email addresses.
+  - "file": a short file name with the right extension ("orders.sql", "retry.ts"), or "Terminal" for shell commands. At most 24 characters.
+  - "focus": the number of the ONE line that carries the point, counting the first line as 1.`,
+  posterLine: `- "headline": the poster itself, the post's boldest claim in 3 to 9 short words, at most 50 characters, sentence case. A complete thought that stands alone, never the post title copied verbatim. No quotation marks, no hashtags.`,
+  emphasis: `- "emphasis": the ONE word (at most two, side by side) in "headline" that carries the meaning, copied exactly as it stands there.`,
 } as const;
 
 /**
@@ -998,6 +1012,14 @@ export interface ImageSpecFieldSet {
   sideLabels: boolean;
   /** chat-mockup: chatWith + messages. */
   messages: boolean;
+  /** timeline-road: a date or period per node. */
+  markers: boolean;
+  /** iceberg: the visible items; `nodes` and `sideLabels` are then worded for an iceberg. */
+  tip: boolean;
+  /** code-snippet: file, lines and the line to highlight. */
+  code: boolean;
+  /** typography-poster: the word to stress; the headline is then the whole poster. */
+  emphasis: boolean;
 }
 
 export interface ImageSpecPromptInput {
@@ -1114,20 +1136,24 @@ RULES:
 
   const fieldLines = [
     `- "themeId": one id from the palette list above.`,
-    DESIGN_FIELD_GUIDE.headline,
+    fields.emphasis ? DESIGN_FIELD_GUIDE.posterLine : DESIGN_FIELD_GUIDE.headline,
+    fields.emphasis ? DESIGN_FIELD_GUIDE.emphasis : "",
     DESIGN_FIELD_GUIDE.subheadline,
+    fields.code ? DESIGN_FIELD_GUIDE.code : "",
+    fields.tip ? DESIGN_FIELD_GUIDE.tip : "",
     fields.bodyText ? DESIGN_FIELD_GUIDE.bodyText : "",
-    fields.nodes ? DESIGN_FIELD_GUIDE.nodes : "",
+    fields.nodes ? (fields.tip ? DESIGN_FIELD_GUIDE.hiddenNodes : DESIGN_FIELD_GUIDE.nodes) : "",
     fields.nodes ? DESIGN_FIELD_GUIDE.icons : "",
     DESIGN_FIELD_GUIDE.heroIcon,
     fields.cards ? DESIGN_FIELD_GUIDE.cards : "",
+    fields.markers ? DESIGN_FIELD_GUIDE.markers : "",
     fields.notes ? DESIGN_FIELD_GUIDE.notes : "",
     // JSON-schema mode has no null for an object field here, so the "return
     // null" instruction in the shared guide is restated as an empty list.
     fields.chart
       ? `${DESIGN_FIELD_GUIDE.chart}\n  - In this response, "no figure" means "chart": { "kind": "bar", "points": [] } rather than null.`
       : "",
-    fields.sideLabels ? DESIGN_FIELD_GUIDE.sideLabels : "",
+    fields.sideLabels ? (fields.tip ? DESIGN_FIELD_GUIDE.depthLabels : DESIGN_FIELD_GUIDE.sideLabels) : "",
     fields.messages ? DESIGN_FIELD_GUIDE.chatWith : "",
     fields.messages ? DESIGN_FIELD_GUIDE.messages : "",
   ]
@@ -1160,7 +1186,7 @@ RULES:
 - Spell every word correctly. These strings are rendered as-is, so a typo ships.
 - Prefer fewer, larger words over many small ones: if a label needs more than 4 words, cut it down.
 - Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.
-- Single-line plain text in every string, with no double-quote characters inside any value.`;
+- Single-line plain text in every string, with no double-quote characters inside any value${fields.code ? " except inside code, where the language needs them" : ""}.`;
 }
 
 /**

@@ -17,11 +17,22 @@ export const FONT_ORIGIN = "https://kruti-fonts.local/";
 
 export const FONT_STACK = `"Inter", "Noto Sans Devanagari", "Noto Emoji", sans-serif`;
 
+/** Handwriting (sticky notes). Kalam draws Hindi as well as Latin. */
+export const HAND_STACK = `"Kalam", "Noto Sans Devanagari", "Noto Emoji", sans-serif`;
+/** Code. */
+export const MONO_STACK = `"JetBrains Mono", "Noto Sans Devanagari", "Noto Emoji", monospace`;
+
 const FONT_FACES = [400, 600, 800]
   .flatMap((w) => [
     `@font-face{font-family:"Inter";font-weight:${w};font-style:normal;src:url("${FONT_ORIGIN}Inter-${w}.woff") format("woff")}`,
     `@font-face{font-family:"Noto Sans Devanagari";font-weight:${w};font-style:normal;src:url("${FONT_ORIGIN}NotoSansDevanagari-${w}.ttf") format("truetype")}`,
   ])
+  // Kalam declares 1.6em of ascent and descent, far past its glyphs, so stacked
+  // lines would measure as overlapping: the overrides give its real extent.
+  .concat(
+    [400, 700].map((w) => `@font-face{font-family:"Kalam";font-weight:${w};src:url("${FONT_ORIGIN}Kalam-${w}.ttf") format("truetype");ascent-override:90%;descent-override:32%;line-gap-override:0%}`),
+    `@font-face{font-family:"JetBrains Mono";font-weight:100 800;src:url("${FONT_ORIGIN}JetBrainsMono-VF.ttf") format("truetype")}`
+  )
   .concat(`@font-face{font-family:"Noto Emoji";font-weight:100 900;src:url("${FONT_ORIGIN}NotoEmoji-500.ttf") format("truetype")}`)
   .join("\n");
 
@@ -69,4 +80,10 @@ export function initialsOf(name: string): string {
       .join("")
       .toUpperCase() || "YN"
   );
+}
+
+/** `a` moved `amount` (0-1) of the way to `b`, as opaque hex: a tint the verifier can measure text against. */
+export function mix(a: string, b: string, amount: number): string {
+  const ch = (hex: string, at: number) => parseInt(hex.replace("#", "").slice(at, at + 2), 16);
+  return `#${[0, 2, 4].map((at) => Math.round(ch(a, at) + (ch(b, at) - ch(a, at)) * amount).toString(16).padStart(2, "0")).join("")}`;
 }

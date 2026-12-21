@@ -82,7 +82,11 @@ export interface ImageCategory {
    * in its output can be told apart from an accidental one.
    */
   templateVersion: number;
-  /** Distinct layouts this style can draw (1 = one fixed layout today). */
+  /**
+   * Distinct layouts this style can draw (1 = one fixed layout). Which one an
+   * image gets is ImageSpec.variant: seeded by the post, one step further on
+   * every regenerate, so "generate again" never repeats the same picture.
+   */
   variants: number;
   /**
    * Output size of the code-drawn image, in pixels: the 1080 square for every
@@ -232,6 +236,35 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "one frame split cleanly down the middle by a visible divider, the two halves sharing a subject and a camera angle so the difference reads instantly. Left muted or strained, right accented and resolved. Each side carries one short label and nothing else.",
   },
 
+  {
+    id: "timeline-road",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["cool", "natural"],
+    label: "Timeline / Roadmap",
+    group: GROUP_DATA,
+    genApproach: "diagram",
+    visualStyle: "isometric-scene",
+    briefGuidance:
+      "A journey through time: 3 to 5 milestones in order, each with its date or period when the post gives one. For a career path, a project history, a roadmap or a 30-60-90 plan - not for a process with no time in it.",
+    imageDirection:
+      "a road, line or staircase carrying ordered milestones from start to finish, each with a short label and its date.",
+  },
+  {
+    id: "iceberg",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["cool", "natural"],
+    label: "Iceberg: Seen vs Unseen",
+    group: GROUP_DATA,
+    genApproach: "diagram",
+    visualStyle: "isometric-scene",
+    briefGuidance:
+      "An iceberg: 1 to 3 things everyone sees above the water, 3 to 5 hidden things below it that carry the weight. For posts about invisible effort, root causes, hidden costs or what a result really took.",
+    imageDirection:
+      "an iceberg cut by a waterline: a small tip with the visible results, a far larger mass below holding the hidden work.",
+  },
+
   // ── Illustration & Sketch ─────────────────────────────────────────────────
   {
     id: "vector-illustration",
@@ -271,6 +304,21 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "A whiteboard, notebook page or sticky-note wall where the idea is sketched by hand - a few short hand-lettered phrases and rough arrows, not polished type.",
     imageDirection:
       "a hand-drawn surface: marker on a whiteboard, pen in a notebook, or sticky notes on a wall. Imperfect strokes, slight wobble, hand-lettering that is still perfectly legible and correctly spelled, rough arrows and underlines. Nothing in it should look typeset.",
+  },
+
+  {
+    id: "sticky-notes",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["warm", "vivid"],
+    label: "Sticky Notes / Index Cards",
+    group: GROUP_ILLUSTRATION,
+    genApproach: "designed-infographic",
+    visualStyle: "hand-drawn-sketch",
+    briefGuidance:
+      "3 to 5 handwritten sticky notes or index cards under one headline, each note one short thought with an optional explanation. For lessons learned, reminders, a retro, principles or quick tips in a personal voice. Each note must be complete advice on its own and keep the post's meaning: shorten 'Never skip a code review' to 'Always Review Code', not to 'Skip Code Review'.",
+    imageDirection:
+      "paper notes with handwriting on a board or desk, slightly tilted, one idea per note.",
   },
 
   // ── Cards & Product ───────────────────────────────────────────────────────
@@ -313,6 +361,34 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "A short chat exchange (2 to 5 messages) between the author and a role - a recruiter, a client, a manager, a new hire - that lands the post's point in its last message. For posts built on a conversation, a question someone asked, or a reply that changed things.",
     imageDirection:
       "a generic messaging window with alternating speech bubbles under a bold headline: one side neutral, the author's side in the accent colour, no app logo or real person's name.",
+  },
+  {
+    id: "code-snippet",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["cool", "neutral"],
+    label: "Code Snippet / Terminal",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "dark-tech-poster",
+    briefGuidance:
+      "A short, correct code or command snippet in an editor window, with its key line highlighted, under a headline that says what it shows. ONLY for technical posts that are about specific code, a query, a config or a command.",
+    imageDirection:
+      "a clean code editor or terminal window with a few syntax-coloured lines, one line highlighted, under a bold headline.",
+  },
+  {
+    id: "typography-poster",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["vivid", "neutral"],
+    label: "Typography Poster",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "editorial-article",
+    briefGuidance:
+      "One bold statement of 3 to 9 words set so large it fills the poster, with its key word emphasised. For a strong opinion, a principle or a rallying line - the words are the whole picture.",
+    imageDirection:
+      "a poster made only of very large type filling the frame, with one word in a contrasting treatment.",
   },
   {
     id: "ui-mockup",
@@ -394,7 +470,7 @@ const LEGACY_STYLE_MAP: Record<string, string> = {
   "desk-setup": "photorealistic-photo",
   "concept-metaphor": "photorealistic-photo",
   "framework-diagram": "flowchart-framework",
-  "timeline-roadmap": "flowchart-framework",
+  "timeline-roadmap": "timeline-road",
   "checklist-card": "playbook-cover",
   "myth-vs-fact": "before-after",
   "document-carousel": "infographic",
@@ -499,6 +575,11 @@ const CODE_STYLE_FOR: Record<string, string> = {
  */
 const SATORI_STYLE_FOR: Record<string, string> = {
   "chat-mockup": "social-screenshot",
+  "timeline-road": "flowchart-framework",
+  iceberg: "infographic",
+  "sticky-notes": "infographic",
+  "code-snippet": "quote-card",
+  "typography-poster": "quote-card",
 };
 
 /**

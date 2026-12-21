@@ -10,6 +10,7 @@ import {
   getImageSpec,
   normalizeSpecForLayout,
   toCodeFallbackSpec,
+  hasBrowserContent,
   toSatoriSpec,
   type ImageSpec,
 } from "@/lib/image-spec";
@@ -384,7 +385,7 @@ export async function renderVerifiedCode(
   let current = spec;
 
   if (category.strategy === "browser") {
-    if (hasBrowserTemplate(category) && browserRendererAvailable()) {
+    if (hasBrowserTemplate(category) && hasBrowserContent(spec, category) && browserRendererAvailable()) {
       const res = await renderVerifiedBrowser(category, spec, theme, postId, { ...opts, attemptOffset: offset, announced });
       if (res.ok) return res;
       if (res.cancelled) return { ok: false, reason: "failed", attempts: res.attempts, issues: ["Cancelled"] };
@@ -493,7 +494,7 @@ async function renderVerifiedBrowser(
     verifyFailed = true;
     console.warn(`[ImagePipeline] ${postId} browser render (${category.id}) round ${round} failed: ${issues.join("; ")}`);
     const tighter = tightenSpec(current, category, verdict.failing, round);
-    if (!tighter) break;
+    if (!tighter || !hasBrowserContent(tighter, category)) break;
     current = tighter;
     retryReason = issues[0] ?? "layout check failed";
   }
@@ -608,7 +609,10 @@ export function tightenSpec(
     cards: [...spec.cards],
     chart: spec.chart ? { ...spec.chart, points: spec.chart.points.map((p) => ({ ...p })) } : undefined,
     messages: spec.messages ? spec.messages.map((m) => ({ ...m })) : undefined,
+    markers: spec.markers ? [...spec.markers] : undefined,
+    tip: spec.tip ? [...spec.tip] : undefined,
   };
+  const dropTips = new Set<number>();
   const dropMessages = new Set<number>();
   const dropNodes = new Set<number>();
   const dropCards = new Set<number>();
@@ -657,6 +661,15 @@ export function tightenSpec(
       const shorter = m && round === 1 ? shorten(m.text) : null;
       if (m && shorter) s.messages[i] = { ...m, text: shorter };
       else dropMessages.add(i);
+    } else if (list === "tip" && s.tip) {
+      const shorter = round === 1 ? shorten(s.tip[i] ?? "") : null;
+      if (shorter) s.tip[i] = shorter;
+      else dropTips.add(i);
+    } else if (list === "markers") {
+      // All or none (normalizeSpecForLayout): the layout numbers the steps
+      // instead. But when an explanation failed too, the milestone was too tall
+      // and that one is going: the dates get another round.
+      if (!failing.some((x) => x.field.startsWith("notes["))) s.markers = [];
     } else if (list === "sideLabels") {
       // Both or neither (clampSideLabels): the layout falls back to BEFORE / AFTER.
       s.sideLabels = undefined;
@@ -675,7 +688,10 @@ export function tightenSpec(
     s.nodes.splice(i, 1);
     if (i < s.icons.length) s.icons.splice(i, 1);
     if (i < s.notes.length) s.notes.splice(i, 1);
+    if (s.markers && i < s.markers.length) s.markers.splice(i, 1);
   }
+  // An iceberg needs a tip: the last visible label stays, however it fits.
+  if (s.tip && dropTips.size < s.tip.length) s.tip = s.tip.filter((_, i) => !dropTips.has(i));
   for (const i of Array.from(dropCards).sort((a, b) => b - a)) {
     if (i < s.cards.length) s.cards.splice(i, 1);
   }
@@ -694,13 +710,14 @@ export function tightenSpec(
   if (sameContent(next, spec)) {
     // Nothing named, or nothing nameable could change: shed the least
     // important content instead.
-    const t: ImageSpec = { ...next, nodes: [...next.nodes], icons: [...next.icons], notes: [...next.notes], cards: [...next.cards] };
+    const t: ImageSpec = { ...next, nodes: [...next.nodes], icons: [...next.icons], notes: [...next.notes], cards: [...next.cards], markers: next.markers ? [...next.markers] : undefined };
     if (t.subheadline) t.subheadline = "";
     else if ((t.messages?.length ?? 0) > 2) t.messages = t.messages!.slice(0, -1);
     else if (t.nodes.length > 2) {
       t.nodes.pop();
       if (t.icons.length > t.nodes.length) t.icons.length = t.nodes.length;
       if (t.notes.length > t.nodes.length) t.notes.length = t.nodes.length;
+      if (t.markers && t.markers.length > t.nodes.length) t.markers.length = t.nodes.length;
     } else if (t.cards.length > 0) t.cards.pop();
     else if (t.notes.some(Boolean)) t.notes = [];
     else return null;
@@ -716,8 +733,8 @@ function sameContent(a: ImageSpec, b: ImageSpec): boolean {
     a.subheadline === b.subheadline &&
     a.bodyText === b.bodyText &&
     (a.chatWith ?? "") === (b.chatWith ?? "") &&
-    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null, a.messages ?? []]) ===
-      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null, b.messages ?? []])
+    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null, a.messages ?? [], a.markers ?? [], a.tip ?? []]) ===
+      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null, b.messages ?? [], b.markers ?? [], b.tip ?? []])
   );
 }
 
