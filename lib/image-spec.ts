@@ -63,6 +63,14 @@ export interface CodeSnippet {
   /** Index of the one line to highlight, -1 for none. */
   focus: number;
 }
+/** annotated-page: one sentence of the page, the phrase marked in it and the note beside it. */
+export interface PassageLine {
+  text: string;
+  /** Words of `text` as they stand there, or "". */
+  mark: string;
+  note: string;
+}
+
 export type AccentTarget = "headline" | "nodes" | "cards" | "chart" | "none";
 
 export interface ColorUsage {
@@ -117,18 +125,22 @@ export interface ImageSpec extends DesignBrief {
   messages?: ChatMessage[];
   /** Which of the style's layouts to draw, 0-based. Set by code (layoutVariantFor), never by the model. */
   variant?: number;
-  /** timeline-road: when each node happened, parallel to `nodes`; [] when the post does not say. */
+  /** A short value per node, parallel to `nodes`, all or none: when each one happened (timeline-road), what each one costs (receipt-mockup). */
   markers?: string[];
   /** iceberg: what everyone sees above the water. `nodes` are the hidden part. */
   tip?: string[];
   /** code-snippet: the code. */
   code?: CodeSnippet;
-  /** typography-poster: the word or short phrase of the headline to stress. */
+  /** The word or short phrase to stress: of the headline (typography-poster), of the spoken line in bodyText (audiogram). */
   emphasis?: string;
-  /** The one line a layout sets apart: a Venn's overlap or the name of a 2x2's key quadrant (venn-matrix), the highlighted takeaway (notes-page). */
+  /** The one line a layout sets apart: a Venn's overlap or the name of a 2x2's key quadrant (venn-matrix), the highlighted takeaway (notes-page), the total (receipt-mockup), the masthead (editorial-cover). */
   core?: string;
   /** venn-matrix: what grows to the right and what grows upwards. Set only for a 2x2, whose four `nodes` run top left, top right, bottom left, bottom right. */
   axes?: [string, string];
+  /** `bodyText` is a quote of the author: tightening may drop it, never cut it. Set by code (toSatoriSpec). */
+  verbatim?: boolean;
+  /** annotated-page: the page's sentences, in order. */
+  passage?: PassageLine[];
 
   // ── Model route: art direction ──
   /** 45-80 word composition for the image model. */
@@ -253,6 +265,7 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
     emphasis: false,
     core: false,
     axes: false,
+    passage: false,
   };
   switch (category.id) {
     case "infographic":
@@ -286,6 +299,14 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
       return { ...none, nodes: true, notes: true, markers: true };
     case "iceberg":
       return { ...none, nodes: true, tip: true, sideLabels: true };
+    case "receipt-mockup":
+      return { ...none, nodes: true, markers: true, core: true };
+    case "editorial-cover":
+      return { ...none, nodes: true, core: true };
+    case "audiogram":
+      return { ...none, bodyText: true, emphasis: true };
+    case "annotated-page":
+      return { ...none, passage: true };
     case "code-snippet":
       return { ...none, code: true };
     case "typography-poster":
@@ -356,7 +377,7 @@ export function imageSpecSchema(category: ImageCategory, route: SpecRenderer, me
 
   const f = specFieldsFor(category);
   const properties: Record<string, unknown> = { headline: STR, subheadline: STR };
-  if (f.emphasis) properties.emphasis = STR;
+  if (f.emphasis && !f.bodyText) properties.emphasis = STR;
   if (f.code) {
     properties.code = {
       type: "object",
@@ -365,6 +386,16 @@ export function imageSpecSchema(category: ImageCategory, route: SpecRenderer, me
     };
   }
   if (f.bodyText) properties.bodyText = STR;
+  // After the line it is picked from.
+  if (f.bodyText && f.emphasis) properties.emphasis = STR;
+  if (f.passage) {
+    properties.passage = {
+      type: "array",
+      minItems: 2,
+      maxItems: MAX_PASSAGE_LINES,
+      items: { type: "object", properties: { text: STR, mark: STR, note: STR }, required: ["text", "mark", "note"] },
+    };
+  }
   if (f.tip) properties.tip = STR_LIST(3);
   if (f.nodes) {
     properties.nodes = STR_LIST(5);
@@ -444,7 +475,7 @@ function carouselSpecSchema(count: number, menuIds: string[]): object {
 /** The colorUsage every code spec carries - see normalizeSpecForLayout. */
 const CODE_COLOR_USAGE: ColorUsage = { accentOn: "headline", background: "bg" };
 
-const NODE_LAYOUTS = new Set(["infographic", "flowchart-framework", "mind-map", "playbook-cover", "before-after", "event-banner", "sticky-notes", "timeline-road", "iceberg", "venn-matrix", "red-flags", "starter-pack", "notes-page", "notification-mockup"]);
+const NODE_LAYOUTS = new Set(["infographic", "flowchart-framework", "mind-map", "playbook-cover", "before-after", "event-banner", "sticky-notes", "timeline-road", "iceberg", "venn-matrix", "red-flags", "starter-pack", "notes-page", "notification-mockup", "receipt-mockup", "editorial-cover"]);
 
 /**
  * Make a CODE spec say exactly what its layout will draw, then list the words
@@ -482,10 +513,11 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     markers: f.markers ? spec.markers : undefined,
     tip: f.tip ? spec.tip : undefined,
     code: f.code ? spec.code : undefined,
-    // Tightening may have shortened the headline past the stressed words.
-    emphasis: f.emphasis ? wordsWithin(spec.headline, spec.emphasis) : undefined,
+    // Tightening may have shortened the line past the stressed words.
+    emphasis: f.emphasis ? wordsWithin(f.bodyText ? spec.bodyText : spec.headline, spec.emphasis) : undefined,
     core: f.core ? spec.core : undefined,
     axes: f.axes ? spec.axes : undefined,
+    passage: f.passage ? spec.passage : undefined,
   };
 
   if (NODE_LAYOUTS.has(category.id) && s.nodes.length === 0) {
@@ -536,6 +568,7 @@ function codeRequiredText(s: ImageSpec, category: ImageCategory): string[] {
   if (s.tip) out.push(...s.tip);
   if (s.core) out.push(s.core);
   if (s.axes) out.push(...s.axes);
+  for (const p of s.passage ?? []) out.push(p.text, p.note);
   if (s.code) out.push(s.code.file, ...s.code.lines);
   if (s.chatWith) out.push(s.chatWith);
   for (const m of s.messages ?? []) out.push(m.text);
@@ -623,8 +656,8 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
   if (!headline) return null;
   const pings = category.id === "notification-mockup";
   // A red flag is a phrase people say: cut at 28 it loses its last word ("New decision maker every").
-  const labelLen = category.id === "red-flags" ? 38 : 28;
-  const { nodes, icons, notes, kept } = clampNodeSet(raw.nodes, raw.icons, raw.notes, pings ? 4 : 5, labelLen, 72, pings);
+  const labelLen = category.id === "red-flags" || category.id === "editorial-cover" ? 38 : 28;
+  const { nodes, icons, notes, kept } = clampNodeSet(raw.nodes, raw.icons, raw.notes, pings || category.id === "editorial-cover" ? 4 : 5, labelLen, 72, pings);
   // The browser designs set these lines large: a lower-case start looks like a mistake.
   const opened = category.strategy === "browser" ? sentenceStart : (x: string) => x;
   const markers = Array.isArray(raw.markers) ? raw.markers : [];
@@ -635,7 +668,8 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
     ...emptySpec(category, "code", theme.id),
     headline,
     subheadline: opened(clampSubhead(raw.subheadline)),
-    bodyText: clampBodyText(raw.bodyText),
+    // A spoken line is a quote: whole sentences, never cut mid-way like other body text.
+    bodyText: category.id === "audiogram" ? sentenceStart(clampSentence(plainLine(raw.bodyText), 200)) : clampBodyText(raw.bodyText),
     nodes: nodes.map(opened),
     icons,
     notes: notes.map(opened),
@@ -653,10 +687,133 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
     tip: clampLabels(raw.tip, 3, 24),
     code: clampCode(raw.code),
     emphasis: String(raw.emphasis ?? ""),
-    core: clampSentence(String(raw.core ?? ""), category.id === "venn-matrix" ? 28 : 90),
+    core: clampSentence(String(raw.core ?? ""), CORE_LEN[category.id] ?? 90),
     axes: clampAxes(raw.axes),
+    passage: clampPassage(raw.passage),
   };
   return normalizeSpecForLayout(spec, category);
+}
+
+/** How long `core` may be; 90 where it is a sentence. */
+const CORE_LEN: Record<string, number> = { "venn-matrix": 28, "receipt-mockup": 16, "editorial-cover": 24 };
+
+const MAX_PASSAGE_LINES = 4;
+
+/** One line of the author's own words: quotation marks go only when they wrap the whole of it. */
+function plainLine(raw: unknown): string {
+  const s = String(raw ?? "").replace(/\s+/g, " ").trim();
+  const wrapped = /^["“]([^"“”]*)["”]$/.exec(s);
+  return wrapped ? wrapped[1].trim() : s;
+}
+
+/**
+ * The marked-up page: 2 to 4 sentences, whole or not at all - these are the
+ * author's own words, and a sentence cut short can say the opposite. A note
+ * that is too long is dropped, and so is a mark that is not in its sentence.
+ */
+export function clampPassage(raw: unknown): PassageLine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PassageLine[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length === MAX_PASSAGE_LINES) break;
+    const r = (item && typeof item === "object" ? item : {}) as { text?: unknown; mark?: unknown; note?: unknown };
+    const text = plainLine(r.text);
+    const key = text.toLowerCase();
+    if (!text || text.length > 150 || seen.has(key)) continue;
+    seen.add(key);
+    const mark = wordsWithin(text, String(r.mark ?? ""));
+    // Without its mark a note points at nothing.
+    out.push({ text, mark, note: mark ? sentenceStart(clampSentence(String(r.note ?? ""), 48)) : "" });
+  }
+  return out;
+}
+
+const SCALES: [RegExp, number][] = [
+  [/^(?:k|thousand|हज़ार|हजार)\b/, 1e3],
+  [/^(?:lakhs?|lacs?|लाख)(?=\s|$)/, 1e5],
+  [/^(?:millions?|mn|m)\b/, 1e6],
+  [/^(?:crores?|cr|करोड़)(?=\s|$)/, 1e7],
+  [/^(?:billions?|bn|b)\b/, 1e9],
+];
+
+/** One amount of a bill. `rounding` is how far a scaled figure ("₹1.5 lakh") may sit from the exact one. */
+interface Amount {
+  value: number;
+  /** "" when the amount is a bare number. */
+  unit: string;
+  rounding: number;
+}
+
+/** "$1,200", "₹1.5 lakh", "2 hours", "($200)" as a number and its unit; null when it is not one plain amount. */
+function amountOf(raw: string): Amount | null {
+  let text = raw
+    .toLowerCase()
+    .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966))
+    .replace(/[−–]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+  const bracketed = /^\((.*)\)$/.exec(text);
+  if (bracketed) text = bracketed[1].trim();
+  text = text.replace(/^[~≈]\s*/, "").replace(/\s*\/-$/, "");
+
+  const clock = /^(\d+) ?(?:h|hrs?|hours?) ?(\d+) ?(?:m|mins?|minutes?)$/.exec(text);
+  if (clock) return { value: Number(clock[1]) * 60 + Number(clock[2]), unit: "minute", rounding: 0 };
+
+  const m = /^([-+]?) ?((?:rs\.?)|[^\d\s.,+-]*) ?([-+]?) ?(\d[\d,]*(?:\.\d+)?) ?([^\d]*)$/.exec(text);
+  if (!m) return null;
+  const currency = m[2].replace(/^(?:rs\.?|inr|रु)$/, "₹").replace(/^usd?\$?$/, "$");
+  let unit = m[5].trim();
+  let scale = 1;
+  for (const [re, by] of SCALES) {
+    // "30m" is minutes or metres unless it is money.
+    if (re.test(unit) && (currency || !/^[mb]\b/.test(unit))) {
+      scale = by;
+      unit = unit.replace(re, "").trim();
+      break;
+    }
+  }
+  const digits = m[4].replace(/,/g, "");
+  let value = Number(digits) * scale * (bracketed || m[1] === "-" || m[3] === "-" ? -1 : 1);
+  if (/^(?:rupees?|रुपये|रुपए)$/.test(unit)) unit = "₹";
+  else if (/^(?:dollars?|usd)$/.test(unit)) unit = "$";
+  else if (/^(?:h|hrs?|hours?)$/.test(unit)) {
+    value *= 60;
+    unit = "minute";
+  } else if (/^(?:m|mins?|minutes?)$/.test(unit)) unit = "minute";
+  else if (unit === "people" || unit === "persons") unit = "person";
+  else unit = unit.replace(/s$/, "");
+  return {
+    value,
+    unit: currency && unit ? `${currency} ${unit}` : currency || unit,
+    rounding: scale > 1 ? (scale / 10 ** (digits.split(".")[1]?.length ?? 0)) / 2 : 0,
+  };
+}
+
+/**
+ * receipt-mockup: false unless the amounts make the total. A bill that does
+ * not add up is the first thing a reader notices, so one that cannot be added
+ * (hours and dollars, a total in days) is refused too. Items in words ("Free",
+ * "My weekend") count as nothing; a total in words ("Priceless") is a joke,
+ * not a sum, and passes.
+ */
+export function receiptAddsUp(spec: Pick<ImageSpec, "markers" | "core">): boolean {
+  const core = spec.core ?? "";
+  if (!/\d/.test(core)) return true;
+  const total = amountOf(core);
+  if (!total) return false;
+  let sum = 0;
+  let unit = total.unit;
+  for (const marker of spec.markers ?? []) {
+    if (!/\d/.test(marker)) continue;
+    const item = amountOf(marker);
+    if (!item || (item.unit && unit && item.unit !== unit)) return false;
+    unit = unit || item.unit;
+    sum += item.value;
+  }
+  const size = Math.abs(total.value);
+  // A scaled total may be rounded, but not so far that a line item could go missing in it.
+  return Math.abs(sum - total.value) <= Math.min(total.rounding, size / 100) + 1e-6 * Math.max(1, size);
 }
 
 /** A capital on the first word, unless it carries its own capitals ("iPhone"). */
@@ -703,7 +860,7 @@ export function clampCode(raw: unknown): CodeSnippet | undefined {
 
 /** `phrase` as it stands in `text` (whole words, any case), or "" when it is not there or is all of it. */
 function wordsWithin(text: string, phrase: string | undefined): string {
-  const bare = (w: string) => w.toLowerCase().replace(/[.,!?;:"']+$|^["']+/g, "");
+  const bare = (w: string) => w.toLowerCase().replace(/[.,!?;:"'“”‘’()[\]।]+$|^["'“”‘’([]+/g, "");
   const want = (phrase ?? "").split(/\s+/).map(bare).filter(Boolean);
   const words = text.split(/\s+/).filter(Boolean);
   if (want.length === 0 || want.length >= words.length) return "";
@@ -947,6 +1104,14 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
       return isMatrix(spec) || ((spec.nodes.length === 2 || spec.nodes.length === 3) && !!spec.core);
     case "starter-pack":
       return spec.nodes.length >= 3;
+    case "receipt-mockup":
+      return spec.nodes.length >= 2 && (spec.markers?.length ?? 0) > 0 && !!spec.core && receiptAddsUp(spec);
+    case "editorial-cover":
+      return spec.nodes.length >= 2 && !!spec.core;
+    case "audiogram":
+      return !!spec.bodyText;
+    case "annotated-page":
+      return (spec.passage?.length ?? 0) >= 2 && spec.passage!.some((p) => p.mark);
     case "sticky-notes":
     case "timeline-road":
     case "red-flags":
@@ -963,8 +1128,8 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
  * off, down, or could not pass verification. A style with its own satori
  * layout keeps its spec; chat-mockup becomes a social card carrying the line
  * that lands the point (the author's last message, else the last one). The
- * other styles share their node list with the stand-in; a milestone's date
- * moves into its explanation, and a line set apart (or a 2x2's axes) becomes the supporting line.
+ * other styles share their node list (or their one quoted line) with the
+ * stand-in; a milestone's date or an item's cost moves into its explanation, and a line set apart (or a 2x2's axes) becomes the supporting line.
  */
 export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
   const target = satoriStandInFor(category);
@@ -975,13 +1140,19 @@ export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: 
     const note = spec.notes[i] ? `${when}: ${spec.notes[i]}` : when;
     return note.length <= 72 ? note : spec.notes[i];
   });
+  const passage = spec.passage ?? [];
+  const quoted = passage.find((p) => p.mark) ?? passage[0];
+  // A masthead names an imaginary magazine, and a total that does not add up is the reason we are here.
+  const keyLine =
+    category.id === "editorial-cover" ? "" : category.id === "receipt-mockup" ? (spec.core && receiptAddsUp(spec) ? `Total: ${spec.core}` : "") : spec.core;
   const converted = normalizeSpecForLayout(
     {
       ...spec,
       categoryId: target.id,
-      subheadline: spec.axes ? spec.axes.join(" x ") : spec.core || spec.subheadline,
+      subheadline: spec.axes ? spec.axes.join(" x ") : keyLine || spec.subheadline,
       notes: dated.length > 0 ? dated : spec.notes,
-      bodyText: clampBodyText(landing?.text ?? ""),
+      bodyText: landing ? clampBodyText(landing.text) : quoted?.text ?? spec.bodyText,
+      verbatim: !landing && (!!quoted || category.id === "audiogram"),
       chatWith: undefined,
       messages: undefined,
     },
@@ -1004,7 +1175,8 @@ export function describeImageSpec(spec: ImageSpec): string {
   if (chips.length > 0) parts.push(`| chips: ${chips.join(", ")}`);
   if (spec.sideLabels) parts.push(`| sides: ${spec.sideLabels.join(" vs ")}`);
   if (spec.messages?.length) parts.push(`| chat with ${spec.chatWith || "someone"}: ${spec.messages.map((m) => `${m.from}: ${m.text}`).join(" / ")}`);
-  if (spec.markers?.length) parts.push(`| dates: ${spec.markers.join(" / ")}`);
+  if (spec.markers?.length) parts.push(`| ${spec.categoryId === "receipt-mockup" ? "amounts" : "dates"}: ${spec.markers.join(" / ")}`);
+  if (spec.passage?.length) parts.push(`| page: ${spec.passage.map((p) => p.text + (p.note ? ` [${p.note}]` : "")).join(" / ")}`);
   if (spec.tip?.length) parts.push(`| visible: ${spec.tip.join(" / ")}`);
   if (spec.core) parts.push(`| key line: ${spec.core}`);
   if (spec.axes) parts.push(`| axes: ${spec.axes.join(" x ")}`);

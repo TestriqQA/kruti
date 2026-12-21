@@ -611,9 +611,11 @@ export function tightenSpec(
     messages: spec.messages ? spec.messages.map((m) => ({ ...m })) : undefined,
     markers: spec.markers ? [...spec.markers] : undefined,
     tip: spec.tip ? [...spec.tip] : undefined,
+    passage: spec.passage ? spec.passage.map((p) => ({ ...p })) : undefined,
   };
   const dropTips = new Set<number>();
   const dropMessages = new Set<number>();
+  const dropPassage = new Set<number>();
   const dropNodes = new Set<number>();
   const dropCards = new Set<number>();
   const dropPoints = new Set<number>();
@@ -628,7 +630,8 @@ export function tightenSpec(
       continue;
     }
     if (field === "bodyText") {
-      s.bodyText = (round === 1 && shorten(s.bodyText)) || "";
+      // A spoken line cut short is a misquote: the stand-in shows it whole.
+      s.bodyText = (round === 1 && category.id !== "audiogram" && !s.verbatim && shorten(s.bodyText)) || "";
       continue;
     }
     if (field === "chart.note") {
@@ -642,7 +645,9 @@ export function tightenSpec(
     }
     if (field === "core") {
       // One long word has no shorter form: cut, it would be printed mid-word.
-      s.core = (round === 1 && s.core?.includes(" ") && shorten(s.core)) || "";
+      // Nor has a total or a masthead: "₹13 lakh" cut is another amount.
+      const whole = category.id === "receipt-mockup" || category.id === "editorial-cover";
+      s.core = (round === 1 && !whole && s.core?.includes(" ") && shorten(s.core)) || "";
       continue;
     }
     // "chart.points[i].label" -> "points[i].label", the same shape as the lists.
@@ -675,6 +680,10 @@ export function tightenSpec(
       // instead. But when an explanation failed too, the milestone was too tall
       // and that one is going: the dates get another round.
       if (!failing.some((x) => x.field.startsWith("notes["))) s.markers = [];
+    } else if (list === "passage" && s.passage) {
+      // A note goes on its own; a sentence goes whole, never cut.
+      if (sub === "note") s.passage[i] = { ...s.passage[i], note: "" };
+      else dropPassage.add(i);
     } else if (list === "axes") {
       s.axes = undefined;
     } else if (list === "sideLabels") {
@@ -690,6 +699,7 @@ export function tightenSpec(
 
   // Remove from the end so earlier indices stay valid, keeping icons and
   // notes aligned with their node.
+  if (s.passage) s.passage = s.passage.filter((_, i) => !dropPassage.has(i));
   for (const i of Array.from(dropNodes).sort((a, b) => b - a)) {
     if (i >= s.nodes.length) continue;
     s.nodes.splice(i, 1);
@@ -720,6 +730,7 @@ export function tightenSpec(
     const t: ImageSpec = { ...next, nodes: [...next.nodes], icons: [...next.icons], notes: [...next.notes], cards: [...next.cards], markers: next.markers ? [...next.markers] : undefined };
     if (t.subheadline) t.subheadline = "";
     else if ((t.messages?.length ?? 0) > 2) t.messages = t.messages!.slice(0, -1);
+    else if ((t.passage?.length ?? 0) > 2) t.passage = t.passage!.slice(0, -1);
     else if (t.nodes.length > 2) {
       t.nodes.pop();
       if (t.icons.length > t.nodes.length) t.icons.length = t.nodes.length;
@@ -741,8 +752,8 @@ function sameContent(a: ImageSpec, b: ImageSpec): boolean {
     a.bodyText === b.bodyText &&
     (a.chatWith ?? "") === (b.chatWith ?? "") &&
     (a.core ?? "") === (b.core ?? "") &&
-    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null, a.messages ?? [], a.markers ?? [], a.tip ?? [], a.axes ?? []]) ===
-      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null, b.messages ?? [], b.markers ?? [], b.tip ?? [], b.axes ?? []])
+    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null, a.messages ?? [], a.markers ?? [], a.tip ?? [], a.axes ?? [], a.passage ?? []]) ===
+      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null, b.messages ?? [], b.markers ?? [], b.tip ?? [], b.axes ?? [], b.passage ?? []])
   );
 }
 

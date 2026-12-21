@@ -45,3 +45,34 @@ export function head(spec: ImageSpec): SafeHtml {
 export function labelPx(labels: string[], width: number, height: number, max: number, min: number): number {
   return Math.min(max, ...labels.map((text) => fitText(text, { width, height, min, max, lineHeight: 1.16 }).size));
 }
+
+/** What can stand right beside a whole word. */
+const EDGE = /[\s.,!?;:"'“”‘’()[\]।-]/;
+
+/**
+ * `text` with `phrase` in its own element, so a layout can mark it. The words
+ * around it sit in elements too: the verifier joins neighbouring elements back
+ * into the full string (findSplitRun in lib/image-verify.ts).
+ */
+export function marked(text: string, phrase: string | undefined): SafeHtml {
+  // Whole words only: "now" must not light up inside "know".
+  let at = -1;
+  for (let i = phrase ? text.indexOf(phrase) : -1; phrase && i >= 0 && at < 0; i = text.indexOf(phrase, i + 1)) {
+    const [before, after] = [text[i - 1] ?? " ", text[i + phrase.length] ?? " "];
+    if (EDGE.test(before) && EDGE.test(after)) at = i;
+  }
+  if (!phrase || at < 0) return html`<span>${text}</span>`;
+  // Spaces stay outside the elements, or a mark with padding shows them as a gap.
+  const side = (part: string) => [/^\s/.test(part) ? " " : "", part.trim() ? html`<span>${part.trim()}</span>` : "", /\s$/.test(part) ? " " : ""];
+  return html`${side(text.slice(0, at))}<span class="mark">${phrase}</span>${side(text.slice(at + phrase.length))}`;
+}
+
+/** A repeatable stream of numbers in 0..1 for decoration (wave heights, bar codes): one post always draws the same. */
+export function noise(seed: string, count: number): number[] {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  return Array.from({ length: count }, () => {
+    h = (Math.imul(h ^ (h >>> 15), 2246822519) + 0x9e3779b9) | 0;
+    return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+  });
+}

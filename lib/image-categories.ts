@@ -461,6 +461,62 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "a small stack of generic app notifications on a phone or desktop screen.",
   },
   {
+    id: "audiogram",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["vivid", "cool"],
+    label: "Podcast / Audio Quote",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "editorial-article",
+    briefGuidance:
+      "One spoken line, set large over a sound wave like a podcast quote card, with the topic as its title. For posts with a line worth hearing out loud: an answer in an interview, a talk, something said in a meeting or an honest admission.",
+    imageDirection:
+      "a large spoken quote over a bold sound wave with a microphone, like a podcast clip card.",
+  },
+  {
+    id: "receipt-mockup",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["neutral", "warm"],
+    label: "Receipt / Bill",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "flat-cartoon",
+    briefGuidance:
+      "A shop receipt or bill for something that is not usually billed: 2 to 5 line items, each with its cost in money, hours or people, and a total. ONLY for posts that state an amount for every item - the price of a meeting, where a week goes, what a bad hire costs. Never invent an amount.",
+    imageDirection:
+      "a paper receipt with line items, amounts and a bold total.",
+  },
+  {
+    id: "editorial-cover",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["neutral", "vivid"],
+    label: "Magazine / Newspaper Cover",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "editorial-article",
+    briefGuidance:
+      "The cover of an imaginary magazine or the front page of an imaginary newspaper: a masthead named after the topic, one big cover story and 2 to 4 smaller cover lines. For trends, announcements, big opinions and posts with several strong points. Never a real publication's name or look.",
+    imageDirection:
+      "a magazine cover or newspaper front page with a large masthead, one dominant headline and a few cover lines.",
+  },
+  {
+    id: "annotated-page",
+    strategy: "browser",
+    variants: 3,
+    paletteFamilies: ["neutral", "natural"],
+    label: "Annotated Page",
+    group: GROUP_CARD,
+    genApproach: "text-card",
+    visualStyle: "editorial-article",
+    briefGuidance:
+      "A page of the author's own writing with the key phrases highlighted and short notes in the margin, as if a careful reader had marked it up. For explanations, reviews, lessons and arguments where the exact words matter. Only the post's own text, never a passage from a book or an article.",
+    imageDirection:
+      "a printed page with a few lines of text, phrases marked in highlighter and handwritten notes in the margin.",
+  },
+  {
     id: "ui-mockup",
     strategy: "gemini",
     paletteFamilies: ["cool", "neutral"],
@@ -655,6 +711,10 @@ const SATORI_STYLE_FOR: Record<string, string> = {
   "starter-pack": "infographic",
   "notes-page": "infographic",
   "notification-mockup": "infographic",
+  audiogram: "quote-card",
+  "receipt-mockup": "infographic",
+  "editorial-cover": "infographic",
+  "annotated-page": "quote-card",
 };
 
 /**

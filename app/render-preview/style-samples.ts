@@ -126,6 +126,49 @@ export const STYLE_SAMPLES: Record<string, { themes: string[]; fields: Partial<I
       notes: ["Notifications paused for one hour", "Sorry, will only take two minutes", "Everyone else is already in the call"],
     },
   },
+  audiogram: {
+    themes: ["arctic", "indigo", "berry"],
+    fields: {
+      headline: "On Saying No At Work",
+      subheadline: "What I would tell my first-year self",
+      bodyText: "Every yes you give to be polite is a no to the work you promised first.",
+      emphasis: "a no to the work",
+    },
+  },
+  "receipt-mockup": {
+    themes: ["paper", "ember", "clay"],
+    fields: {
+      headline: "The Bill For One Weekly Meeting",
+      subheadline: "Eight people, every Monday, for a year",
+      nodes: ["Time In The Room", "Preparing Slides", "Follow-Up Notes", "Getting Back To Work"],
+      icons: ["meeting", "presentation", "checklist", "focus"],
+      markers: ["400 hours", "100 hours", "50 hours", "200 hours"],
+      core: "750 hours",
+    },
+  },
+  "editorial-cover": {
+    themes: ["indigo", "paper", "steel"],
+    fields: {
+      headline: "The Quiet End Of The Cover Letter",
+      subheadline: "Hiring managers now read your work first",
+      heroIcon: "document",
+      core: "The Hiring Issue",
+      nodes: ["What A Portfolio Must Prove", "Three Questions That Replace It", "Why Referrals Still Win"],
+      icons: ["portfolio", "question", "team"],
+    },
+  },
+  "annotated-page": {
+    themes: ["sage", "paper", "ink"],
+    fields: {
+      headline: "Why Small Teams Ship Faster",
+      subheadline: "Notes on our last release",
+      passage: [
+        { text: "Four people shipped in six weeks what twelve had planned for two quarters.", mark: "Four people", note: "Fewer handovers, not more hours" },
+        { text: "Nobody waited for a sign-off, because the person who decided was in the room.", mark: "in the room", note: "This is the real lever" },
+        { text: "We cut two features in week one and no customer has asked for them since.", mark: "cut two features", note: "Hardest call, best call" },
+      ],
+    },
+  },
 };
 
 /** The other half of venn-matrix: four items on two axes draw as a 2x2 in the same three layout slots. */
