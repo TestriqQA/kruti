@@ -20,7 +20,7 @@ import { buildModelImagePrompt } from "@/lib/imagen";
 import { renderVerifiedCode, renderVerifiedStandIn } from "@/lib/generation/image-pipeline";
 import { browserRendererUrl } from "@/lib/render/browser-client";
 import { GUIDE_SAMPLES } from "./guide-samples";
-import { MATRIX_SAMPLE, STYLE_SAMPLES } from "./style-samples";
+import { CHART_SAMPLES, MATRIX_SAMPLE, STYLE_SAMPLES } from "./style-samples";
 
 export const dynamic = "force-dynamic";
 
@@ -407,7 +407,7 @@ export default async function RenderPreviewPage() {
   const browserOn = browserRendererUrl();
   const author = { name: "Product Engineering Notes", headline: "Engineering team" };
   const jobs = IMAGE_CATEGORIES.filter((c) => c.strategy === "browser").flatMap((category) => {
-    const samples = [STYLE_SAMPLES[category.id], ...(category.id === "venn-matrix" ? [MATRIX_SAMPLE] : [])].filter(Boolean);
+    const samples = [STYLE_SAMPLES[category.id], ...(category.id === "venn-matrix" ? [MATRIX_SAMPLE] : []), ...(category.id === "data-chart" ? CHART_SAMPLES : [])].filter(Boolean);
     const guideFields = GUIDE_SAMPLES.find((g) => g.categoryId === category.id)?.fields;
     // A style with several layouts shows each one once; the others, light and dark.
     return samples.length > 0
