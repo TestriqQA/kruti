@@ -125,6 +125,10 @@ export interface ImageSpec extends DesignBrief {
   code?: CodeSnippet;
   /** typography-poster: the word or short phrase of the headline to stress. */
   emphasis?: string;
+  /** The one line a layout sets apart: a Venn's overlap or the name of a 2x2's key quadrant (venn-matrix), the highlighted takeaway (notes-page). */
+  core?: string;
+  /** venn-matrix: what grows to the right and what grows upwards. Set only for a 2x2, whose four `nodes` run top left, top right, bottom left, bottom right. */
+  axes?: [string, string];
 
   // ── Model route: art direction ──
   /** 45-80 word composition for the image model. */
@@ -247,6 +251,8 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
     tip: false,
     code: false,
     emphasis: false,
+    core: false,
+    axes: false,
   };
   switch (category.id) {
     case "infographic":
@@ -267,7 +273,15 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
     case "chat-mockup":
       return { ...none, messages: true };
     case "sticky-notes":
+    case "red-flags":
+    case "notification-mockup":
       return { ...none, nodes: true, notes: true };
+    case "starter-pack":
+      return { ...none, nodes: true };
+    case "notes-page":
+      return { ...none, nodes: true, notes: true, core: true };
+    case "venn-matrix":
+      return { ...none, nodes: true, notes: true, core: true, axes: true };
     case "timeline-road":
       return { ...none, nodes: true, notes: true, markers: true };
     case "iceberg":
@@ -358,6 +372,8 @@ export function imageSpecSchema(category: ImageCategory, route: SpecRenderer, me
   }
   if (f.markers) properties.markers = STR_LIST(5);
   if (f.notes) properties.notes = STR_LIST(5);
+  if (f.core) properties.core = STR;
+  if (f.axes) properties.axes = STR_LIST(2);
   if (f.chart) {
     properties.chart = {
       type: "object",
@@ -428,7 +444,7 @@ function carouselSpecSchema(count: number, menuIds: string[]): object {
 /** The colorUsage every code spec carries - see normalizeSpecForLayout. */
 const CODE_COLOR_USAGE: ColorUsage = { accentOn: "headline", background: "bg" };
 
-const NODE_LAYOUTS = new Set(["infographic", "flowchart-framework", "mind-map", "playbook-cover", "before-after", "event-banner", "sticky-notes", "timeline-road", "iceberg"]);
+const NODE_LAYOUTS = new Set(["infographic", "flowchart-framework", "mind-map", "playbook-cover", "before-after", "event-banner", "sticky-notes", "timeline-road", "iceberg", "venn-matrix", "red-flags", "starter-pack", "notes-page", "notification-mockup"]);
 
 /**
  * Make a CODE spec say exactly what its layout will draw, then list the words
@@ -468,6 +484,8 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     code: f.code ? spec.code : undefined,
     // Tightening may have shortened the headline past the stressed words.
     emphasis: f.emphasis ? wordsWithin(spec.headline, spec.emphasis) : undefined,
+    core: f.core ? spec.core : undefined,
+    axes: f.axes ? spec.axes : undefined,
   };
 
   if (NODE_LAYOUTS.has(category.id) && s.nodes.length === 0) {
@@ -478,6 +496,15 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
   if (s.notes.length !== s.nodes.length || !s.notes.some(Boolean)) s.notes = [];
   // All or none: dates on three milestones out of five read as two mistakes.
   if (s.markers && (s.markers.length !== s.nodes.length || !s.markers.every(Boolean))) s.markers = [];
+  if (category.id === "venn-matrix") {
+    // One diagram or the other. In a matrix the key line only names one of the quadrants.
+    if (isMatrix(s)) s.core = s.nodes.find((x) => x.toLowerCase() === (s.core ?? "").toLowerCase());
+    else {
+      s.axes = undefined;
+      // Three circles leave no room for an explanation in each.
+      if (s.nodes.length > 2) s.notes = [];
+    }
+  }
   if (category.id === "before-after" && s.bodyText) s.cards = [];
   if (category.id === "event-banner") s.cards = s.cards.slice(0, 1);
   if (category.id === "data-chart" && s.chart && s.chart.points.length > 0) {
@@ -487,6 +514,11 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
 
   s.requiredText = codeRequiredText(s, category);
   return s;
+}
+
+/** venn-matrix: whether the spec describes a 2x2 (four items on two axes) rather than a Venn. */
+export function isMatrix(spec: Pick<ImageSpec, "nodes" | "axes">): boolean {
+  return !!spec.axes && spec.nodes.length === 4;
 }
 
 function codeRequiredText(s: ImageSpec, category: ImageCategory): string[] {
@@ -502,6 +534,8 @@ function codeRequiredText(s: ImageSpec, category: ImageCategory): string[] {
   if (s.sideLabels) out.push(...s.sideLabels);
   if (s.markers) out.push(...s.markers);
   if (s.tip) out.push(...s.tip);
+  if (s.core) out.push(s.core);
+  if (s.axes) out.push(...s.axes);
   if (s.code) out.push(s.code.file, ...s.code.lines);
   if (s.chatWith) out.push(s.chatWith);
   for (const m of s.messages ?? []) out.push(m.text);
@@ -587,7 +621,12 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
   // As in the design brief: a headline is the only hard requirement - every
   // layout degrades gracefully when the rest is missing.
   if (!headline) return null;
-  const { nodes, icons, notes, kept } = clampNodeSet(raw.nodes, raw.icons, raw.notes, 5, 28);
+  const pings = category.id === "notification-mockup";
+  // A red flag is a phrase people say: cut at 28 it loses its last word ("New decision maker every").
+  const labelLen = category.id === "red-flags" ? 38 : 28;
+  const { nodes, icons, notes, kept } = clampNodeSet(raw.nodes, raw.icons, raw.notes, pings ? 4 : 5, labelLen, 72, pings);
+  // The browser designs set these lines large: a lower-case start looks like a mistake.
+  const opened = category.strategy === "browser" ? sentenceStart : (x: string) => x;
   const markers = Array.isArray(raw.markers) ? raw.markers : [];
   const spec: ImageSpec = {
     // colorUsage / alignment stay at emptySpec's defaults: the code schema no
@@ -595,11 +634,11 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
     // raw JSON must not look like a choice anything honoured.
     ...emptySpec(category, "code", theme.id),
     headline,
-    subheadline: clampSubhead(raw.subheadline),
+    subheadline: opened(clampSubhead(raw.subheadline)),
     bodyText: clampBodyText(raw.bodyText),
-    nodes,
+    nodes: nodes.map(opened),
     icons,
-    notes,
+    notes: notes.map(opened),
     cards: clampLabels(raw.cards, 4, 22),
     heroIcon: clampHeadline(String(raw.heroIcon ?? ""), 24),
     chart: clampChart(raw.chart),
@@ -614,8 +653,21 @@ function clampCodeSpec(raw: Record<string, unknown>, category: ImageCategory, th
     tip: clampLabels(raw.tip, 3, 24),
     code: clampCode(raw.code),
     emphasis: String(raw.emphasis ?? ""),
+    core: clampSentence(String(raw.core ?? ""), category.id === "venn-matrix" ? 28 : 90),
+    axes: clampAxes(raw.axes),
   };
   return normalizeSpecForLayout(spec, category);
+}
+
+/** A capital on the first word, unless it carries its own capitals ("iPhone"). */
+function sentenceStart(text: string): string {
+  return /^[a-z]+(?![A-Za-z0-9._/-])/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/** Both axis names or none: a chart with one named axis cannot be read. */
+function clampAxes(raw: unknown): [string, string] | undefined {
+  const [x, y] = clampLabels(raw, 2, 18);
+  return x && y ? [x, y] : undefined;
 }
 
 const MAX_CODE_LINES = 12;
@@ -891,8 +943,15 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
       return !!spec.code && spec.code.lines.length > 0;
     case "iceberg":
       return spec.nodes.length >= 2 && (spec.tip?.length ?? 0) >= 1;
+    case "venn-matrix":
+      return isMatrix(spec) || ((spec.nodes.length === 2 || spec.nodes.length === 3) && !!spec.core);
+    case "starter-pack":
+      return spec.nodes.length >= 3;
     case "sticky-notes":
     case "timeline-road":
+    case "red-flags":
+    case "notes-page":
+    case "notification-mockup":
       return spec.nodes.length >= 2;
     default:
       return true;
@@ -905,7 +964,7 @@ export function hasBrowserContent(spec: ImageSpec, category: ImageCategory): boo
  * layout keeps its spec; chat-mockup becomes a social card carrying the line
  * that lands the point (the author's last message, else the last one). The
  * other styles share their node list with the stand-in; a milestone's date
- * moves into its explanation.
+ * moves into its explanation, and a line set apart (or a 2x2's axes) becomes the supporting line.
  */
 export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
   const target = satoriStandInFor(category);
@@ -920,6 +979,7 @@ export function toSatoriSpec(spec: ImageSpec, category: ImageCategory): { spec: 
     {
       ...spec,
       categoryId: target.id,
+      subheadline: spec.axes ? spec.axes.join(" x ") : spec.core || spec.subheadline,
       notes: dated.length > 0 ? dated : spec.notes,
       bodyText: clampBodyText(landing?.text ?? ""),
       chatWith: undefined,
@@ -946,6 +1006,8 @@ export function describeImageSpec(spec: ImageSpec): string {
   if (spec.messages?.length) parts.push(`| chat with ${spec.chatWith || "someone"}: ${spec.messages.map((m) => `${m.from}: ${m.text}`).join(" / ")}`);
   if (spec.markers?.length) parts.push(`| dates: ${spec.markers.join(" / ")}`);
   if (spec.tip?.length) parts.push(`| visible: ${spec.tip.join(" / ")}`);
+  if (spec.core) parts.push(`| key line: ${spec.core}`);
+  if (spec.axes) parts.push(`| axes: ${spec.axes.join(" x ")}`);
   if (spec.code) parts.push(`| code: ${spec.code.file || "snippet"}, ${spec.code.lines.length} lines`);
   if (category.variants > 1) parts.push(`| layout: ${(spec.variant ?? 0) + 1}/${category.variants}`);
   if (spec.chart) parts.push(`| ${spec.chart.kind} chart: ${spec.chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`);

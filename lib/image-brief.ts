@@ -267,7 +267,9 @@ export function clampNodeSet(
   rawNotes: unknown,
   maxItems: number,
   maxLen: number,
-  noteLen = 72
+  noteLen = 72,
+  /** Keep a repeated label when its note differs: two messages from the same sender. */
+  allowRepeats = false
 ): {
   nodes: string[];
   icons: string[];
@@ -286,7 +288,7 @@ export function clampNodeSet(
   rawNodes.forEach((raw, i) => {
     if (nodes.length === maxItems) return;
     const label = clampHeadline(String(raw ?? ""), maxLen);
-    const key = label.toLowerCase();
+    const key = (allowRepeats ? `${label}|${noteArr[i] ?? ""}` : label).toLowerCase();
     if (!label || seen.has(key)) return;
     seen.add(key);
     nodes.push(label);

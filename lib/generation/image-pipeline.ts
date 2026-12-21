@@ -640,6 +640,11 @@ export function tightenSpec(
       s.chatWith = "";
       continue;
     }
+    if (field === "core") {
+      // One long word has no shorter form: cut, it would be printed mid-word.
+      s.core = (round === 1 && s.core?.includes(" ") && shorten(s.core)) || "";
+      continue;
+    }
     // "chart.points[i].label" -> "points[i].label", the same shape as the lists.
     const m = INDEXED.exec(field.startsWith("chart.") ? field.slice("chart.".length) : field);
     if (!m) continue; // requiredText[i]: unmapped, handled by the frame-level fallback below
@@ -670,6 +675,8 @@ export function tightenSpec(
       // instead. But when an explanation failed too, the milestone was too tall
       // and that one is going: the dates get another round.
       if (!failing.some((x) => x.field.startsWith("notes["))) s.markers = [];
+    } else if (list === "axes") {
+      s.axes = undefined;
     } else if (list === "sideLabels") {
       // Both or neither (clampSideLabels): the layout falls back to BEFORE / AFTER.
       s.sideLabels = undefined;
@@ -733,8 +740,9 @@ function sameContent(a: ImageSpec, b: ImageSpec): boolean {
     a.subheadline === b.subheadline &&
     a.bodyText === b.bodyText &&
     (a.chatWith ?? "") === (b.chatWith ?? "") &&
-    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null, a.messages ?? [], a.markers ?? [], a.tip ?? []]) ===
-      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null, b.messages ?? [], b.markers ?? [], b.tip ?? []])
+    (a.core ?? "") === (b.core ?? "") &&
+    JSON.stringify([a.nodes, a.notes, a.cards, a.sideLabels ?? null, a.chart ?? null, a.messages ?? [], a.markers ?? [], a.tip ?? [], a.axes ?? []]) ===
+      JSON.stringify([b.nodes, b.notes, b.cards, b.sideLabels ?? null, b.chart ?? null, b.messages ?? [], b.markers ?? [], b.tip ?? [], b.axes ?? []])
   );
 }
 

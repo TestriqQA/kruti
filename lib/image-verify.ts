@@ -171,6 +171,8 @@ function specFieldEntries(spec: ImageSpec): Array<{ field: string; text: string 
   (spec.sideLabels ?? []).forEach((t, i) => add(`sideLabels[${i}]`, t));
   (spec.markers ?? []).forEach((t, i) => add(`markers[${i}]`, t));
   (spec.tip ?? []).forEach((t, i) => add(`tip[${i}]`, t));
+  add("core", spec.core);
+  (spec.axes ?? []).forEach((t, i) => add(`axes[${i}]`, t));
   add("code.file", spec.code?.file);
   (spec.code?.lines ?? []).forEach((t, i) => add(`code.lines[${i}]`, t));
   add("chatWith", spec.chatWith);

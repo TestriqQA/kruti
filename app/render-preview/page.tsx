@@ -20,7 +20,7 @@ import { buildModelImagePrompt } from "@/lib/imagen";
 import { renderVerifiedCode, renderVerifiedStandIn } from "@/lib/generation/image-pipeline";
 import { browserRendererUrl } from "@/lib/render/browser-client";
 import { GUIDE_SAMPLES } from "./guide-samples";
-import { STYLE_SAMPLES } from "./style-samples";
+import { MATRIX_SAMPLE, STYLE_SAMPLES } from "./style-samples";
 
 export const dynamic = "force-dynamic";
 
@@ -407,11 +407,11 @@ export default async function RenderPreviewPage() {
   const browserOn = browserRendererUrl();
   const author = { name: "Product Engineering Notes", headline: "Engineering team" };
   const jobs = IMAGE_CATEGORIES.filter((c) => c.strategy === "browser").flatMap((category) => {
-    const sample = STYLE_SAMPLES[category.id];
+    const samples = [STYLE_SAMPLES[category.id], ...(category.id === "venn-matrix" ? [MATRIX_SAMPLE] : [])].filter(Boolean);
     const guideFields = GUIDE_SAMPLES.find((g) => g.categoryId === category.id)?.fields;
     // A style with several layouts shows each one once; the others, light and dark.
-    return sample
-      ? sample.themes.map((themeId, variant) => ({ category, themeId, fields: { ...sample.fields, variant } }))
+    return samples.length > 0
+      ? samples.flatMap((sample) => sample.themes.map((themeId, variant) => ({ category, themeId, fields: { ...sample.fields, variant } })))
       : ["arctic", "midnight"].map((themeId) => ({ category, themeId, fields: guideFields ?? { headline: category.label } }));
   });
   const drawPair = async ({ category, themeId, fields }: (typeof jobs)[number]) => {
