@@ -166,15 +166,20 @@ Image cleanup wapas Vercel pe chahiye to wahan Production env me `IMAGE_CLEANUP_
 
 ### Image cleanup
 
-Raat wala cleanup (03:00 UTC) har wo file mitata hai jo 7 din se purani ho aur **apne**
-database me kisi post se judi na ho. Ek hi file store pe do database hon to wo doosre ki
-images mita deta hai. Isliye wo default **band** hai:
+The nightly cleanup (03:00 UTC, 08:30 IST) deletes files that are more than 7 days old and
+that **its own** database does not link. A file any post still links is never deleted, published
+or not: the image, carousel slides, the whole image history and the PDF. If two databases share
+one file store, cleanup would delete the other one's files, so it is **off** by default:
 
 - `IMAGE_CLEANUP_ENABLED=true` **sirf** live box ki `.env` me. Laptop, Vercel preview aur
   staging pe kabhi nahi.
 - Set karne se **pehle** pakka karo ki koi aur live database (`app.kruti.io`) isi store me
   files nahi rakhta. Rakhta ho to khaali hi rehne do, jab tak live ka apna store na ho.
-- Privacy page 7 din me images hataane ka vaada karta hai, to live pe ise bina wajah band mat chhodo.
+- With S3 switched on, a deletion removes the file from S3 **and** its Blob copy. Leave cleanup
+  off for as long as the Blob files are the rollback copy.
+- Deployments on older code (`app.kruti.io`, staging) have no such switch and ignore image
+  history. Keep Vercel Cron Jobs disabled, and never trigger cleanup there by hand
+  (`POST /api/admin/system` or `/api/scheduler`).
 
 ```bash
 docker compose up -d --no-deps kruti                              # .env badalne ke baad
@@ -184,7 +189,7 @@ docker compose logs --since 24h kruti cron | grep -i "cleanup"
 | Log me | Matlab |
 |---|---|
 | `turned OFF on this deployment` / `[Cleanup] Skipped` | flag set nahi hai, kuch nahi kiya |
-| `FAILED ... Image cleanup refused` / `[Cleanup] REFUSED` | zyada-tar files is database se judi nahi mili, to **koi unlinked file nahi mitayi** (7 din pehle publish hui posts ki images us se pehle wale kadam me hat chuki ho sakti hain) |
+| `FAILED ... Image cleanup refused` / `[Cleanup] REFUSED` | zyada-tar files is database se judi nahi mili, to **koi file nahi mitayi** |
 
 REFUSED har raat dobara aayega. Pehle `DATABASE_URL` aur store ka token check karo. Dono sahi
 hon aur files sach me bekaar hon, to log wali ginti `IMAGE_CLEANUP_APPROVED_COUNT` me likho,
@@ -221,7 +226,8 @@ migrate() { docker compose run --rm --no-deps -T -u "$(id -u)" -v ~/kruti-storag
 5. `migrate links --out /out` (sirf ginti), phir `migrate links --out /out --apply`
 6. `migrate status` → Blob wale links **0**.
 7. Agle din step 4-6 dobara: khule editor tab se purana address wapas aa sakta hai.
-8. Sab theek ho to `IMAGE_CLEANUP_ENABLED=true` (upar "Image cleanup").
+8. Only once the Blob files are no longer needed for rollback, and the conditions under
+   "Image cleanup" above are met: `IMAGE_CLEANUP_ENABLED=true`.
 
 `--apply` ke bina kuch nahi badalta. `copy` har file wapas padh kar milata hai; `links` tab tak
 nahi chalta jab tak har file naye address pe na khule. Blob se kuch nahi mitta.

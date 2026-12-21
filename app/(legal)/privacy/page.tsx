@@ -19,7 +19,7 @@ export default function PrivacyPolicyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 17, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 21, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -323,9 +323,10 @@ export default function PrivacyPolicyPage() {
           </li>
           <li>
             <strong>Content data</strong> (posts, plans, newsletters) is retained for as long as
-            your account is active, with one exception: <strong>generated images are deleted
-            seven days after the post they belong to is published</strong>, and unused generated
-            images are swept on the same schedule. Download anything you want to keep.
+            your account is active. That includes the images and documents attached to your posts
+            and the earlier versions kept in a post&rsquo;s image history. Files that no post uses
+            any more, such as a replaced PDF or the images of a post you deleted, may be removed
+            from our file storage once they are more than seven days old.
           </li>
           <li>
             <strong>Support tickets:</strong> replies from our team are deleted three days after

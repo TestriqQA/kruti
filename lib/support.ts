@@ -7,8 +7,8 @@
  *
  * MUST stay distinct from "uploads/" and "generated/": the nightly cleanup cron
  * (lib/image-cleanup.ts) deletes anything under those prefixes that is older
- * than 7 days and not referenced by Post.imageUrl, which would quietly destroy
- * every attachment a week after it was raised. Nothing sweeps "support/".
+ * than 7 days and not linked from the database, so one missed link would quietly
+ * destroy an attachment. Nothing sweeps "support/".
  */
 export const SUPPORT_BLOB_PREFIX = "support/";
 
