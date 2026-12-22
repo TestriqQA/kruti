@@ -405,13 +405,14 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
                             href={`/posts/${post.id}`}
                             draggable={false}
                             title={post.title}
+                            aria-label={post.title}
                             className="ring-focus block overflow-hidden rounded-[7px] bg-card-muted px-1 py-1 transition-colors hover:bg-edge-soft sm:px-2 sm:py-1.5"
                           >
                             <span className="nums flex items-center gap-1 text-[9px] font-semibold text-text-3 sm:gap-1.5 sm:text-[10px]">
-                              <span className={cn("h-1.5 w-1.5 rounded-full", DOT[kind])} />
+                              <span className={cn("hidden h-1.5 w-1.5 rounded-full sm:inline-block", DOT[kind])} />
                               {post.scheduledAt &&
                                 formatInTimeZone(new Date(post.scheduledAt), userTimezone, "HH:mm")}
-                              {post.postedToLinkedIn && <Linkedin className="h-2.5 w-2.5 text-ok" />}
+                              {post.postedToLinkedIn && <Linkedin className="hidden h-2.5 w-2.5 text-ok sm:inline" />}
                             </span>
                             <span className="mt-0.5 hidden break-words text-[11px] font-medium leading-tight text-text sm:block">
                               {post.title}

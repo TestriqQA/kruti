@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -57,24 +57,41 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
   // Below lg the sidebar is a drawer behind a menu button in a top bar; a
   // 288px column left a phone about 90px for the page itself.
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
 
   // A link in the drawer navigates: close it so the new page is visible.
   useEffect(() => {
     setDrawerOpen(false);
   }, [pathname]);
 
+  // Escape closes the drawer, but answers the sign-out confirmation first
+  // when that is on top of it.
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (!drawerOpen || confirmSignOut) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setDrawerOpen(false);
     };
     document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [drawerOpen, confirmSignOut]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    // Grown past lg (a tablet rotated): the column is back, so the drawer goes.
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const onWide = () => {
+      if (wide.matches) setDrawerOpen(false);
+    };
+    wide.addEventListener("change", onWide);
     // The page behind must not scroll under the open drawer.
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const button = menuButton.current;
     return () => {
-      document.removeEventListener("keydown", onKey);
+      wide.removeEventListener("change", onWide);
       document.body.style.overflow = prev;
+      // Back to the button that opened it, as a dialog should.
+      if (button && !wide.matches) button.focus();
     };
   }, [drawerOpen]);
 
@@ -221,6 +238,7 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
         {/* Exempt from the subscription lock, like Sign Out and Support: a
             locked user on a phone reaches those only through this menu. */}
         <button
+          ref={menuButton}
           type="button"
           data-allow-when-locked=""
           onClick={() => setDrawerOpen(true)}
@@ -241,7 +259,7 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
 
       {drawerOpen && (
         <div
-          className="fixed inset-0 z-40 lg:hidden"
+          className="fixed inset-0 z-[70] lg:hidden"
           role="presentation"
         >
           <div
@@ -255,6 +273,12 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
             aria-modal="true"
             aria-label="Menu"
             className="relative flex h-full w-[288px] max-w-[85vw] flex-col border-r border-edge bg-card shadow-lift-lg"
+            // A link to the page already open (Posts while on a filtered Posts
+            // view) does not change the path, so close on any link tap too. A
+            // tap the subscription lock swallows never reaches here.
+            onClick={(e) => {
+              if ((e.target as Element).closest("a")) setDrawerOpen(false);
+            }}
           >
             {/* Exempt so a locked user can always close it. The nav links inside
                 keep the lock's normal rules (Support and Sign Out mark their own). */}
@@ -279,7 +303,7 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
       {confirmSignOut && (
         <div
           data-allow-when-locked=""
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4"
           onClick={() => !signingOut && setConfirmSignOut(false)}
           role="presentation"
         >

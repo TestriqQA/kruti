@@ -410,7 +410,7 @@ export default function AnalyticsClient({
                   .slice(0, 5)
                   .map((p) => (
                     <div key={p.id} className="flex flex-col items-start gap-2 p-3 bg-card-muted rounded-control sm:flex-row sm:items-center sm:gap-3">
-                      <div className="flex-1 min-w-0">
+                      <div className="w-full min-w-0 flex-1 sm:w-auto">
                         <p className="text-sm font-medium text-text truncate">{p.title}</p>
                         <span className={cn("text-[10px] px-2 py-0.5 rounded-md border font-medium", getPostTypeColor(p.postType))}>
                           {TYPE_LABELS[p.postType] || p.postType}

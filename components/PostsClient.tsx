@@ -227,9 +227,13 @@ export default function PostsClient({
     // idempotent, and if neither runs the bar is still position:sticky and
     // the action simply stays in the header.
     const scroller = el.closest("main");
+    // The bar is sticky only from sm (640px) up; below that it stays in the
+    // page flow, and turning "stuck" on would add rows to it and make the
+    // page jump while scrolling.
+    const pinnable = () => window.matchMedia("(min-width: 640px)").matches;
     const measure = () => {
       const top = scroller ? scroller.getBoundingClientRect().top : 0;
-      setStuck(el.getBoundingClientRect().top <= top);
+      setStuck(pinnable() && el.getBoundingClientRect().top <= top);
     };
 
     let frame = 0;
@@ -244,7 +248,7 @@ export default function PostsClient({
 
     let io: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== "undefined") {
-      io = new IntersectionObserver(([entry]) => setStuck(!entry.isIntersecting), {
+      io = new IntersectionObserver(([entry]) => setStuck(pinnable() && !entry.isIntersecting), {
         root: scroller,
         threshold: 0,
       });

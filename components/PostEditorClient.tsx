@@ -156,9 +156,13 @@ export default function PostEditorClient({
     // whatever state it was last left in. Two reads of an already-computed
     // layout box are cheap, and React drops the re-render when the boolean has
     // not changed, so a scroll costs nothing per event.
+    // The bar is sticky only from sm (640px) up; below that it stays in the
+    // page flow, and turning "stuck" on would add rows to it and make the
+    // page jump while scrolling.
+    const pinnable = () => window.matchMedia("(min-width: 640px)").matches;
     const measure = () => {
       const top = scroller.getBoundingClientRect().top;
-      setNavStuck(el.getBoundingClientRect().bottom <= top + TOOLBAR_H);
+      setNavStuck(pinnable() && el.getBoundingClientRect().bottom <= top + TOOLBAR_H);
     };
 
     measure();
