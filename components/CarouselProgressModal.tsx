@@ -55,7 +55,7 @@ function StepIcon({ status }: { status: StepStatus | SlideStatus }) {
   return <Circle className="w-4 h-4 text-text-3 shrink-0" />;
 }
 
-const ROLE_LABEL: Record<string, string> = { hook: "Hook", point: "Key point", takeaway: "Takeaway" };
+const ROLE_LABEL: Record<string, string> = { hook: "Hook", point: "Key point", takeaway: "Takeaway", recap: "Recap" };
 
 /**
  * The exact prompt sent to the model for one slide, collapsed by default.
