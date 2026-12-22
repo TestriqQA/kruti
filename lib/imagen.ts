@@ -370,7 +370,10 @@ export function buildArtImagePrompt(opts: {
           .filter(Boolean)
           .join("\n");
 
-  return `Create ONE premium, square (1:1) ${opts.formatLabel} for a LinkedIn feed. A person scrolling past should understand the idea from the picture alone, before reading anything.
+  // No statement of intent here ("a person scrolling past should understand
+  // the idea..."): a photo-like scene has signs, boards and paper, and the
+  // model lettered that very sentence onto them (live run, 22 Dec 2026).
+  return `Create ONE premium, square (1:1) ${opts.formatLabel} for a LinkedIn feed. The picture alone carries the idea.
 
 FORMAT - this image is a ${opts.formatLabel}, and that is what it must read as before anything else: ${opts.formatDirection}
 
@@ -685,7 +688,10 @@ export function buildModelImagePrompt(
       ? `\n\nPREVIOUS ATTEMPT FAILED CHECKS — fix:\n${fixNotes.map((n) => `- ${n}`).join("\n")}\nEverything else in this brief still applies; change only what these checks require.`
       : "";
 
-  return `Create ONE premium, square (1:1) ${category.label} for a LinkedIn feed. Follow this brief exactly: every choice below has already been made, so do not substitute your own words, colours or layout. A person scrolling past should understand the idea from the picture alone, before reading anything.
+  // Kept free of quotable sentences about the reader: a photo scene has signs,
+  // boards and paper, and the model lettered "a person scrolling past should
+  // understand the idea" onto them (live run, 22 Dec 2026).
+  return `Create ONE premium, square (1:1) ${category.label} for a LinkedIn feed. Follow this brief exactly: every choice below has already been made, so do not substitute your own words, colours or layout. The picture alone carries the idea.
 
 FORMAT - this image is a ${category.label}, and that is what it must read as before anything else: ${category.imageDirection}
 
