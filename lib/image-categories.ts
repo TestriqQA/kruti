@@ -950,6 +950,68 @@ export function getImageCategoryColor(id: string | null | undefined): string {
 }
 
 /**
+ * The AI style nearest to each code style, for a batch that must carry one AI
+ * image (ensureOneModelStyle). Listed in the order a post is given up: the
+ * scene-like code styles first, the structured ones after. data-chart and
+ * photo-frame are absent on purpose: a real figure belongs in a real chart,
+ * and a framed photo is the author's own picture.
+ */
+const MODEL_STYLE_FOR: [string, string][] = [
+  ["quote-card", "photorealistic-photo"],
+  ["typography-poster", "photorealistic-photo"],
+  ["editorial-cover", "photorealistic-photo"],
+  ["audiogram", "photorealistic-photo"],
+  ["event-banner", "photorealistic-photo"],
+  ["red-flags", "meme-humor"],
+  ["before-after", "comic-strip"],
+  ["sticky-notes", "handwritten-sketch"],
+  ["notes-page", "handwritten-sketch"],
+  ["annotated-page", "handwritten-sketch"],
+  ["starter-pack", "vector-illustration"],
+  ["social-screenshot", "ui-mockup"],
+  ["chat-mockup", "ui-mockup"],
+  ["notification-mockup", "ui-mockup"],
+  ["code-snippet", "ui-mockup"],
+  ["receipt-mockup", "ui-mockup"],
+  ["playbook-cover", "ui-mockup"],
+  ["iceberg", "vector-illustration"],
+  ["venn-matrix", "vector-illustration"],
+  ["mind-map", "vector-illustration"],
+  ["infographic", "isometric-3d"],
+  ["flowchart-framework", "isometric-3d"],
+  ["timeline-road", "isometric-3d"],
+];
+
+/**
+ * A batch's image styles with at least one drawn by the image model, when the
+ * AI route is on. The posts prompt asks for one; this is the backstop for a
+ * batch where the model chose none. With 7 AI styles among 31, a five-post
+ * batch with no AI image was common (owner's report, 22 Dec 2026). One post
+ * moves to the AI style nearest its own, picked by MODEL_STYLE_FOR order.
+ * Returns the input unchanged when the route is off or a post already has one.
+ */
+export function ensureOneModelStyle(styles: string[]): string[] {
+  if (styles.length === 0 || !isAiImageRouteEnabled()) return styles;
+  if (styles.some((id) => routeFor(getImageCategory(id)) === "model")) return styles;
+  for (const [from, to] of MODEL_STYLE_FOR) {
+    const i = styles.indexOf(from);
+    if (i === -1) continue;
+    const out = styles.slice();
+    out[i] = to;
+    return out;
+  }
+  return styles;
+}
+
+/** One line for the posts prompt: the batch must carry one AI-drawn style. */
+export function modelStyleRequirement(postCount: number): string {
+  if (postCount < 1 || !isAiImageRouteEnabled()) return "";
+  const ids = offeredImageStyleIds().filter((id) => routeFor(getImageCategory(id)) === "model");
+  if (ids.length === 0) return "";
+  return `At least ONE of the ${postCount} posts must use one of these illustrated or photographic styles: ${ids.join(", ")}. Give it to the post whose content suits a drawn scene best.`;
+}
+
+/**
  * Grouped "- id: guidance" block injected into the posts prompt so flash can
  * choose. Offers exactly offeredImageStyleIds() (AI route and browser renderer
  * applied).
