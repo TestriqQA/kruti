@@ -738,6 +738,40 @@ const CODE_STYLE_FOR: Record<string, string> = {
 };
 
 /**
+ * The AI style a code style moves to when a batch must carry one AI image
+ * (ensureOneModelStyle). Order is the order posts are given up, and it is a
+ * heuristic, not a read of the post. First come the pairs that round-trip: if
+ * the AI image fails, the post falls back (CODE_STYLE_FOR) to the very style
+ * it was written for. The rest fall back to a nearby layout instead.
+ * Left out on purpose: data-chart (a real figure belongs in a real chart),
+ * code-snippet and receipt-mockup (exact code and amounts the image model
+ * cannot letter), and photo-frame (the author's own picture).
+ */
+const MODEL_STYLE_FOR: [string, string][] = [
+  ["quote-card", "photorealistic-photo"],
+  ["playbook-cover", "ui-mockup"],
+  ["flowchart-framework", "handwritten-sketch"],
+  ["infographic", "vector-illustration"],
+  ["typography-poster", "photorealistic-photo"],
+  ["editorial-cover", "photorealistic-photo"],
+  ["audiogram", "photorealistic-photo"],
+  ["event-banner", "photorealistic-photo"],
+  ["red-flags", "meme-humor"],
+  ["before-after", "comic-strip"],
+  ["sticky-notes", "handwritten-sketch"],
+  ["notes-page", "handwritten-sketch"],
+  ["annotated-page", "handwritten-sketch"],
+  ["starter-pack", "vector-illustration"],
+  ["social-screenshot", "ui-mockup"],
+  ["chat-mockup", "ui-mockup"],
+  ["notification-mockup", "ui-mockup"],
+  ["iceberg", "vector-illustration"],
+  ["venn-matrix", "vector-illustration"],
+  ["mind-map", "isometric-3d"],
+  ["timeline-road", "isometric-3d"],
+];
+
+/**
  * Browser styles with no satori layout of their own, mapped to the satori
  * style that carries the same post when the browser renderer is off or fails.
  * The spec is converted by toSatoriSpec() (lib/image-spec.ts).
@@ -799,6 +833,10 @@ function registryProblems(): string[] {
   for (const id of CODE_RENDER_STYLE_IDS) if (!known.has(id)) problems.push(`CODE_RENDER_STYLE_IDS names unknown "${id}"`);
   for (const id of Object.keys(CODE_STYLE_FOR)) {
     if (getStrategy(id) !== "gemini") problems.push(`CODE_STYLE_FOR maps "${id}", which is not a gemini style`);
+  }
+  for (const [from, to] of MODEL_STYLE_FOR) {
+    if (!known.has(from) || getStrategy(from) === "gemini") problems.push(`MODEL_STYLE_FOR moves "${from}", which is not a code style`);
+    if (getStrategy(to) !== "gemini") problems.push(`MODEL_STYLE_FOR moves "${from}" to "${to}", which is not an AI style`);
   }
   for (const [old, to] of Object.entries(LEGACY_STYLE_MAP)) {
     if (known.has(old)) problems.push(`legacy id "${old}" is a live id again`);
@@ -948,39 +986,6 @@ export function getImageCategoryColor(id: string | null | undefined): string {
     return "bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300";
   return "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300";
 }
-
-/**
- * The AI style nearest to each code style, for a batch that must carry one AI
- * image (ensureOneModelStyle). Listed in the order a post is given up: the
- * scene-like code styles first, the structured ones after. data-chart and
- * photo-frame are absent on purpose: a real figure belongs in a real chart,
- * and a framed photo is the author's own picture.
- */
-const MODEL_STYLE_FOR: [string, string][] = [
-  ["quote-card", "photorealistic-photo"],
-  ["typography-poster", "photorealistic-photo"],
-  ["editorial-cover", "photorealistic-photo"],
-  ["audiogram", "photorealistic-photo"],
-  ["event-banner", "photorealistic-photo"],
-  ["red-flags", "meme-humor"],
-  ["before-after", "comic-strip"],
-  ["sticky-notes", "handwritten-sketch"],
-  ["notes-page", "handwritten-sketch"],
-  ["annotated-page", "handwritten-sketch"],
-  ["starter-pack", "vector-illustration"],
-  ["social-screenshot", "ui-mockup"],
-  ["chat-mockup", "ui-mockup"],
-  ["notification-mockup", "ui-mockup"],
-  ["code-snippet", "ui-mockup"],
-  ["receipt-mockup", "ui-mockup"],
-  ["playbook-cover", "ui-mockup"],
-  ["iceberg", "vector-illustration"],
-  ["venn-matrix", "vector-illustration"],
-  ["mind-map", "vector-illustration"],
-  ["infographic", "isometric-3d"],
-  ["flowchart-framework", "isometric-3d"],
-  ["timeline-road", "isometric-3d"],
-];
 
 /**
  * A batch's image styles with at least one drawn by the image model, when the
