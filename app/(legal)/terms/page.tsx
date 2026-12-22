@@ -51,7 +51,7 @@ export default function TermsOfUsePage() {
         </p>
         <ul className="list-disc pl-5 space-y-1">
           <li>AI-generated content strategies and weekly content plans</li>
-          <li>Post generation using Google Gemini (Gemini 3.5 Flash-Lite for text, Gemini 2.5 Flash-Lite for image and carousel planning, Gemini 3.1 Flash Image for some image styles such as photos, comics and illustrations; the other image styles and carousel slides are drawn by our own software)</li>
+          <li>Post generation using Google Gemini (Gemini 3.5 Flash-Lite for text, Gemini 4 Hydrogen for image and carousel planning, Gemini 3.1 Flash Image for some image styles such as photos, comics and illustrations; the other image styles and carousel slides are drawn by our own software)</li>
           <li>Content calendar with scheduling capabilities</li>
           <li>Auto-posting to LinkedIn on your behalf</li>
           <li>Content repurposing for multiple platforms</li>

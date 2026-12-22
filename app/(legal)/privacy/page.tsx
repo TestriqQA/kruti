@@ -164,7 +164,7 @@ export default function PrivacyPolicyPage() {
       <LegalSection id="ai-data-processing" title="4. AI Data Processing">
         <p>
           Kruti.io uses Google&rsquo;s Gemini API. Strategy, research, post and newsletter text is generated
-          with <strong>Gemini 3.5 Flash-Lite</strong>; <strong>Gemini 2.5 Flash-Lite</strong> is used for carousel planning and image briefs. Some image styles (such as photos, comics and illustrations) are generated with <strong>Gemini 3.1 Flash Image</strong>; the other image styles and all carousel slides are drawn by our own software on our servers, not by an AI image model.
+          with <strong>Gemini 3.5 Flash-Lite</strong>; <strong>Gemini 4 Hydrogen</strong> is used for carousel planning and image briefs. Some image styles (such as photos, comics and illustrations) are generated with <strong>Gemini 3.1 Flash Image</strong>; the other image styles and all carousel slides are drawn by our own software on our servers, not by an AI image model.
           When generating content, we send the following to Google&rsquo;s AI APIs:
         </p>
         <ul className="list-disc pl-5 space-y-1">
@@ -181,7 +181,7 @@ export default function PrivacyPolicyPage() {
               lib/imagen.ts buildModelImagePrompt - re-check both if either changes. */}
           <li>
             Image requests &mdash; to plan an image or a carousel, the post&rsquo;s title, body text
-            and post type are sent to Gemini 2.5 Flash-Lite together with your professional headline,
+            and post type are sent to Gemini 4 Hydrogen together with your professional headline,
             industry, About / summary text, positioning and target audience.
             Where an image is drawn by Gemini 3.1 Flash Image, that model receives only the plan
             &mdash; the scene description, on-image wording, any brand names the post itself

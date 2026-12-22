@@ -11,8 +11,8 @@
 //   - Images: Nano Banana 2 = gemini-3.1-flash-image (see lib/imagen.ts).
 //   - Text:   gemini-3.5-flash-lite = TEXT_MODEL in lib/gemini.ts (strategy, posts,
 //             research, variants, repurpose, newsletter) + Google Search grounding.
-//   - Image specs: gemini-2.5-flash-lite in JSON-schema mode with a thinking
-//     budget (lib/image-spec.ts) - the brief behind every image and carousel.
+//   - Image specs: gemini-4-hydrogen (BRIEF_MODEL) in JSON-schema mode at its
+//     default thinking (lib/image-spec.ts) - the brief behind every image and carousel.
 
 /** USD -> INR. Override via env (e.g. for live FX) without code changes. */
 export const USD_TO_INR = Number(process.env.USD_TO_INR ?? 85);
@@ -24,11 +24,11 @@ export const USD_TO_INR = Number(process.env.USD_TO_INR ?? 85);
 export const TEXT_INPUT_USD_PER_M = 0.3;
 export const TEXT_OUTPUT_USD_PER_M = 2.5;
 
-// ── Gemini 2.5 Flash-Lite (image specs, BRIEF_MODEL) — USD per 1M tokens ──
-// Thinking tokens are billed as OUTPUT, and with a large thinking budget they are
-// most of the bill - see EST.imageSpec below.
-export const FLASH_LITE_INPUT_USD_PER_M = 0.1;
-export const FLASH_LITE_OUTPUT_USD_PER_M = 0.4;
+// ── Gemini 4 Hydrogen (image specs, BRIEF_MODEL) — USD per 1M tokens ──
+// Thinking tokens are billed as OUTPUT and are most of the bill - see EST.imageSpec.
+// Rates from public price lists (Dec 2026); confirm against the Google invoice.
+export const BRIEF_INPUT_USD_PER_M = 1.5;
+export const BRIEF_OUTPUT_USD_PER_M = 7.5;
 
 // ── Google Search grounding tool (Gemini 3.x tier) — USD per SEARCH QUERY ──
 // Billed per query the model runs, not per grounded prompt: one research call that
@@ -93,11 +93,11 @@ export function textCostUsd(inputTokens: number, outputTokens: number): number {
   return (inputTokens / 1e6) * TEXT_INPUT_USD_PER_M + (outputTokens / 1e6) * TEXT_OUTPUT_USD_PER_M;
 }
 
-/** Flash-Lite call cost; `thinkingTokens` are charged at the output rate. */
-export function flashLiteTextCostUsd(inputTokens: number, outputTokens: number, thinkingTokens = 0): number {
+/** BRIEF_MODEL call cost; `thinkingTokens` are charged at the output rate. */
+export function briefCostUsd(inputTokens: number, outputTokens: number, thinkingTokens = 0): number {
   return (
-    (inputTokens / 1e6) * FLASH_LITE_INPUT_USD_PER_M +
-    ((outputTokens + thinkingTokens) / 1e6) * FLASH_LITE_OUTPUT_USD_PER_M
+    (inputTokens / 1e6) * BRIEF_INPUT_USD_PER_M +
+    ((outputTokens + thinkingTokens) / 1e6) * BRIEF_OUTPUT_USD_PER_M
   );
 }
 
@@ -174,14 +174,14 @@ const EST = {
   postsWrite: { input: 3500, perPostOutput: 460 }, // buildPostsPrompt
   strategy: { input: 3000, output: 1200 }, // buildStrategyPrompt
   // buildImageSpecPrompt on Flash-Lite (lib/image-spec.ts) - the ONE brief behind
-  // every image, model- or code-rendered. Thinking dominates: measured ~3.7k
-  // thinking tokens a call against a 24,576 budget, billed as output.
-  imageSpec: { input: 1300, thinking: 3700, output: 200 },
+  // every image, model- or code-rendered. Measured on gemini-4-hydrogen (22 Dec
+  // 2026): ~2.7k input, 1.7-2.6k thinking (billed as output), ~230 output.
+  imageSpec: { input: 2700, thinking: 2100, output: 230 },
 } as const;
 
-/** One image spec (brief) call on Flash-Lite, USD. ~$0.0017. */
+/** One image spec (brief) call on BRIEF_MODEL, USD. ~$0.021. */
 export function imageSpecCostUsd(): number {
-  return flashLiteTextCostUsd(EST.imageSpec.input, EST.imageSpec.output, EST.imageSpec.thinking);
+  return briefCostUsd(EST.imageSpec.input, EST.imageSpec.output, EST.imageSpec.thinking);
 }
 
 /** Full /api/generate/posts batch: two-call research + writing N posts (USD). */
@@ -235,7 +235,7 @@ export const CONTENT_COST_PER_POST_INR = toInr(postsBatchCostUsd(5) / 5); // ~IN
  * paid from free by the "card-" blob prefix; see classifyImageUrl in
  * lib/usage-analytics.ts.
  */
-export const RENDERED_IMAGE_COST_INR = toInr(imageSpecCostUsd()); // ~INR 0.14
+export const RENDERED_IMAGE_COST_INR = toInr(imageSpecCostUsd()); // ~INR 1.8
 
 /** Per strategy (ContentPlan) generation. */
 export const STRATEGY_COST_INR = toInr(strategyCostUsd()); // ~INR 0.33
