@@ -614,6 +614,10 @@ const STYLE_FIELD_GUIDE: Record<
   "event-banner": {
     nodes: `- "nodes": 1 to 4 practical details a reader needs, exactly as the post gives them: the date, the time, the place or platform, who it is for. Each 1 to 4 words, at most 28 characters. If the post gives no such details, use what the announcement covers. Never invent a date, a place or a price.`,
   },
+  "photo-frame": {
+    headline: `- "headline": a caption for the author's own photo of the moment the post describes: what is happening or what it meant, in the author's voice. 3 to 8 words, at most 48 characters, Title Case. Never describe what the photo looks like (you cannot see it) and never name a person the post does not name.`,
+    nodes: `- "nodes": 0 to 3 facts the post states about this moment: the date, the place, the event or the team. Each 1 to 4 words, at most 26 characters, exactly as the post gives them. Use [] when the post states none. Never invent a date, a place, an event or a name.`,
+  },
   "venn-matrix": {
     nodes: `- FIRST decide which diagram the post calls for. VENN: the post is about 2 or 3 things coming together. MATRIX: the post sorts or prioritises things on two scales. When unsure, use VENN.
 - "nodes": for a VENN, the 2 or 3 things that overlap. For a MATRIX, EXACTLY 4 quadrant names in this order: top left (low on the first axis, high on the second), top right (high on both), bottom left (low on both), bottom right (high on the first axis, low on the second). Check that each name is true of its corner. Each 1 to 3 words, at most 24 characters.`,

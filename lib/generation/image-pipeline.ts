@@ -20,6 +20,9 @@ import { browserRendererAvailable, renderHtmlInBrowser } from "@/lib/render/brow
 import { buildBrowserHtml, buildSlideHtml, hasBrowserTemplate } from "@/lib/render/templates";
 import type { DeckSlide } from "@/lib/render/templates/deck";
 import { warmUpOcr } from "@/lib/ocr";
+import { photoDataUri } from "@/lib/render/photo";
+import { photoBoxFor } from "@/lib/render/templates/photo-frame";
+import { SATORI_PHOTO_BOX } from "@/lib/render-card";
 import { clampHeadline } from "@/lib/image-brief";
 import { promptField } from "@/lib/preview-tools";
 import type { ImageTheme } from "@/lib/image-themes";
@@ -135,6 +138,11 @@ export interface ProduceImageInput {
   /** Palette step: regenerate = 1 + imageHistory.length, bulk = index. */
   themeOffset: number;
   author?: { name?: string | null; headline?: string | null };
+  /**
+   * A photo style's picture: the user's own photo, cleaned by preparePhoto().
+   * Required for a userPhoto category; ignored by every other.
+   */
+  photo?: Buffer;
   /** Epoch ms by which the image must be stored. */
   deadline: number;
   signal?: AbortSignal;
@@ -188,6 +196,10 @@ export async function produceVerifiedImage(input: ProduceImageInput): Promise<Pr
   const { post, category, deadline, signal } = input;
   const emit = input.onStage ?? (() => {});
   const route = routeFor(category);
+  // A photo style without its photo would frame an empty box.
+  if (category.userPhoto && !input.photo) {
+    return { ok: false, reason: "failed", message: "There is no photo to frame.", attempts: 0, spec: undefined };
+  }
 
   // Start the OCR worker now so its ~1s cold start overlaps the spec call
   // instead of eating the verify budget. Only for the model route: the code
@@ -233,6 +245,7 @@ export async function produceVerifiedImage(input: ProduceImageInput): Promise<Pr
   if (spec.renderer === "code") {
     const res = await renderVerifiedCode(specCategory, spec, theme, post.id, {
       author: input.author,
+      photo: input.photo,
       deadline,
       signal,
       onStage: emit,
@@ -353,6 +366,8 @@ async function runModelRoute(
 
 interface CodeRenderOpts {
   author?: { name?: string | null; headline?: string | null };
+  /** A photo style's picture (ProduceImageInput.photo), cropped per engine and layout. */
+  photo?: Buffer;
   deadline: number;
   signal?: AbortSignal;
   onStage?: StageEmitter;
@@ -474,6 +489,15 @@ async function renderVerifiedBrowser(
   /** Announced at the start of the next round, once it is sure to run. */
   let retryReason = "";
   const giveUp = (why: string) => ({ ok: false as const, cancelled: false, verifyFailed, attempts, issues: issues.length > 0 ? issues : [why] });
+  // Cropped once: tightening changes words, never the layout.
+  let photo: string | undefined;
+  if (category.userPhoto && opts.photo) {
+    try {
+      photo = await photoDataUri(opts.photo, photoBoxFor(spec.variant));
+    } catch (err) {
+      return giveUp(`the photo could not be prepared: ${(err as Error).message}`);
+    }
+  }
 
   for (let round = 1; round <= CODE_MAX_ATTEMPTS; round++) {
     if (opts.signal?.aborted) return { ok: false, cancelled: true, verifyFailed, attempts, issues: ["Cancelled"] };
@@ -492,7 +516,7 @@ async function renderVerifiedBrowser(
     try {
       const page = opts.slide
         ? buildSlideHtml(category, current, theme, opts.slide)
-        : buildBrowserHtml(category, { spec: current, theme, author: opts.author });
+        : buildBrowserHtml(category, { spec: current, theme, author: opts.author, photo });
       rendered = await renderHtmlInBrowser(page, category.canvas, {
         timeoutMs: Math.min(BROWSER_RENDER_TIMEOUT_MS, left),
         signal: opts.signal,
@@ -541,6 +565,15 @@ async function renderVerifiedSatori(
   let current = spec;
   let attempts = 0;
   let issues: string[] = [];
+  let photo: string | undefined;
+  if (category.userPhoto && opts.photo) {
+    try {
+      photo = await photoDataUri(opts.photo, SATORI_PHOTO_BOX);
+    } catch (err) {
+      console.error(`[ImagePipeline] ${postId} photo could not be prepared:`, (err as Error).message);
+      return { ok: false, reason: "failed", attempts, issues: ["the photo could not be prepared"] };
+    }
+  }
 
   for (let round = 1; round <= CODE_MAX_ATTEMPTS; round++) {
     if (opts.signal?.aborted) return { ok: false, reason: "failed", attempts, issues: ["Cancelled"] };
@@ -563,6 +596,7 @@ async function renderVerifiedSatori(
         author: opts.author,
         slide: opts.slide,
         collect: true,
+        photo,
       });
     } catch (err) {
       // Deterministic: the same spec would throw again, so no retry.

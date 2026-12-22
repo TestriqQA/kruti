@@ -22,6 +22,8 @@ import { browserRendererUrl } from "@/lib/render/browser-client";
 import { GUIDE_SAMPLES } from "./guide-samples";
 import { DECK_VARIANTS } from "@/lib/render/templates/deck";
 import { CHART_SAMPLES, DECK_SAMPLE, MATRIX_SAMPLE, STYLE_SAMPLES } from "./style-samples";
+import { samplePhoto } from "./sample-photo";
+import { preparePhoto } from "@/lib/render/photo";
 
 export const dynamic = "force-dynamic";
 
@@ -407,6 +409,8 @@ export default async function RenderPreviewPage() {
   // a user would get if the image-renderer service were down.
   const browserOn = browserRendererUrl();
   const author = { name: "Product Engineering Notes", headline: "Engineering team" };
+  // The photo styles frame a drawn stand-in, cleaned the way a real upload is.
+  const photo = await preparePhoto(await samplePhoto());
   const jobs = IMAGE_CATEGORIES.filter((c) => c.strategy === "browser").flatMap((category) => {
     const samples = [STYLE_SAMPLES[category.id], ...(category.id === "venn-matrix" ? [MATRIX_SAMPLE] : []), ...(category.id === "data-chart" ? CHART_SAMPLES : [])].filter(Boolean);
     const guideFields = GUIDE_SAMPLES.find((g) => g.categoryId === category.id)?.fields;
@@ -418,7 +422,7 @@ export default async function RenderPreviewPage() {
   const drawPair = async ({ category, themeId, fields }: (typeof jobs)[number]) => {
     const theme = resolveTheme(themeId);
     const spec = specFromFields(category, theme.id, fields);
-    const opts = { author, deadline: Date.now() + 60_000 };
+    const opts = { author, deadline: Date.now() + 60_000, ...(category.userPhoto ? { photo } : {}) };
     const show = (res: Awaited<ReturnType<typeof renderVerifiedCode>>, wanted: "browser" | "satori") =>
       !res.ok
         ? { error: `verify ${res.reason}: ${res.issues.join("; ")}` }

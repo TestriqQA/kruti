@@ -8,6 +8,12 @@ export interface BrowserTemplateInput {
   theme: ImageTheme;
   canvas: ImageCanvas;
   author?: { name?: string | null; headline?: string | null };
+  /**
+   * photo-frame only: the user's photo as a data: URI, already cropped to the
+   * layout's box (lib/render/photo.ts). The renderer blocks every request, so
+   * the picture travels inside the page.
+   */
+  photo?: string;
 }
 
 /**

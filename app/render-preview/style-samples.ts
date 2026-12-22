@@ -289,6 +289,15 @@ export const STYLE_SAMPLES: Record<string, { themes: string[]; fields: Partial<I
       ]
     }
   },
+  "photo-frame": {
+    themes: ["sand", "ink", "clay"],
+    fields: {
+      headline: "Our First Team Offsite In Pune",
+      subheadline: "Two days, one whiteboard, zero laptops",
+      nodes: ["14 December 2026", "Pune", "Platform team"],
+      icons: ["schedule", "map", "team"],
+    },
+  },
   "event-banner": {
     themes: [
       "teal",
