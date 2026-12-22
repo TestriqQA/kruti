@@ -139,13 +139,16 @@ export async function generateGroundedText(prompt: string, limits: CallLimits = 
   return (await generateGroundedTextWithSources(prompt, limits)).text;
 }
 
-// Image-spec / carousel-plan model. Flash-Lite in JSON-schema mode is cheap ($0.10 in /
-// $0.40 out per 1M) and, with a large thinking budget, plans layouts as well as Flash did.
-// NOTE: this model REJECTS `thinkingLevel` with a 400 - only `thinkingBudget` works.
-// Deliberately NOT TEXT_MODEL: the image spec was tuned on this model and budget.
-export const BRIEF_MODEL = "gemini-2.5-flash-lite";
-// Upper bound, not a target: measured runs think ~3.7k tokens (7-21s end to end).
-export const BRIEF_THINKING_BUDGET = 24576;
+// Image-spec / carousel-plan model. Chosen by a blind bake-off (22 Dec 2026): five
+// models wrote specs for the same three posts. gemini-2.5-flash-lite (the previous
+// model) ranked last - it quoted words inside the scene prose and repeated label
+// words in chips, both of which the image model letters and OCR then fails.
+// gemini-4-hydrogen ranked near the top, at 9-14s a spec; gemini-4-neon was close on
+// quality but took up to 42s, past SPEC_ATTEMPT_CAP_MS.
+// No thinkingConfig is sent: the model thinks at its own default (~1.7-2.6k tokens
+// measured). The old thinkingBudget was tuned for Flash-Lite.
+// Deliberately NOT TEXT_MODEL.
+export const BRIEF_MODEL = "gemini-4-hydrogen";
 
 export interface StructuredJsonUsage {
   input: number;
@@ -172,7 +175,7 @@ export class StructuredJsonError extends Error {
  *
  * Defaults are TEXT_MODEL with no thinkingConfig and the model's own temperature,
  * i.e. exactly what a plain text call gets. The image spec overrides all three
- * (BRIEF_MODEL + BRIEF_THINKING_BUDGET); TEXT_MODEL must NOT be sent a thinking
+ * (BRIEF_MODEL at its own default thinking); TEXT_MODEL must NOT be sent a thinking
  * budget, which is why an omitted budget sends no thinkingConfig at all.
  *
  * Throws on API error, abort/timeout, and StructuredJsonError on empty text or
