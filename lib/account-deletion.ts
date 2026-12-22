@@ -1,5 +1,6 @@
 import { parseImageHistory } from "@/lib/image-history";
 import { prisma } from "@/lib/prisma";
+import { stopRecurringBilling } from "@/lib/billing";
 import { deleteFile, isOurFile } from "@/lib/storage";
 import { parseAttachments } from "@/lib/support";
 
@@ -98,6 +99,11 @@ async function collectBlobUrls(userId: string): Promise<string[]> {
 }
 
 export async function eraseUserCompletely(userId: string): Promise<ErasureResult> {
+  // First, and fatal: the Subscription row is about to be cascaded away, and
+  // with it the only id that can stop Razorpay charging this card. Throws
+  // SubscriptionCancelError, in which case nothing has been deleted.
+  await stopRecurringBilling(userId, "account-deletion");
+
   // Order matters: read the file references while the rows still exist.
   const urls = await collectBlobUrls(userId);
 

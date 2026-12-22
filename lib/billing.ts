@@ -807,3 +807,60 @@ export async function cancelAtPeriodEnd(userId: string, logTag: string): Promise
   console.log(`[${logTag}] cancel requested for user ${userId} (${oneTime ? "one-time order" : "recurring"})`);
   return { ok: true, oneTime };
 }
+
+/** Deleting the account was refused because its subscription could not be stopped first. */
+export class SubscriptionCancelError extends Error {}
+
+/** Razorpay states in which a subscription can never charge the card again. */
+const STOPPED_AT_RAZORPAY = new Set(["cancelled", "completed", "expired", "created"]);
+
+/**
+ * Stops a user's recurring Razorpay subscription for good, before their
+ * account is erased. Deleting our rows does not touch Razorpay: without this a
+ * deleted user (or a trial user whose card was authorised at checkout) would
+ * keep being charged, with no account left to cancel from.
+ *
+ * Cancels immediately, not at cycle end: there is no account left to use the
+ * rest of the period. A subscription Razorpay already shows as stopped counts
+ * as done (a second cancel is rejected there). Any other failure throws
+ * SubscriptionCancelError, and the caller must not erase: an account that
+ * still exists can be retried, a charge with no account cannot be undone.
+ * One-time orders (order ids, not sub_) never renew and are left alone.
+ */
+export async function stopRecurringBilling(userId: string, logTag: string): Promise<void> {
+  const sub = await prisma.subscription.findUnique({
+    where: { userId },
+    select: { razorpaySubscriptionId: true, status: true },
+  });
+  const refId = sub?.razorpaySubscriptionId;
+  if (!sub || !refId?.startsWith("sub_") || sub.status === "canceled") return;
+
+  const hasKeys =
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID &&
+    process.env.RAZORPAY_KEY_SECRET &&
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID !== "rzp_test_REPLACE_ME";
+  if (!hasKeys) {
+    console.warn(`[${logTag}] no Razorpay keys configured - subscription ${refId} of user ${userId} not cancelled`);
+    return;
+  }
+
+  try {
+    await razorpay.subscriptions.cancel(refId, false);
+    console.log(`[${logTag}] cancelled subscription for user ${userId} before erasure`);
+    return;
+  } catch (err) {
+    // Already ended at Razorpay (or never started): nothing left to charge.
+    let state = "";
+    try {
+      state = String((await razorpay.subscriptions.fetch(refId)).status ?? "");
+    } catch (fetchErr) {
+      console.error(`[${logTag}] Razorpay fetch error:`, fetchErr);
+    }
+    if (STOPPED_AT_RAZORPAY.has(state)) {
+      console.log(`[${logTag}] subscription of user ${userId} already ${state} at Razorpay`);
+      return;
+    }
+    console.error(`[${logTag}] Razorpay cancel error (state "${state}"):`, err);
+    throw new SubscriptionCancelError("Could not cancel the subscription with Razorpay");
+  }
+}
