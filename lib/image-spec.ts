@@ -141,6 +141,12 @@ export interface ImageSpec extends DesignBrief {
   verbatim?: boolean;
   /** annotated-page: the page's sentences, in order. */
   passage?: PassageLine[];
+  /**
+   * Carousel slides only: what the slide does in the deck (lib/render/templates/deck.ts).
+   * Set by code. Lets an infographic slide keep an explanation (bodyText) and
+   * the author's name (core).
+   */
+  slideRole?: SlideRole;
 
   // ── Model route: art direction ──
   /** 45-80 word composition for the image model. */
@@ -186,6 +192,8 @@ export interface ImageSpecResult {
   /** Set only when degraded. */
   degradedReason?: SpecDegradedReason;
 }
+
+export type SlideRole = "cover" | "point" | "recap" | "close";
 
 export interface CarouselSpecResult {
   slides: ImageSpec[];
@@ -445,30 +453,21 @@ export function imageSpecSchema(category: ImageCategory, route: SpecRenderer, me
   return { type: "object", properties, required: Object.keys(properties) };
 }
 
-function carouselSpecSchema(count: number, menuIds: string[]): object {
-  return {
-    type: "object",
-    properties: {
-      slides: {
-        type: "array",
-        minItems: count,
-        maxItems: count,
-        items: {
-          type: "object",
-          properties: {
-            headline: STR,
-            subheadline: STR,
-            nodes: STR_LIST(4),
-            icons: STR_LIST(4),
-            heroIcon: STR,
-          },
-          required: ["headline", "subheadline", "nodes", "icons", "heroIcon"],
-        },
-      },
-      themeId: { type: "string", enum: menuIds },
+function carouselSpecSchema(menuIds: string[]): object {
+  const obj = (properties: Record<string, object>) => ({ type: "object", properties, required: Object.keys(properties) });
+  return obj({
+    themeId: { type: "string", enum: menuIds },
+    cover: obj({ headline: STR, subheadline: STR, heroIcon: STR }),
+    countWord: STR,
+    points: {
+      type: "array",
+      minItems: CAROUSEL_MIN_POINTS,
+      maxItems: CAROUSEL_MAX_POINTS,
+      items: obj({ headline: STR, bodyText: STR, nodes: STR_LIST(3), icons: STR_LIST(3), heroIcon: STR }),
     },
-    required: ["slides", "themeId"],
-  };
+    recapTitle: STR,
+    close: obj({ headline: STR, question: STR, cta: STR, heroIcon: STR }),
+  });
 }
 
 // ─── Layout normalisation + required text ────────────────────────────────────
@@ -502,7 +501,7 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     // choice the satori layouts honour (they read neither).
     colorUsage: { ...CODE_COLOR_USAGE },
     alignment: defaultAlignment(category),
-    bodyText: f.bodyText ? spec.bodyText : "",
+    bodyText: f.bodyText || spec.slideRole === "point" || spec.slideRole === "close" ? spec.bodyText : "",
     nodes: f.nodes ? spec.nodes : [],
     icons: f.nodes ? spec.icons : [],
     notes: f.notes ? spec.notes : [],
@@ -516,14 +515,15 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     code: f.code ? spec.code : undefined,
     // Tightening may have shortened the line past the stressed words.
     emphasis: f.emphasis ? wordsWithin(f.bodyText ? spec.bodyText : spec.headline, spec.emphasis) : undefined,
-    core: f.core ? spec.core : undefined,
+    core: f.core || spec.slideRole === "cover" || spec.slideRole === "close" ? spec.core : undefined,
     axes: f.axes ? spec.axes : undefined,
     passage: f.passage ? spec.passage : undefined,
   };
 
   if (NODE_LAYOUTS.has(category.id) && s.nodes.length === 0) {
     // The banner still sets its call to action.
-    if (category.id !== "event-banner") s.cards = [];
+    // So does a carousel slide: its count or its call to action.
+    if (category.id !== "event-banner" && !s.slideRole) s.cards = [];
     s.notes = [];
     s.icons = [];
   }
@@ -1331,15 +1331,24 @@ export async function getImageSpec(
   };
 }
 
+/** Points a carousel makes: never padded to reach a number. */
+export const CAROUSEL_MIN_POINTS = 2;
+export const CAROUSEL_MAX_POINTS = 5;
+/** Cover, the points, the recap and the close. */
+export const CAROUSEL_MAX_SLIDES = CAROUSEL_MAX_POINTS + 3;
+/** The recap only earns its slide when there is something to sum up. */
+const RECAP_MIN_POINTS = 3;
+
 /**
  * Plan a carousel as specs: one palette for the deck (offset 0 - the single
- * image path starts at 1, so the two never open on the same palette), then one
- * code spec per slide in the infographic slide layout. Never throws; a failed
- * plan degrades to a thin hook / points / takeaway deck, marked degraded.
+ * image path starts at 1, so the two never open on the same palette), then a
+ * cover, one slide per point the post makes, a recap of those points and a
+ * close, each a code spec in the infographic slide layout with its slideRole.
+ * Never throws; a failed plan degrades to a thin hook / points / takeaway
+ * deck, marked degraded.
  */
 export async function getCarouselSpecPlan(
   post: { title: string; body: string; postType: string },
-  count: number,
   category: ImageCategory,
   userProfile: UserVisualProfile | undefined,
   opts: Omit<SpecCallOptions, "themeOffset">
@@ -1353,13 +1362,16 @@ export async function getCarouselSpecPlan(
     title: post.title,
     body: post.body,
     postType: post.postType,
-    count,
+    minPoints: CAROUSEL_MIN_POINTS,
+    maxPoints: CAROUSEL_MAX_POINTS,
     category,
     paletteMenu: paletteMenuBlock(menu),
     iconMenu: iconMenuBlock(),
     userProfile,
   });
-  const schema = carouselSpecSchema(count, menu.map((t) => t.id));
+  const schema = carouselSpecSchema(menu.map((t) => t.id));
+  // The author's name, as their profile gives it, on the cover and the close.
+  const author = clampHeadline(String(userProfile?.name ?? ""), 32);
 
   const toSlide = (s: Partial<ImageSpec> & { headline: string }, themeId: string): ImageSpec =>
     normalizeSpecForLayout(
@@ -1370,42 +1382,130 @@ export async function getCarouselSpecPlan(
         categoryId: slideCategory.id,
         themeId,
         notes: [],
-        cards: [],
+        cards: s.cards ?? [],
       } as ImageSpec,
       slideCategory
     );
 
   const result = await runSpecCall(`CarouselSpec:${category.id}`, prompt, schema, opts, (raw) => {
     const theme = pickTheme(menu, raw.themeId);
-    const rawSlides = Array.isArray(raw.slides) ? raw.slides : [];
-    const clamped = rawSlides
-      .map((r) => {
-        const s = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
-        // Kept in step: see clampNodeSet. Slides carry no notes.
-        const { nodes, icons } = clampNodeSet(s.nodes, s.icons, undefined, 4, 28);
+    const part = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+    const cover = part(raw.cover);
+    const close = part(raw.close);
+    const seen = new Set<string>();
+    const points = (Array.isArray(raw.points) ? raw.points : [])
+      .map((r: unknown) => {
+        const p = part(r);
+        const { nodes, icons } = clampNodeSet(p.nodes, p.icons, undefined, 3, 28);
         return {
-          headline: fitHeadline(String(s.headline ?? "")),
-          subheadline: clampSubhead(s.subheadline),
+          headline: fitHeadline(String(p.headline ?? "")),
+          bodyText: clampSentence(String(p.bodyText ?? ""), 180),
           nodes,
           icons,
-          heroIcon: clampHeadline(String(s.heroIcon ?? ""), 24),
+          heroIcon: clampHeadline(String(p.heroIcon ?? ""), 24),
         };
       })
-      .filter((s) => !!s.headline)
-      .slice(0, count);
-    if (clamped.length < 2) return null;
-    return { theme, slides: clamped.map((s) => toSlide(s, theme.id)) };
+      // A point said twice is padding.
+      .filter((p: { headline: string }) => !!p.headline && !seen.has(p.headline.toLowerCase()) && !!seen.add(p.headline.toLowerCase()))
+      .slice(0, CAROUSEL_MAX_POINTS);
+    const coverHeadline = fitHeadline(String(cover.headline ?? ""));
+    if (points.length < CAROUSEL_MIN_POINTS || !coverHeadline) return null;
+
+    // "4 lessons" written whole would come out "4 4 lessons".
+    const countWord = clampHeadline(String(raw.countWord ?? "").replace(/^\s*\d+\s*/, ""), 16);
+    const recapTitle = clampHeadline(String(raw.recapTitle ?? ""), 34);
+    const cta = clampHeadline(String(close.cta ?? ""), 40);
+    const slides: ImageSpec[] = [
+      toSlide(
+        {
+          slideRole: "cover",
+          headline: coverHeadline,
+          subheadline: clampSubhead(cover.subheadline),
+          heroIcon: clampHeadline(String(cover.heroIcon ?? ""), 24),
+          // The number is counted here, never written by the model.
+          cards: countWord ? [`${points.length} ${countWord}`] : [],
+          core: author || undefined,
+        },
+        theme.id
+      ),
+      ...points.map((p: Partial<ImageSpec> & { headline: string }) => toSlide({ ...p, slideRole: "point" }, theme.id)),
+    ];
+    if (points.length >= RECAP_MIN_POINTS && recapTitle) {
+      slides.push(
+        toSlide(
+          {
+            slideRole: "recap",
+            headline: recapTitle,
+            heroIcon: "checklist",
+            nodes: points.map((p: { headline: string }) => p.headline),
+            icons: points.map((p: { heroIcon: string }) => p.heroIcon),
+          },
+          theme.id
+        )
+      );
+    }
+    const takeaway = fitHeadline(String(close.headline ?? ""));
+    if (takeaway) {
+      slides.push(
+        toSlide(
+          {
+            slideRole: "close",
+            headline: takeaway,
+            bodyText: clampSentence(String(close.question ?? ""), 100),
+            heroIcon: clampHeadline(String(close.heroIcon ?? ""), 24),
+            cards: cta ? [cta] : [],
+            core: author || undefined,
+          },
+          theme.id
+        )
+      );
+    }
+    return { theme, slides };
   });
 
   if (result.value) return { slides: result.value.slides, theme: result.value.theme, degraded: false };
 
   // Hook from the title, numbered points, a close: thin, but legible and free.
   const theme = menu[0];
-  const heads = [headlineFromTitle(post.title)];
-  while (heads.length < Math.max(2, count - 1)) heads.push(`Point ${heads.length}`);
-  heads.push("The Takeaway");
-  const slides = heads
-    .slice(0, count)
-    .map((headline) => ({ ...toSlide({ headline }, theme.id), degraded: true }));
+  const heads = [headlineFromTitle(post.title), "Point 1", "Point 2", "The Takeaway"];
+  const roles: SlideRole[] = ["cover", "point", "point", "close"];
+  const slides = heads.map((headline, i) => ({ ...toSlide({ headline, slideRole: roles[i] }, theme.id), degraded: true }));
   return { slides, theme, degraded: true };
+}
+
+/**
+ * Keeps the cover's count and the recap's list true to the point slides that
+ * are left, after one is dropped (it could not be built or saved). Returns one
+ * entry per slide: the same spec when nothing changed, a new spec to draw
+ * again, or null for a recap left with fewer than 2 points to list.
+ */
+export function syncCarouselSlides(slides: ImageSpec[]): (ImageSpec | null)[] {
+  const points = slides.filter((s) => s.slideRole === "point");
+  const redo = (s: ImageSpec, fields: Partial<ImageSpec>) => normalizeSpecForLayout({ ...s, ...fields }, getImageCategory(s.categoryId));
+  return slides.map((s) => {
+    if (s.slideRole === "cover") {
+      const m = /^(\d+) (.+)$/.exec(s.cards[0] ?? "");
+      return m && Number(m[1]) !== points.length ? redo(s, { cards: [`${points.length} ${m[2]}`] }) : s;
+    }
+    if (s.slideRole === "recap") {
+      if (points.length < 2) return null;
+      const nodes = points.map((p) => p.headline);
+      return nodes.join("\n") === s.nodes.join("\n") ? s : redo(s, { nodes, icons: points.map((p) => p.heroIcon ?? "") });
+    }
+    return s;
+  });
+}
+
+/**
+ * A slide for the satori backup, whose slide layout sets a headline, one line
+ * and up to four labels: the explanation (or the close's question, or its call
+ * to action) becomes the line; the author and the cover's count are left out.
+ */
+export function toSatoriSlide(spec: ImageSpec): ImageSpec {
+  if (!spec.slideRole) return spec;
+  const line = spec.slideRole === "close" ? spec.bodyText || spec.cards[0] || "" : spec.bodyText || spec.subheadline;
+  return normalizeSpecForLayout(
+    { ...spec, slideRole: undefined, subheadline: line, bodyText: "", cards: [], core: undefined },
+    getImageCategory(spec.categoryId)
+  );
 }

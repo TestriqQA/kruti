@@ -24,6 +24,9 @@ import { comparison } from "@/lib/render/templates/comparison";
 import { quoteCard } from "@/lib/render/templates/quote";
 import { playbook } from "@/lib/render/templates/playbook";
 import { eventBanner } from "@/lib/render/templates/event";
+import { deckSlide, type DeckSlide } from "@/lib/render/templates/deck";
+import type { ImageTheme } from "@/lib/image-themes";
+import type { ImageSpec } from "@/lib/image-spec";
 import type { BrowserTemplate, BrowserTemplateInput } from "@/lib/render/templates/types";
 
 /**
@@ -82,4 +85,10 @@ export function buildBrowserHtml(category: ImageCategory, input: Omit<BrowserTem
   if (!template) throw new Error(`no browser template for "${category.id}"`);
   const { css, body } = template({ ...input, canvas: category.canvas });
   return renderDocument({ width: category.canvas.width, height: category.canvas.height, theme: input.theme, css, body });
+}
+
+/** The complete HTML page for one carousel slide. Its design comes from the deck, not from a style. */
+export function buildSlideHtml(category: ImageCategory, spec: ImageSpec, theme: ImageTheme, slide: DeckSlide): string {
+  const { css, body } = deckSlide(spec, theme, slide);
+  return renderDocument({ width: category.canvas.width, height: category.canvas.height, theme, css, body });
 }
