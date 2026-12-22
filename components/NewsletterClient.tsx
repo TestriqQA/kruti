@@ -311,7 +311,7 @@ function NewsletterCard({
       <div className="card overflow-hidden">
         {/* Header row */}
         <div
-          className="flex cursor-pointer items-center justify-between gap-4 px-6 py-5 transition-colors hover:bg-card-muted"
+          className="flex cursor-pointer flex-wrap items-center justify-between gap-4 px-4 py-4 transition-colors hover:bg-card-muted sm:flex-nowrap sm:px-6 sm:py-5"
           onClick={onToggle}
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -338,7 +338,7 @@ function NewsletterCard({
           </div>
 
           {/* Action buttons */}
-          <div className="flex items-center gap-1.5 flex-shrink-0 ml-3" onClick={(e) => e.stopPropagation()}>
+          <div className="flex flex-wrap items-center gap-1.5 sm:flex-shrink-0 sm:ml-3" onClick={(e) => e.stopPropagation()}>
             {sendError && (
               <span className="mr-1 text-[12px] text-bad">{sendError}</span>
             )}
@@ -717,7 +717,7 @@ function ScheduleModal({
 
         {error && <p className="text-xs text-red-500 mb-3">{error}</p>}
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {newsletter.status === "scheduled" && (
             <button
               onClick={handleUnschedule}

@@ -227,9 +227,13 @@ export default function PostsClient({
     // idempotent, and if neither runs the bar is still position:sticky and
     // the action simply stays in the header.
     const scroller = el.closest("main");
+    // The bar is sticky only from sm (640px) up; below that it stays in the
+    // page flow, and turning "stuck" on would add rows to it and make the
+    // page jump while scrolling.
+    const pinnable = () => window.matchMedia("(min-width: 640px)").matches;
     const measure = () => {
       const top = scroller ? scroller.getBoundingClientRect().top : 0;
-      setStuck(el.getBoundingClientRect().top <= top);
+      setStuck(pinnable() && el.getBoundingClientRect().top <= top);
     };
 
     let frame = 0;
@@ -244,7 +248,7 @@ export default function PostsClient({
 
     let io: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== "undefined") {
-      io = new IntersectionObserver(([entry]) => setStuck(!entry.isIntersecting), {
+      io = new IntersectionObserver(([entry]) => setStuck(pinnable() && !entry.isIntersecting), {
         root: scroller,
         threshold: 0,
       });
@@ -567,14 +571,14 @@ export default function PostsClient({
 
       <div
         className={cn(
-          "sticky top-0 z-30 -mx-8 space-y-3 px-8 transition-[padding,background-color,box-shadow] duration-200",
+          "z-30 -mx-4 space-y-3 px-4 transition-[padding,background-color,box-shadow] duration-200 sm:sticky sm:top-0 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8",
           stuck ? "border-b border-edge bg-field/92 py-3 shadow-lift backdrop-blur-md" : "py-0"
         )}
       >
         {/* Filters. Every control is labelled and looks like a control. The
           Generate action joins this row once the header has scrolled away, so
           the primary action is never off screen. */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 lg:flex-nowrap">
           <div className="card flex min-w-0 flex-1 flex-wrap items-center gap-3 px-4 py-3">
             <div className="relative min-w-[170px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3" />
@@ -755,7 +759,7 @@ export default function PostsClient({
                 <div
                   key={post.id}
                   className={cn(
-                    "group flex items-start gap-3.5 px-5 py-4 transition-colors",
+                    "group flex items-start gap-2.5 px-4 py-4 transition-colors sm:gap-3.5 sm:px-5",
                     isSelected ? "bg-brand-tint" : "hover:bg-card-muted"
                   )}
                 >
@@ -775,11 +779,11 @@ export default function PostsClient({
                     {post.imageUrl ? (
                       <PostImage
                         src={post.imageUrl}
-                        className="h-14 w-14 flex-shrink-0 rounded-control object-cover"
+                        className="hidden h-14 w-14 flex-shrink-0 rounded-control object-cover sm:flex"
                         iconClassName="h-5 w-5"
                       />
                     ) : (
-                      <span className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-control bg-card-muted">
+                      <span className="hidden h-14 w-14 flex-shrink-0 items-center justify-center rounded-control bg-card-muted sm:flex">
                         <FileText className="h-5 w-5 text-text-3" />
                       </span>
                     )}
@@ -813,7 +817,7 @@ export default function PostsClient({
                     </span>
                   </Link>
 
-                  <div className="flex flex-shrink-0 items-center gap-2 pt-0.5">
+                  <div className="flex flex-shrink-0 flex-col items-end gap-2 pt-0.5 sm:flex-row sm:items-center">
                     {/* Same link as the post editor's, sized to sit beside the
                         badge rather than as a toolbar button. Guarded on the id
                         as well as the flag: the editor falls back to an empty
@@ -840,7 +844,7 @@ export default function PostsClient({
                   {!post.postedToLinkedIn && (
                     <button
                       onClick={(e) => handleDuplicate(post.id, e)}
-                      className="ring-focus mt-0.5 flex-shrink-0 rounded-control p-1.5 text-text-3 opacity-0 transition-all hover:bg-card-muted hover:text-brand group-hover:opacity-100"
+                      className="ring-focus mt-0.5 flex-shrink-0 rounded-control p-1.5 text-text-3 opacity-100 transition-all hover:bg-card-muted hover:text-brand lg:opacity-0 lg:group-hover:opacity-100"
                       title="Duplicate post"
                     >
                       <Copy className="w-4 h-4" />

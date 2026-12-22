@@ -332,7 +332,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
       ) : view === "calendar" ? (
         <div className="card overflow-hidden">
           {hasAnyPosts && (
-            <p className="flex items-center gap-1.5 px-5 pt-4 text-[12px] text-text-3">
+            <p className="hidden items-center gap-1.5 px-5 pt-4 text-[12px] text-text-3 [@media(pointer:fine)]:flex">
               <GripVertical className="h-3.5 w-3.5" />
               Drag a post to another day to reschedule it
             </p>
@@ -348,7 +348,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
 
           <div className="grid grid-cols-7 gap-px bg-edge-soft px-2 pb-2">
             {Array.from({ length: startDay }, (_, i) => (
-              <div key={`empty-${i}`} className="min-h-[132px] bg-card-muted/40" />
+              <div key={`empty-${i}`} className="min-h-[72px] bg-card-muted/40 sm:min-h-[132px]" />
             ))}
 
             {days.map((day) => {
@@ -364,7 +364,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
                   onDragLeave={handleDragLeave}
                   onDrop={(e) => handleDrop(e, day)}
                   className={cn(
-                    "min-h-[132px] bg-card p-2 transition-colors",
+                    "min-h-[72px] bg-card p-0.5 transition-colors sm:min-h-[132px] sm:p-2",
                     today && "bg-brand-tint",
                     isDropHere && "bg-brand-tint ring-2 ring-inset ring-brand/40"
                   )}
@@ -405,15 +405,16 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
                             href={`/posts/${post.id}`}
                             draggable={false}
                             title={post.title}
-                            className="ring-focus block rounded-[7px] bg-card-muted px-2 py-1.5 transition-colors hover:bg-edge-soft"
+                            aria-label={post.title}
+                            className="ring-focus block overflow-hidden rounded-[7px] bg-card-muted px-1 py-1 transition-colors hover:bg-edge-soft sm:px-2 sm:py-1.5"
                           >
-                            <span className="nums flex items-center gap-1.5 text-[10px] font-semibold text-text-3">
-                              <span className={cn("h-1.5 w-1.5 rounded-full", DOT[kind])} />
+                            <span className="nums flex items-center gap-1 text-[9px] font-semibold text-text-3 sm:gap-1.5 sm:text-[10px]">
+                              <span className={cn("hidden h-1.5 w-1.5 rounded-full sm:inline-block", DOT[kind])} />
                               {post.scheduledAt &&
                                 formatInTimeZone(new Date(post.scheduledAt), userTimezone, "HH:mm")}
-                              {post.postedToLinkedIn && <Linkedin className="h-2.5 w-2.5 text-ok" />}
+                              {post.postedToLinkedIn && <Linkedin className="hidden h-2.5 w-2.5 text-ok sm:inline" />}
                             </span>
-                            <span className="mt-0.5 block text-[11px] font-medium leading-tight text-text">
+                            <span className="mt-0.5 hidden break-words text-[11px] font-medium leading-tight text-text sm:block">
                               {post.title}
                             </span>
                           </Link>
@@ -452,7 +453,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
                         href={`/posts/${post.id}`}
                         className="ring-focus flex items-center gap-4 rounded-control px-3 py-3 transition-colors hover:bg-card-muted"
                       >
-                        <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-control bg-card-muted">
+                        <span className="hidden h-11 w-11 flex-shrink-0 items-center justify-center rounded-control bg-card-muted sm:flex">
                           <FileText className="h-4 w-4 text-text-3" />
                         </span>
                         <span className="min-w-0 flex-1">
