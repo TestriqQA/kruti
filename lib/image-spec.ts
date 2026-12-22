@@ -14,7 +14,7 @@ import {
 } from "@/lib/image-categories";
 import { layoutVariantFor, themeMenuFrom, type ImageTheme } from "@/lib/image-themes";
 import { resolveVisualStyle, resolvePageLayout, PAGE_LAYOUT_IDS, pageLayoutMenuBlock } from "@/lib/image-styles";
-import { iconMenuBlock } from "@/lib/image-icons";
+import { iconForLabel, iconMenuBlock } from "@/lib/image-icons";
 import {
   clampHeadline,
   fitHeadline,
@@ -1084,7 +1084,15 @@ function fallbackSpec(
  */
 export function toCodeFallbackSpec(spec: ImageSpec, category: ImageCategory): { spec: ImageSpec; category: ImageCategory } {
   const codeCategory = codeFallbackFor(category);
-  const { nodes, icons } = clampNodeSet(spec.labels ?? spec.nodes, [], undefined, 5, 28);
+  // The post's points, from wherever this spec carried them. `labels ?? nodes`
+  // took an EMPTY labels list as the answer, and the chips were never tried,
+  // so a handwritten-sketch spec with three chips fell back to a flowchart
+  // with no boxes at all (live run, 22 Dec 2026).
+  const firstFilled = [spec.labels, spec.nodes, spec.chips].find((l) => (l ?? []).some((x) => x.trim()));
+  const set = clampNodeSet(firstFilled ?? [], firstFilled === spec.nodes ? spec.icons : [], undefined, 5, 28);
+  const nodes = set.nodes;
+  const icons = set.icons.map((icon, i) => icon || iconForLabel(nodes[i]));
+  const pointsFromChips = firstFilled === spec.chips;
   const headline = fitHeadline(spec.headline) || fitHeadline(spec.statLine ?? "");
   const codeSpec = normalizeSpecForLayout(
     {
@@ -1099,7 +1107,8 @@ export function toCodeFallbackSpec(spec: ImageSpec, category: ImageCategory): { 
       nodes,
       icons,
       notes: [],
-      cards: clampLabels(spec.chips ?? [], 4, 22),
+      // Chips that became the nodes are not drawn a second time as cards.
+      cards: pointsFromChips ? [] : clampLabels(spec.chips ?? [], 4, 22),
       chart: undefined,
       sideLabels: undefined,
     },

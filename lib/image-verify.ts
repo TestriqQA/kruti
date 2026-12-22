@@ -743,8 +743,13 @@ const EXTRA_WORD_ALLOWANCE = 3;
  */
 function extraTextIssues(required: string[], words: OcrWord[], brands: string[]): string[] {
   const expected = new Map<string, number>();
+  // Each token back to the word the spec wrote: these issues become the
+  // retry's fix notes, and a folded token ("goai" for "goal") handed to the
+  // image model is itself a new word for it to letter.
+  const original = new Map<string, string>();
   for (const s of required) {
     for (const tok of tokenize(s)) expected.set(tok, (expected.get(tok) ?? 0) + 1);
+    for (const w of s.split(/\s+/)) for (const tok of tokenize(w)) if (!original.has(tok)) original.set(tok, w.replace(/^[^A-Za-z0-9\u00C0-\u024F]+|[^A-Za-z0-9\u00C0-\u024F]+$/g, ""));
   }
   // Token -> how many of the brands carry it ("Google Ads", "Google Analytics").
   const brandKeys = new Map<string, number>();
@@ -782,9 +787,18 @@ function extraTextIssues(required: string[], words: OcrWord[], brands: string[])
   const dupes = Array.from(seen.entries())
     .filter(([tok, n]) => n > (expected.get(tok) ?? 0))
     .map(([tok]) => tok);
-  if (dupes.length > 0) issues.push(`text is repeated: "${dupes.slice(0, 4).join('", "')}" appears more often than the spec says`);
+  if (dupes.length > 0) {
+    const shown = dupes.slice(0, 4).map((tok) => original.get(tok) || tok);
+    issues.push(`text is repeated: "${shown.join('", "')}" appears more often than the spec says - letter each listed string once`);
+  }
   if (extras.length > EXTRA_WORD_ALLOWANCE) {
-    issues.push(`text not in the spec was drawn: "${extras.slice(0, 6).join(" ")}" - draw ONLY the quoted strings`);
+    // The words themselves are logged, never sent back: they are OCR reads of
+    // invented text (often of prompt wording), and quoting them in the retry
+    // prompt put them in front of the model again (live run, 22 Dec 2026).
+    console.warn(`[ImageVerify] ${extras.length} word(s) not in the spec were read: ${extras.slice(0, 12).join(" ")}`);
+    issues.push(
+      `${extras.length} words that are not in the list were lettered onto the image - letter ONLY the quoted strings, and leave every sign, screen, board and sheet of paper in the scene blank or abstract`
+    );
   }
   return issues;
 }
