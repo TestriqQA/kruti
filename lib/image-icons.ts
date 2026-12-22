@@ -162,6 +162,17 @@ export function iconMenuBlock(): string {
 }
 
 /**
+ * An icon named by a word of the label itself ("One goal" -> goal), or "" so
+ * resolveIcon() picks one by hashing the label. For points that arrive
+ * without icons (a fallback's chips or labels). No single neutral default: the
+ * same glyph on every row looks worse than a varied pick.
+ */
+export function iconForLabel(label: string): string {
+  const words = label.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  return words.find((w) => Object.prototype.hasOwnProperty.call(ICONS, w)) ?? "";
+}
+
+/**
  * Resolve a concept to an icon.
  *
  * `seed` (the label the icon sits next to) makes an unrecognised or missing
@@ -170,19 +181,9 @@ export function iconMenuBlock(): string {
  * single default instead would put the identical glyph on every row, which
  * looks worse than no icons at all.
  */
-/**
- * An icon named by a word of the label itself ("One goal" -> goal), else a
- * neutral checklist mark. For points that arrive without icons (a fallback's
- * chips): a hashed pick put a camera, a cart and a gift on a quarterly plan.
- */
-export function iconForLabel(label: string): string {
-  const words = label.toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  return words.find((w) => ICONS[w]) ?? "checklist";
-}
-
 export function resolveIcon(concept: string | null | undefined, seed = ""): LucideIcon {
   const key = (concept ?? "").trim().toLowerCase();
-  if (ICONS[key]) return ICONS[key];
+  if (Object.prototype.hasOwnProperty.call(ICONS, key)) return ICONS[key];
 
   let h = 0;
   const basis = seed || key || "x";

@@ -749,7 +749,7 @@ function extraTextIssues(required: string[], words: OcrWord[], brands: string[])
   const original = new Map<string, string>();
   for (const s of required) {
     for (const tok of tokenize(s)) expected.set(tok, (expected.get(tok) ?? 0) + 1);
-    for (const w of s.split(/\s+/)) for (const tok of tokenize(w)) if (!original.has(tok)) original.set(tok, w.replace(/^[^A-Za-z0-9\u00C0-\u024F]+|[^A-Za-z0-9\u00C0-\u024F]+$/g, ""));
+    for (const w of s.split(/\s+/)) for (const tok of tokenize(w)) if (!original.has(tok)) original.set(tok, w.replace(/^[^A-Za-z0-9\u00C0-\u024F\u0900-\u097F]+|[^A-Za-z0-9\u00C0-\u024F\u0900-\u097F]+$/g, ""));
   }
   // Token -> how many of the brands carry it ("Google Ads", "Google Analytics").
   const brandKeys = new Map<string, number>();
@@ -797,7 +797,7 @@ function extraTextIssues(required: string[], words: OcrWord[], brands: string[])
     // prompt put them in front of the model again (live run, 22 Dec 2026).
     console.warn(`[ImageVerify] ${extras.length} word(s) not in the spec were read: ${extras.slice(0, 12).join(" ")}`);
     issues.push(
-      `${extras.length} words that are not in the list were lettered onto the image - letter ONLY the quoted strings, and leave every sign, screen, board and sheet of paper in the scene blank or abstract`
+      `${extras.length} words that are not in the list were lettered onto the image - letter ONLY the quoted strings; any other sign, screen, board or paper in the scene carries no wording at all`
     );
   }
   return issues;
