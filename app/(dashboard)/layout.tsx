@@ -103,16 +103,16 @@ export default async function DashboardLayout({ children }: { children: React.Re
       {/* id is how SubscriptionLock marks everything behind it inert */}
       <div
         id="app-shell"
-        className="flex h-screen bg-field text-text antialiased"
+        className="flex h-screen h-[100dvh] flex-col bg-field text-text antialiased lg:flex-row"
       >
         <Sidebar
           user={session.user}
           supportUnread={supportUnread}
           profileCompletion={profileCompletion}
         />
-        <main className="flex-1 overflow-y-auto scroll-gutter-stable flex flex-col">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scroll-gutter-stable">
           {showTrialBanner && (
-            <div className="flex flex-shrink-0 items-center justify-between border-b border-warn/25 bg-warn-tint px-8 py-2.5">
+            <div className="flex flex-shrink-0 items-center justify-between border-b border-warn/25 bg-warn-tint px-4 py-2.5 sm:px-6 lg:px-8">
               <p className="text-[13px] text-warn">
                 Your free trial ends in{" "}
                 <strong>{state.daysLeft} day{state.daysLeft !== 1 ? "s" : ""}</strong>.
@@ -129,9 +129,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
           {/* max-w-7xl, matching the admin shell. The dashboard was capped a
               size narrower at 6xl, which left visible dead space either side on
               any normal laptop screen. */}
-          <div className="mx-auto w-full max-w-[1560px] flex-1 px-8 py-6">{children}</div>
-          <footer className="flex-shrink-0 border-t border-edge px-8 py-3">
-            <nav className="flex justify-center gap-4">
+          <div className="mx-auto w-full max-w-[1560px] flex-1 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">{children}</div>
+          <footer className="flex-shrink-0 border-t border-edge px-4 py-3 sm:px-6 lg:px-8">
+            <nav className="flex flex-wrap justify-center gap-x-4 gap-y-2">
               <Link href="/privacy" className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Privacy</Link>
               <Link href="/terms" className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Terms</Link>
               <Link href="/refund" className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Refunds</Link>

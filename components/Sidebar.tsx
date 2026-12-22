@@ -17,6 +17,8 @@ import {
   Shield,
   Moon,
   Sun,
+  Menu,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ProfileCompletionRing from "@/components/ProfileCompletionRing";
@@ -52,6 +54,29 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
   const { theme, toggleTheme } = useTheme();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  // Below lg the sidebar is a drawer behind a menu button in a top bar; a
+  // 288px column left a phone about 90px for the page itself.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // A link in the drawer navigates: close it so the new page is visible.
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    // The page behind must not scroll under the open drawer.
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [drawerOpen]);
 
   // Escape closes the confirmation, but not while the sign-out is already in
   // flight - dismissing it then would leave the page looking signed in.
@@ -64,8 +89,9 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
     return () => document.removeEventListener("keydown", onKey);
   }, [confirmSignOut, signingOut]);
 
-  return (
-    <aside className="flex w-[288px] flex-shrink-0 flex-col border-r border-edge bg-card">
+  // The same contents serve the desktop column and the phone drawer.
+  const contents = (
+    <>
       {/* Logo */}
       <div className="flex h-20 flex-shrink-0 items-center justify-center border-b border-edge-soft px-4">
         <Link href="/dashboard" className="ring-focus flex items-center rounded-control">
@@ -181,6 +207,71 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
           Sign Out
         </button>
       </div>
+    </>
+  );
+
+  return (
+    <>
+      {/* Phone and tablet: a top bar with the menu button. */}
+      <header className="flex h-14 flex-shrink-0 items-center justify-between border-b border-edge bg-card px-4 lg:hidden">
+        <Link href="/dashboard" className="ring-focus flex items-center rounded-control">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="Kruti.io" className="h-auto w-[120px]" />
+        </Link>
+        {/* Exempt from the subscription lock, like Sign Out and Support: a
+            locked user on a phone reaches those only through this menu. */}
+        <button
+          type="button"
+          data-allow-when-locked=""
+          onClick={() => setDrawerOpen(true)}
+          aria-label="Open menu"
+          aria-expanded={drawerOpen}
+          aria-controls="app-drawer"
+          className="ring-focus flex h-10 items-center gap-2 rounded-control border border-edge px-3 text-[13.5px] font-medium text-text-2 transition-colors hover:bg-card-muted hover:text-text"
+        >
+          <Menu className="h-[18px] w-[18px]" />
+          Menu
+        </button>
+      </header>
+
+      {/* Desktop: the fixed column. */}
+      <aside className="hidden w-[288px] flex-shrink-0 flex-col border-r border-edge bg-card lg:flex">
+        {contents}
+      </aside>
+
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-40 lg:hidden"
+          role="presentation"
+        >
+          <div
+            className="absolute inset-0 bg-black/40"
+            onClick={() => setDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <aside
+            id="app-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu"
+            className="relative flex h-full w-[288px] max-w-[85vw] flex-col border-r border-edge bg-card shadow-lift-lg"
+          >
+            {/* Exempt so a locked user can always close it. The nav links inside
+                keep the lock's normal rules (Support and Sign Out mark their own). */}
+            <button
+              type="button"
+              data-allow-when-locked=""
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Close menu"
+              autoFocus
+              className="ring-focus absolute right-2 top-2 z-10 rounded-control p-2 text-text-3 transition-colors hover:bg-card-muted hover:text-text"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            {contents}
+          </aside>
+        </div>
+      )}
 
       {/* Signing out took one click and there is no undo - LinkedIn is the only
           way back in. Carries the lock exemption too, or a locked user could
@@ -228,6 +319,6 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
           </div>
         </div>
       )}
-    </aside>
+    </>
   );
 }

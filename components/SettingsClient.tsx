@@ -420,9 +420,9 @@ export default function SettingsClient({ user }: { user: User | null }) {
       <div id="profile" className="scroll-mt-6 card p-6">
         <div className="flex items-center gap-4 mb-6">
           <Avatar src={user?.image} name={user?.name} size={64} />
-          <div>
+          <div className="min-w-0 flex-1">
             <h2 className="font-display text-[17px] font-bold tracking-[-0.02em] text-text">{user?.name}</h2>
-            <p className="text-sm text-text-2">{user?.email}</p>
+            <p className="text-sm text-text-2 break-all sm:break-normal">{user?.email}</p>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
               <span className="text-xs bg-brand/10 text-brand px-2 py-0.5 rounded-full inline-block">
                 LinkedIn Connected
@@ -511,7 +511,7 @@ export default function SettingsClient({ user }: { user: User | null }) {
               onChange={(e) => setSkillInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addSkill())}
               placeholder="Add a skill or topic..."
-              className="flex-1 px-4 py-2 border border-edge rounded-control text-sm focus:outline-none focus:ring-2 focus:ring-brand/25 bg-card dark:text-white"
+              className="min-w-0 flex-1 px-4 py-2 border border-edge rounded-control text-sm focus:outline-none focus:ring-2 focus:ring-brand/25 bg-card dark:text-white"
             />
             <button
               onClick={addSkill}
@@ -738,7 +738,7 @@ export default function SettingsClient({ user }: { user: User | null }) {
 
       {/* Subscription */}
       <div id="subscription" className="scroll-mt-6 card p-6">
-        <div className="flex items-start justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap sm:gap-0">
           <div>
             <h2 className="flex items-center gap-2 font-display text-[17px] font-bold tracking-[-0.02em] text-text">
               <CreditCard className="w-5 h-5 text-text-3" />

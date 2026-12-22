@@ -339,7 +339,7 @@ export default function AnalyticsClient({
               { label: "Shares", value: engagement.totals.shares, icon: Share2, color: "text-ok", bg: "bg-ok-tint" },
               { label: "Impressions", value: engagement.totals.impressions, icon: Eye, color: "text-purple-600 dark:text-purple-400", bg: "bg-purple-50 dark:bg-purple-900/30" },
             ].map(({ label, value, icon: Icon, color, bg }) => (
-              <div key={label} className="card p-6">
+              <div key={label} className="card p-4 sm:p-6">
                 <div className="flex items-center gap-3">
                   <div className={cn("w-10 h-10 rounded-control flex items-center justify-center", bg)}>
                     <Icon className={cn("w-5 h-5", color)} />
@@ -385,7 +385,7 @@ export default function AnalyticsClient({
                             style={{ width: `${barWidth}%` }}
                           />
                         </div>
-                        <div className="flex items-center gap-3 mt-1 text-[10px] text-text-3">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[10px] text-text-3">
                           <span>{t.likes} likes</span>
                           <span>{t.comments} comments</span>
                           <span>{t.shares} shares</span>
@@ -409,7 +409,7 @@ export default function AnalyticsClient({
                   .sort((a, b) => (b.likes + b.comments + b.shares) - (a.likes + a.comments + a.shares))
                   .slice(0, 5)
                   .map((p) => (
-                    <div key={p.id} className="flex items-center gap-3 p-3 bg-card-muted rounded-control">
+                    <div key={p.id} className="flex flex-col items-start gap-2 p-3 bg-card-muted rounded-control sm:flex-row sm:items-center sm:gap-3">
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-text truncate">{p.title}</p>
                         <span className={cn("text-[10px] px-2 py-0.5 rounded-md border font-medium", getPostTypeColor(p.postType))}>

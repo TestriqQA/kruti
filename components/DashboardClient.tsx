@@ -274,7 +274,7 @@ export default function DashboardClient({
       {/* ── Generation progress ─────────────────────────────────────────── */}
       {generating && progress.length > 0 && (
         <div className="card p-5">
-          <div className="mb-3 flex items-center gap-3">
+          <div className="mb-3 flex flex-wrap items-center gap-3">
             <Loader2 className="h-5 w-5 animate-spin text-brand" />
             <h3 className="flex-1 text-[14.5px] font-semibold text-text">
               Generating your next {batchPosts}…
@@ -339,7 +339,7 @@ export default function DashboardClient({
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(340px,400px)]">
         {/* Upcoming posts, on a timeline rail */}
         <div className="card">
-          <div className="flex items-start justify-between gap-3 px-6 pb-4 pt-5">
+          <div className="flex items-start justify-between gap-3 px-4 pb-4 pt-5 sm:px-6">
             <div>
               <h2 className="flex items-center gap-2 font-display text-[17px] font-bold tracking-[-0.02em] text-text">
                 <Clock className="h-4 w-4 text-brand" />
@@ -354,7 +354,7 @@ export default function DashboardClient({
             </Link>
           </div>
 
-          <div className="px-6 pb-5">
+          <div className="px-4 pb-5 sm:px-6">
             {upcomingPosts.length === 0 ? (
               <p className="py-10 text-center text-[13.5px] text-text-2">
                 {recentPlan
@@ -389,7 +389,7 @@ export default function DashboardClient({
                                 : "border-violet"
                         )}
                       />
-                      <Link href={`/posts/${post.id}`} className="ring-focus flex min-w-0 flex-1 items-center gap-4 rounded-control">
+                      <Link href={`/posts/${post.id}`} className="ring-focus flex min-w-0 flex-1 items-center gap-3 rounded-control sm:gap-4">
                         {post.imageUrl ? (
                           <PostImage
                             src={post.imageUrl}

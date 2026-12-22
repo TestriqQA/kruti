@@ -1003,7 +1003,7 @@ export default function PostEditorClient({
             {/* Steps through the same ordered list the posts page shows. The
                 count is here because "Previous"/"Next" on their own never said
                 what they moved between. */}
-            <div className="flex items-stretch overflow-hidden rounded-control border border-edge bg-card shadow-lift">
+            <div className="flex items-stretch overflow-hidden rounded-control border border-edge bg-card shadow-lift [&>button]:px-2.5 sm:[&>button]:px-3.5">
               <button
                 onClick={() => prevPostId && router.push(`/posts/${prevPostId}`)}
                 disabled={!prevPostId}
@@ -1086,7 +1086,7 @@ export default function PostEditorClient({
       {/* Toolbar: only what you do to this post. Navigation moved to the
           header and deleting to Post details, which is what got this down to
           one row. */}
-      <div className="sticky top-0 z-30 flex flex-wrap items-center gap-2 rounded-card border border-edge bg-card/95 px-4 py-3 shadow-lift backdrop-blur-md">
+      <div className="z-30 flex flex-wrap items-center gap-2 rounded-card border border-edge bg-card/95 px-4 py-3 shadow-lift backdrop-blur-md sm:sticky sm:top-0">
         {/* Only while the header's copies are out of view, so the two are never
             both on screen saying the same thing. */}
         {navStuck && (
@@ -1283,7 +1283,7 @@ export default function PostEditorClient({
           ) : (
             <AlertCircle className="w-5 h-5 text-bad flex-shrink-0" />
           )}
-          <p className={cn("text-sm", postResult.success ? "text-ok" : "text-bad")}>
+          <p className={cn("min-w-0 break-words text-sm", postResult.success ? "text-ok" : "text-bad")}>
             {postResult.success
               ? "Successfully posted to LinkedIn!"
               : `Failed to post: ${postResult.error}`}
@@ -1374,7 +1374,7 @@ export default function PostEditorClient({
                       onClick={() => {
                         setHashtags((prev) => prev.filter((_, idx) => idx !== i));
                       }}
-                      className="ml-0.5 opacity-0 group-hover:opacity-100 hover:text-bad transition-opacity"
+                      className="ml-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 hover:text-bad transition-opacity"
                       title="Remove hashtag"
                     >
                       <X className="w-3 h-3" />
@@ -2084,7 +2084,7 @@ export default function PostEditorClient({
               label="Image no longer available"
             />
           </div>
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex w-max items-center gap-3">
             <a
               href={imageUrl}
               target="_blank"
