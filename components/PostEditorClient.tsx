@@ -374,9 +374,9 @@ export default function PostEditorClient({
     }
   }
 
-  async function handleRegenerate() {
-    // Save current version for undo
-    setPreviousVersion({ title, body, hashtags: [...hashtags] });
+  /** Regenerates the post's text. True only when a new version arrived and is on screen. */
+  async function handleRegenerate(): Promise<boolean> {
+    const before = { title, body, hashtags: [...hashtags] };
     setRegenerating(true);
     try {
       const res = await fetch("/api/generate/post", {
@@ -384,17 +384,33 @@ export default function PostEditorClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ postId: post.id }),
       });
-      const updated = await res.json();
-      // Refused for an incomplete profile: the popup explains it, and there is
-      // no new version to undo back from.
-      if (raiseProfileGate(updated)) {
-        setPreviousVersion(null);
-        return;
+      // A proxy error page during a deploy is HTML, not JSON.
+      const updated = await res.json().catch(() => ({}));
+      // Refused for an incomplete profile: the popup explains it.
+      if (raiseProfileGate(updated)) return false;
+      if (!res.ok || !updated.title || !updated.body) {
+        // Rate limit, subscription, or the model failed: nothing changed, so
+        // there is no new version to undo back from.
+        toast(updated.error || "Couldn't regenerate this post. Please try again.", "error");
+        return false;
       }
-      if (updated.title) setTitle(updated.title);
-      if (updated.body) setBody(updated.body);
+      setPreviousVersion(before);
+      setTitle(updated.title);
+      setBody(updated.body);
+      // The server saved new hashtags with the new text. Leaving the old ones on
+      // screen meant the next Save or Publish wrote them back over the new set.
+      try {
+        const tags = typeof updated.hashtags === "string" ? JSON.parse(updated.hashtags) : updated.hashtags;
+        if (Array.isArray(tags)) setHashtags(tags.filter((t: unknown): t is string => typeof t === "string"));
+      } catch {
+        // Unreadable hashtags: keep the current ones rather than clearing them.
+      }
       toast("Post regenerated - click Undo to restore previous version", "success");
       router.refresh();
+      return true;
+    } catch {
+      toast("Couldn't regenerate this post. Please check your connection and try again.", "error");
+      return false;
     } finally {
       setRegenerating(false);
     }
@@ -658,12 +674,27 @@ export default function PostEditorClient({
     cancelAutoSave();
     // Persist the per-post mode so the regenerate endpoint uses it,
     // then regenerate the post content in the selected (Human / AI) mode.
-    await fetch(`/api/content/${post.id}`, {
+    const saved = await fetch(`/api/content/${post.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ humanModeOverride: next }),
-    });
-    await handleRegenerate();
+    }).then((r) => r.ok, () => false);
+    if (!saved) {
+      setHumanMode(!next);
+      toast("Couldn't change the writing mode. Please try again.", "error");
+      return;
+    }
+    if (!(await handleRegenerate())) {
+      // The text was not rewritten in the new mode, so the switch would claim
+      // something untrue: put the mode back the way it was.
+      const restored = await fetch(`/api/content/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ humanModeOverride: !next }),
+      }).then((r) => r.ok, () => false);
+      // Show what the post really holds: the new mode stays if it could not be put back.
+      if (restored) setHumanMode(!next);
+    }
   }
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
