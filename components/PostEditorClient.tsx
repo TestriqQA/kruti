@@ -24,6 +24,7 @@ import {
   Wand2,
   Repeat2,
   Crop,
+  Frame,
 } from "lucide-react";
 import { cn, getPostTypeColor } from "@/lib/utils";
 import PostImage from "@/components/PostImage";
@@ -291,6 +292,7 @@ export default function PostEditorClient({
     gaps: { label: string; hint: string }[];
   } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [framing, setFraming] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -693,6 +695,40 @@ export default function PostEditorClient({
       setUploading(false);
       // Reset input so same file can be re-selected
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  // A photo the user uploaded to this post, current or earlier: the one thing
+  // "Frame this photo" can frame. The server picks the photo itself; this only
+  // decides whether the button is worth showing.
+  const uploadMark = `uploads/upload-${post.id}-`;
+  const hasUploadedPhoto = (imageUrl ?? "").includes(uploadMark) || generations.some((g) => g.some((u) => u.includes(uploadMark)));
+
+  async function handleFramePhoto() {
+    setFraming(true);
+    try {
+      const res = await fetch("/api/generate/photo-frame", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ postId: post.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.imageUrl) {
+        setImageUrl(data.imageUrl);
+        pushGeneration([data.imageUrl]);
+        // The framed photo replaces a carousel or a PDF, as on the server.
+        setCarouselImages([]);
+        setDocumentUrl(null);
+        setDocumentName(null);
+        toast("Photo framed - click again for another design", "success");
+        router.refresh();
+      } else if (!raiseProfileGate(data)) {
+        toast(data.error || "Couldn't frame the photo", "error");
+      }
+    } catch {
+      toast("Couldn't frame the photo. Please try again.", "error");
+    } finally {
+      setFraming(false);
     }
   }
 
@@ -1656,7 +1692,7 @@ export default function PostEditorClient({
                     />
                     <button
                       onClick={() => fileInputRef.current?.click()}
-                      disabled={uploading}
+                      disabled={uploading || framing}
                       className="flex-1 flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
                     >
                       {uploading ? (
@@ -1668,7 +1704,7 @@ export default function PostEditorClient({
                     </button>
                     <button
                       onClick={handleGenerateImage}
-                      disabled={generatingImage || imageGenRemaining <= 0}
+                      disabled={generatingImage || framing || imageGenRemaining <= 0}
                       className="flex-1 flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
                       title={imageGenRemaining <= 0 ? "Limit reached" : Number.isFinite(imageGenRemaining) ? `${imageGenRemaining} left` : "Regenerate image"}
                     >
@@ -1680,6 +1716,17 @@ export default function PostEditorClient({
                       {generatingImage ? "Generating..." : imageGenRemaining <= 0 ? "Limit Reached" : imageUrl ? "Regenerate" : "AI Generate"}
                     </button>
                   </div>
+                  {hasUploadedPhoto && (
+                    <button
+                      onClick={handleFramePhoto}
+                      disabled={framing || uploading || generatingImage || generatingCarousel}
+                      className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
+                      title="Put your uploaded photo in a designed frame with a caption from this post"
+                    >
+                      {framing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Frame className="w-3.5 h-3.5 text-brand" />}
+                      {framing ? "Framing your photo..." : "Frame this photo"}
+                    </button>
+                  )}
                   {/* Deliberately NOT behind PREVIEW_TOOLS_ENABLED. The only
                       other cancel lives inside the pipeline modal, which never
                       renders in production, so without this a user who starts a
@@ -1696,7 +1743,7 @@ export default function PostEditorClient({
                   )}
                   <button
                     onClick={handleGenerateCarousel}
-                    disabled={generatingCarousel || imageGenRemaining <= 0}
+                    disabled={generatingCarousel || framing || imageGenRemaining <= 0}
                     className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-brand-edge bg-brand-tint text-brand rounded-control hover:bg-brand/15 disabled:opacity-70 transition-colors"
                     title={imageGenRemaining <= 0 ? "Generation limit reached" : "Generate 4 carousel images"}
                   >

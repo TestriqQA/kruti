@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
-import { isImageCategoryId } from "@/lib/image-categories";
+import { isStorableImageStyle } from "@/lib/image-categories";
 import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
@@ -66,7 +66,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 
   // Validate imageStyle (image category id) if provided
-  if ("imageStyle" in body && body.imageStyle !== null && !isImageCategoryId(body.imageStyle)) {
+  if ("imageStyle" in body && body.imageStyle !== null && !isStorableImageStyle(body.imageStyle)) {
     return NextResponse.json({ error: "Invalid image style" }, { status: 400 });
   }
 

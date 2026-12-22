@@ -570,6 +570,8 @@ export async function renderCodeImageBuffer(
     author?: { name?: string | null; headline?: string | null };
     slide?: { index: number; total: number };
     collect?: boolean;
+    /** photo-frame only: the user's photo, a data: URI cropped to SATORI_PHOTO_BOX. */
+    photo?: string;
   }
 ): Promise<{ buffer: Buffer; nodes?: CodeRenderNode[] }> {
   const collected: CodeRenderNode[] = [];
@@ -582,6 +584,7 @@ export async function renderCodeImageBuffer(
     theme: opts.theme,
     author: opts.author,
     slide: opts.slide,
+    photo: opts.photo,
     ...(opts.collect ? { onNode: (node: CodeRenderNode) => collected.push(node) } : {}),
   } as RenderOptions;
 

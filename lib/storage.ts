@@ -190,6 +190,25 @@ export function isOurFile(url: string): boolean {
   return storeOf(url) !== null;
 }
 
+/**
+ * True only for a file in OUR store: the S3 bucket's public origin, or the
+ * Blob store this app's token names. isOurFile() accepts every Blob host,
+ * which is right for recognising links but not for fetching one: anyone can
+ * make a Blob store, and a user can save any link on a post.
+ */
+export function isOwnStoredFile(url: string): boolean {
+  const store = storeOf(url);
+  if (store === "s3") return true;
+  if (store !== "blob") return false;
+  const base = blobBaseUrl();
+  return !!base && new URL(url).host === new URL(base).host;
+}
+
+/** True for a photo the user uploaded to this post (uploads/upload-<postId>-...), in our own store. */
+export function isPostUpload(url: string | null | undefined, postId: string): url is string {
+  return !!url && isOwnStoredFile(url) && storageKey(url).startsWith(`uploads/upload-${postId}-`);
+}
+
 /** The Blob store's public host, read from its token (vercel_blob_rw_<id>_<secret>). */
 function blobBaseUrl(): string | null {
   const id = process.env.BLOB_READ_WRITE_TOKEN?.split("_")[3];
@@ -312,6 +331,42 @@ export async function fileInfo(url: string): Promise<{ size: number; pathname: s
   const key = storageKey(url);
   const meta = await client.send(new sdk.HeadObjectCommand({ Bucket: config.bucket, Key: key }));
   return { size: meta.ContentLength ?? 0, pathname: key };
+}
+
+export class NotOurFileError extends Error {
+  constructor() {
+    super("Not a file in our storage");
+  }
+}
+
+/**
+ * The bytes of one of OUR stored files, at most `maxBytes`. Refuses any other
+ * address, so a link a user saved on a post can never make the server fetch
+ * something else (an internal address, another site). No redirects followed.
+ */
+export async function readFile(url: string, maxBytes: number, timeoutMs = 10_000): Promise<Buffer> {
+  const store = storeOf(url);
+  if (!store || !isOwnStoredFile(url)) throw new NotOurFileError();
+  const signal = AbortSignal.timeout(timeoutMs);
+  if (store === "s3") {
+    const config = requireS3Config();
+    const { sdk, client } = await s3(config);
+    const out = await client.send(new sdk.GetObjectCommand({ Bucket: config.bucket, Key: storageKey(url) }), { abortSignal: signal });
+    if ((out.ContentLength ?? 0) > maxBytes) {
+      // Unread, the body would keep its pooled connection until it times out.
+      (out.Body as { destroy?: () => void } | undefined)?.destroy?.();
+      throw new Error("File too large");
+    }
+    const bytes = await out.Body?.transformToByteArray();
+    if (!bytes || bytes.length > maxBytes) throw new Error("File too large");
+    return Buffer.from(bytes);
+  }
+  const res = await fetch(url, { redirect: "error", signal });
+  if (!res.ok) throw new Error(`Could not read the file (${res.status})`);
+  if (Number(res.headers.get("content-length") ?? 0) > maxBytes) throw new Error("File too large");
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > maxBytes) throw new Error("File too large");
+  return bytes;
 }
 
 export interface ListedFile {

@@ -130,6 +130,11 @@ export interface RenderOptions {
    */
   background?: Buffer;
   /**
+   * photo-frame only: the user's own photo as a data: URI, already cropped to
+   * SATORI_PHOTO_BOX (lib/render/photo.ts). Drawn as a picture, never as text.
+   */
+  photo?: string;
+  /**
    * Called once per laid-out element, with its final box in frame pixels.
    *
    * This is how lib/image-verify.ts checks a render against its spec without
@@ -1815,9 +1820,65 @@ function Banner({ brief, t }: { brief: DesignBrief; t: ImageTheme }) {
 }
 
 
+/** The photo's box in the satori photo-frame: the full content width, the upper part of the frame. */
+export const SATORI_PHOTO_BOX = { width: IMAGE_SIZE - PAD * 2, height: 620 };
+
+/**
+ * photo-frame's backup: the user's photo on top, the caption and the facts
+ * the post states under it, on the plain page so the verifier can measure them.
+ */
+function PhotoFrame({ brief, t, photo }: { brief: DesignBrief; t: ImageTheme; photo?: string }) {
+  const facts = brief.nodes ?? [];
+  const icons = brief.icons ?? [];
+  // The caption fills the room under the photo: two lines at most.
+  const n = brief.headline.length;
+  const size = Math.min(n <= 22 ? 88 : n <= 34 ? 72 : 58, facts.length > 0 ? 72 : 88);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, gap: 26 }}>
+      {photo ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={photo} width={SATORI_PHOTO_BOX.width} height={SATORI_PHOTO_BOX.height} style={{ borderRadius: 28 }} />
+      ) : (
+        <div style={{ display: "flex", width: SATORI_PHOTO_BOX.width, height: SATORI_PHOTO_BOX.height, borderRadius: 28, backgroundColor: t.surface }} />
+      )}
+      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, justifyContent: "center", gap: 22 }}>
+        <div style={{ display: "flex", fontSize: size, fontWeight: 800, lineHeight: 1.08, letterSpacing: -1.5, color: t.text, textWrap: "balance" }}>{brief.headline}</div>
+        {facts.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
+            {facts.map((d, i) => (
+              <div
+                key={d}
+                style={{
+                  display: "flex",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                  paddingLeft: 20,
+                  paddingRight: 24,
+                  borderRadius: 999,
+                  backgroundColor: t.surface,
+                  color: t.text,
+                  fontSize: 26,
+                  fontWeight: 600,
+                }}
+              >
+                <IconComposed concept={icons[i]} seed={d} t={t} />
+                <div style={{ display: "flex" }}>{d}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Dispatch + render ───────────────────────────────────────────────────────
 
-function Layout({ category, brief, t, author, compact }: RenderOptions & { t: ImageTheme; compact?: boolean }) {
+function Layout({ category, brief, t, author, compact, photo }: RenderOptions & { t: ImageTheme; compact?: boolean }) {
+  if (category.id === "photo-frame") return <PhotoFrame brief={brief} t={t} photo={photo} />;
   switch (category.genApproach) {
     case "diagram":
       if (category.id === "flowchart-framework" && !compact) return <Flowchart brief={brief} t={t} />;
