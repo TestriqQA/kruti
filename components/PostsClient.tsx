@@ -363,7 +363,10 @@ export default function PostsClient({
         showFeedback(
           `${data.updated} post${data.updated !== 1 ? "s" : ""} scheduled` +
             (data.skippedPublishing > 0
-              ? ` - ${data.skippedPublishing} skipped because ${data.skippedPublishing === 1 ? "it is" : "they are"} being published right now`
+              ? ` - ${data.skippedPublishing} skipped (already on LinkedIn or being published right now)`
+              : "") +
+            (data.skippedPast > 0
+              ? ` - ${data.skippedPast} not changed because that time has already passed on ${data.skippedPast === 1 ? "its" : "their"} day`
               : "")
         );
       } else if (action === "status" && extra && "status" in extra) {
