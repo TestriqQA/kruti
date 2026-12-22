@@ -2,19 +2,26 @@ import { html, raw, type SafeHtml } from "@/lib/render/html";
 import { away, mix } from "@/lib/render/document";
 import { fitText, lineHeightFor } from "@/lib/render/type";
 import { iconSvg, labelPx } from "@/lib/render/parts";
-import type { ImageSpec } from "@/lib/image-spec";
+import type { ImageSpec, SlideRole } from "@/lib/image-spec";
 import type { ImageTheme } from "@/lib/image-themes";
 
 /**
  * Carousel slides: one design for the whole deck, chosen once by the caller.
  *
- *   0 trail   - one line runs through every slide and ends at the takeaway
+ *   0 trail   - one line runs through every slide and ends at the close
  *   1 poster  - colour blocks that change from slide to slide, huge numbers
  *   2 folders - a file with a tab per slide, the open one in front
  *
- * A slide is a statement (the hook, the takeaway, any slide without labels) or
- * a point with 1 to 4 labels (nodes). Its place in the deck only decides the
- * number, the colour and whether something leads on to the next slide.
+ * Each design frames the same four kinds of slide (spec.slideRole):
+ *
+ *   cover - the promise, who it is for, what is inside ("5 lessons"), the author
+ *   point - one idea: a heading, a short explanation, up to 3 things to do
+ *   recap - every point again, as a checklist: the slide people save
+ *   close - the takeaway, a question for the comments, one call to action, the author
+ *
+ * The design decides the frame, the colours and where the number sits; the
+ * words are laid out by the shared builders below, so a slide says the same in
+ * every design.
  */
 
 export const DECK_VARIANTS = 3;
@@ -28,247 +35,342 @@ export interface DeckSlide {
 
 type Slide = { css: string; body: SafeHtml };
 
-const isFirst = (s: DeckSlide) => s.index === 0;
-/** A deck cut down to one slide is all hook. */
-const isLast = (s: DeckSlide) => s.index > 0 && s.index === s.total - 1;
+/** A slide without a role (a thin deck): placed by its position. */
+export function roleOf(spec: ImageSpec, s: DeckSlide): SlideRole {
+  if (spec.slideRole) return spec.slideRole;
+  if (s.index === 0) return "cover";
+  return s.index === s.total - 1 ? "close" : "point";
+}
+
+const GAP = 28;
 
 const arrow = (size: number) =>
   raw(`<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 5.5 19.5 12 13 18.5"/></svg>`);
 
-function titleCss(text: string, o: { width: number; height: number; max: number; min?: number }): string {
-  const lh = lineHeightFor(text, 1.04, 1.26);
-  const { size } = fitText(text, { width: o.width, height: o.height, min: o.min ?? 40, max: o.max, lineHeight: lh, letterSpacingEm: -0.03 });
-  return `font-weight:800;font-size:${size}px;line-height:${lh};letter-spacing:-.03em;text-wrap:balance`;
-}
-
-/** Height a title takes at the size titleCss gives it. */
-function titleHeight(text: string, o: { width: number; height: number; max: number; min?: number }): number {
-  const lh = lineHeightFor(text, 1.04, 1.26);
+function title(text: string, o: { width: number; height: number; max: number; min?: number }): { css: string; height: number } {
+  const lh = lineHeightFor(text, 1.06, 1.28);
   const { size, lines } = fitText(text, { width: o.width, height: o.height, min: o.min ?? 40, max: o.max, lineHeight: lh, letterSpacingEm: -0.03 });
-  return Math.ceil(lines.length * size * lh);
+  return {
+    css: `font-weight:800;font-size:${size}px;line-height:${lh};letter-spacing:-.03em;text-wrap:balance`,
+    height: Math.ceil(lines.length * size * lh),
+  };
 }
 
-/** Height the supporting line takes, its gap included. */
-const subHeight = (text: string, px: number, width: number, gap: number) =>
-  text ? fitText(text, { width, height: 0, min: px, max: px, lineHeight: 1.34 }).lines.length * Math.ceil(px * 1.34) + gap : 0;
+/** Height of running text at `px`, measured with the bold widths: a little generous for lighter weights. */
+function textHeight(text: string, px: number, width: number, lh: number): number {
+  if (!text) return 0;
+  return fitText(text, { width, height: 0, min: px, max: px, lineHeight: lh }).lines.length * Math.ceil(px * lh);
+}
 
-const words = (spec: ImageSpec) =>
-  html`<div class="words"><div class="headline">${spec.headline}</div>${spec.subheadline ? html`<div class="subheadline">${spec.subheadline}</div>` : ""}</div>`;
+function initials(name: string): string {
+  return Array.from(name.trim().split(/\s+/).slice(0, 2), (w) => Array.from(w)[0] ?? "").join("").toUpperCase();
+}
 
-const labelLine = (spec: ImageSpec, latin = 1.14) => lineHeightFor(spec.nodes.join(""), latin);
+/** The colours a design gives the shared builders. */
+interface Look {
+  ink: string;
+  muted: string;
+  /** Icons drawn straight on the page. */
+  pen: string;
+  /** Solid shapes: the hero tile, the chip, the avatar, the recap numbers. */
+  solid: string;
+  onSolid: string;
+  /** List rows: "card" draws a panel per row, "rule" a line between rows. */
+  list: "card" | "rule";
+  panel: string;
+  panelInk: string;
+  panelIcon: string;
+  panelIconBg: string;
+  rule: string;
+}
+
+interface Area {
+  w: number;
+  h: number;
+  /** The design draws its own number for a point slide: leave room on the right of the heading for the hero icon. */
+  hero: boolean;
+  /** Draw the swipe arrow on the cover (designs without one of their own). */
+  arrow: boolean;
+}
+
+const css = (k: Look) => `
+.c{position:absolute;display:flex;flex-direction:column}
+.headline{color:${k.ink}}
+.subheadline,.expl{color:${k.muted}}
+.chip{flex:none;align-self:flex-start;height:76px;display:flex;align-items:center;gap:16px;padding:0 30px;border-radius:38px;background:${k.solid};color:${k.onSolid}}
+.chip .t{font-weight:800;font-size:32px;line-height:1.2;white-space:nowrap}
+.by{flex:none;display:flex;align-items:center;gap:20px;min-width:0}
+.av{flex:none;width:72px;height:72px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:28px;line-height:1;background:${k.solid};color:${k.onSolid}}
+.name{min-width:0;font-weight:800;font-size:32px;line-height:1.24;white-space:nowrap;overflow:hidden;color:${k.ink}}
+.go{flex:none;width:110px;height:110px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${k.solid};color:${k.onSolid}}
+.hero{flex:none;display:flex;align-items:center;justify-content:center;border-radius:36px;background:${k.solid};color:${k.onSolid}}
+.rows{flex:none;display:flex;flex-direction:column}
+.row{flex:none;overflow:hidden;display:flex;align-items:center;gap:24px;${k.list === "card" ? `padding:0 30px;border-radius:28px;background:${k.panel}` : `border-top:4px solid ${k.rule}`}}
+.ico{flex:none;display:flex;align-items:center;justify-content:center;border-radius:22px;background:${k.panelIconBg};color:${k.panelIcon}}
+.num{flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;line-height:1;background:${k.solid};color:${k.onSolid}}
+.label{flex:1;min-width:0;font-weight:800;letter-spacing:-.02em;text-wrap:balance;color:${k.list === "card" ? k.panelInk : k.ink}}`;
+
+function byline(spec: ImageSpec): SafeHtml | "" {
+  return spec.core ? html`<div class="by"><div class="av">${initials(spec.core)}</div><div class="name">${spec.core}</div></div>` : "";
+}
+
+function rows(items: string[], icons: (string | undefined)[], w: number, h: number, numbered: boolean, k: Look, cls: string): { css: string; body: SafeHtml } {
+  const n = items.length;
+  const gap = k.list === "card" ? (numbered ? 20 : 16) : 0;
+  // The recap is the slide people save: its rows take the room they have.
+  const rowH = Math.min(numbered ? 160 : n <= 2 ? 132 : 118, Math.floor((h - gap * (n - 1)) / n));
+  const mark = Math.max(44, Math.min(72, rowH - 34));
+  const pad = k.list === "card" ? 60 : 0;
+  const px = labelPx(items, w - pad - mark - 24, rowH - 20, numbered ? 46 : 40, 24);
+  const lh = lineHeightFor(items.join(""), 1.16, 1.34);
+  return {
+    css: `
+.${cls}{gap:${gap}px}
+.${cls} .row{height:${rowH}px}
+.${cls} .ico,.${cls} .num{width:${mark}px;height:${mark}px}
+.${cls} .num{font-size:${Math.round(mark * 0.46)}px}
+.${cls} .label{font-size:${px}px;line-height:${lh}}`,
+    body: html`<div class="rows ${cls}">${items.map((x, i) =>
+      numbered
+        ? html`<div class="row"><div class="num">${i + 1}</div><div class="label">${x}</div></div>`
+        : html`<div class="row"><div class="ico">${iconSvg(icons[i], x, Math.round(mark * 0.56))}</div><div class="label">${x}</div></div>`
+    )}</div>`,
+  };
+}
+
+/** The words of one slide in a w x h box, top left at 0,0 of `.c`. */
+function content(spec: ImageSpec, role: SlideRole, a: Area, k: Look): Slide {
+  const base = css(k);
+  const author = byline(spec);
+
+  if (role === "cover") {
+    const chip = spec.cards[0] ? html`<div class="chip"><span class="t">${spec.cards[0]}</span>${arrow(34)}</div>` : html`<i></i>`;
+    const footH = author || a.arrow ? 110 : 0;
+    const sub = textHeight(spec.subheadline, 36, a.w, 1.34);
+    const t = title(spec.headline, { width: a.w, height: a.h - (spec.cards[0] ? 76 + GAP : 0) - (sub ? sub + 22 : 0) - (footH ? footH + GAP : 0) - GAP, max: 128, min: 48 });
+    return {
+      css: `${base}
+.c{width:${a.w}px;height:${a.h}px;justify-content:space-between}
+.words{flex:none;display:flex;flex-direction:column;gap:22px}
+.headline{${t.css}}
+.subheadline{font-weight:600;font-size:36px;line-height:1.34;text-wrap:balance}
+.foot{flex:none;height:${footH}px;display:flex;align-items:center;justify-content:space-between;gap:32px}`,
+      body: html`<div class="c">${chip}<div class="words"><div class="headline">${spec.headline}</div>${spec.subheadline ? html`<div class="subheadline">${spec.subheadline}</div>` : ""}</div>${footH ? html`<div class="foot">${author || html`<i></i>`}${a.arrow ? html`<div class="go">${arrow(58)}</div>` : ""}</div>` : ""}</div>`,
+    };
+  }
+
+  if (role === "close") {
+    const badge = 132;
+    const q = textHeight(spec.bodyText, 36, a.w - 60, 1.34);
+    const cta = spec.cards[0] ? 76 + GAP : 0;
+    const t = title(spec.headline, { width: a.w - 40, height: a.h - badge - GAP - (q ? q + 20 : 0) - cta - (author ? 72 + GAP : 0) - GAP, max: 104, min: 44 });
+    return {
+      css: `${base}
+.c{width:${a.w}px;height:${a.h}px;align-items:center;justify-content:center;gap:${GAP}px;text-align:center}
+.hero{width:${badge}px;height:${badge}px;border-radius:50%}
+.words{flex:none;display:flex;flex-direction:column;align-items:center;gap:20px}
+.headline{max-width:${a.w - 40}px;${t.css}}
+.expl{max-width:${a.w - 60}px;font-weight:600;font-size:36px;line-height:1.34;text-wrap:balance}
+.chip{align-self:center}`,
+      body: html`<div class="c"><div class="hero">${iconSvg(spec.heroIcon, spec.headline, 76, 1.8)}</div><div class="words"><div class="headline">${spec.headline}</div>${spec.bodyText ? html`<div class="expl">${spec.bodyText}</div>` : ""}</div>${spec.cards[0] ? html`<div class="chip"><span class="t">${spec.cards[0]}</span></div>` : ""}${author}</div>`,
+    };
+  }
+
+  if (role === "recap") {
+    const t = title(spec.headline, { width: a.w - 150, height: 180, max: 76, min: 44 });
+    const list = rows(spec.nodes, [], a.w, a.h - Math.max(120, t.height) - GAP - 16, true, k, "recap");
+    return {
+      css: `${base}${list.css}
+.c{width:${a.w}px;height:${a.h}px;gap:${GAP + 16}px}
+.top{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:30px}
+.hero{width:120px;height:120px}
+.headline{${t.css}}`,
+      body: html`<div class="c"><div class="top"><div class="headline">${spec.headline}</div><div class="hero">${iconSvg(spec.heroIcon, spec.headline, 66)}</div></div>${list.body}</div>`,
+    };
+  }
+
+  // A point. With at most one item and little to explain (or a thin deck) it is a statement:
+  // a large heading with the line under it, so a short point does not leave an empty page.
+  const n = spec.nodes.length;
+  if (n <= 1 && spec.bodyText.length <= 90) {
+    const line = spec.bodyText || spec.subheadline;
+    const lineCls = spec.bodyText ? "expl" : "subheadline";
+    const sub = textHeight(line, 36, a.w, 1.34);
+    const one = n ? rows(spec.nodes, spec.icons, a.w, 118, false, k, "list") : null;
+    const t = title(spec.headline, { width: a.w, height: a.h - 150 - GAP - (sub ? sub + 22 : 0) - (one ? 118 + GAP : 0), max: 120, min: 44 });
+    return {
+      css: `${base}${one?.css ?? ""}
+.c{width:${a.w}px;height:${a.h}px;justify-content:space-between}
+.hero{width:150px;height:150px;border-radius:44px}
+.words{flex:none;display:flex;flex-direction:column;gap:22px}
+.headline{${t.css}}
+.${lineCls}{font-weight:600;font-size:36px;line-height:1.34}
+.end{flex:none;display:flex;flex-direction:column;gap:${GAP}px}`,
+      body: html`<div class="c">${a.hero ? html`<div class="hero">${iconSvg(spec.heroIcon, spec.headline, 84, 1.8)}</div>` : html`<i></i>`}<div class="end"><div class="words"><div class="headline">${spec.headline}</div>${line ? html`<div class="${lineCls}">${line}</div>` : ""}</div>${one?.body ?? ""}</div></div>`,
+    };
+  }
+
+  const headW = a.w - (a.hero ? 150 : 0);
+  const t = title(spec.headline, { width: headW, height: 190, max: 80, min: 44 });
+  const head = Math.max(a.hero ? 120 : 0, t.height);
+  const sub = textHeight(spec.subheadline, 30, headW, 1.34);
+  // The explanation reads large when there is room and gives way to the list when there is not:
+  // smaller type first (never under 28px), then, in the verifier's hands, a shorter list.
+  const SPACE = GAP + 8;
+  let px = 42;
+  let body = textHeight(spec.bodyText, px, a.w, 1.4);
+  const room = () => a.h - head - (sub ? sub + 14 : 0) - (body ? body + SPACE : 0) - (n ? SPACE : 0);
+  while (px > 28 && (room() < n * 110 || (!n && room() < 0))) {
+    px -= 2;
+    body = textHeight(spec.bodyText, px, a.w, 1.4);
+  }
+  const list = n ? rows(spec.nodes, spec.icons, a.w, Math.max(n * 60, room()), false, k, "list") : null;
+  return {
+    css: `${base}${list?.css ?? ""}
+.c{width:${a.w}px;height:${a.h}px;gap:${SPACE}px}
+.top{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:30px}
+.words{flex:1;min-width:0;display:flex;flex-direction:column;gap:14px}
+.hero{width:120px;height:120px}
+.headline{${t.css}}
+.subheadline{font-weight:600;font-size:30px;line-height:1.34}
+.expl{flex:none;font-size:${px}px;line-height:1.4}`,
+    body: html`<div class="c"><div class="top"><div class="words"><div class="headline">${spec.headline}</div>${spec.subheadline ? html`<div class="subheadline">${spec.subheadline}</div>` : ""}</div>${a.hero ? html`<div class="hero">${iconSvg(spec.heroIcon, spec.headline, 66)}</div>` : ""}</div>${spec.bodyText ? html`<div class="expl">${spec.bodyText}</div>` : ""}${list?.body ?? ""}</div>`,
+  };
+}
 
 // ─── 0 trail ─────────────────────────────────────────────────────────────────
 
-function trail(spec: ImageSpec, t: ImageTheme, s: DeckSlide): Slide {
+function trail(spec: ImageSpec, t: ImageTheme, s: DeckSlide, role: SlideRole): Slide {
   const dark = t.mode === "dark";
   const page = mix(t.bg, t.accent, dark ? 0.08 : 0.12);
   const hill = mix(page, t.accent, 0.16);
-  const n = spec.nodes.length;
-  const last = isLast(s);
+  const first = s.index === 0;
+  const last = s.index > 0 && s.index === s.total - 1;
   // The line leaves and enters at the same height, so it joins up across a swipe.
-  const line = isFirst(s) ? "M150 118C290 96 350 60 540 60S880 130 1080 130" : last ? "M0 130C200 130 300 60 540 60" : "M0 130C200 130 300 60 540 60S880 130 1080 130";
-  // The goal is large only where no cards reach down to it.
-  const end = last && n === 0;
-  const goal = end ? 212 : 136;
+  const line = first ? "M150 118C290 96 350 60 540 60S880 130 1080 130" : last ? "M0 130C200 130 300 60 540 60" : "M0 130C200 130 300 60 540 60S880 130 1080 130";
+  const goal = last ? 168 : 136;
+  const mark = role === "point" ? html`<div class="n">${s.index}</div>` : iconSvg(role === "recap" ? "checklist" : spec.heroIcon, spec.headline, last ? 92 : 72, 1.8);
   const strip = html`<svg class="strip" viewBox="0 0 1080 250" width="1080" height="250" fill="none"><path d="M0 130C200 130 300 60 540 60S880 130 1080 130V250H0z" fill="${hill}"/><path d="${line}" stroke="${t.accent}" stroke-width="26" stroke-linecap="round"/></svg>
-${isFirst(s) ? html`<div class="start"></div>` : html`<div class="stop">${last ? iconSvg(spec.heroIcon, spec.headline, end ? 112 : 72, 1.8) : html`<div class="num">${s.index}</div>`}</div>`}${last || s.total === 1 ? "" : html`<div class="go">${arrow(50)}</div>`}`;
-  const base = `
+${first ? html`<div class="start"></div>` : html`<div class="stop">${mark}</div>`}${last || s.total === 1 ? "" : html`<div class="go2">${arrow(50)}</div>`}`;
+  const panel = dark ? t.surface : "#FFFFFF";
+  const k: Look = {
+    ink: t.text,
+    muted: mix(t.textMuted, t.text, 0.45),
+    pen: t.accent,
+    solid: t.accent,
+    onSolid: t.onAccent,
+    list: "card",
+    panel,
+    panelInk: t.text,
+    panelIcon: t.accent,
+    panelIconBg: mix(panel, t.accent, 0.16),
+    rule: mix(page, t.text, 0.2),
+  };
+  const top = 64;
+  const h = (last ? 1080 - 190 - goal / 2 - 34 : 1080 - 270) - top - 20;
+  const c = content(spec, role, { w: 936, h, hero: true, arrow: false }, k);
+  return {
+    css: `${c.css}
 .page{position:absolute;inset:0;background:${page}}
+.c{left:72px;top:${top}px}
+.row{border:2px solid ${dark ? mix(t.surface, t.text, 0.16) : "#FFFFFF"};box-shadow:0 18px 34px -24px rgba(0,0,0,.45)}
 .strip{position:absolute;left:0;bottom:0}
 .start{position:absolute;left:112px;bottom:94px;width:76px;height:76px;border-radius:50%;background:${page};border:20px solid ${t.accent}}
-.stop{position:absolute;left:${540 - goal / 2}px;bottom:${190 - goal / 2}px;width:${goal}px;height:${goal}px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${t.accent};color:${t.onAccent};box-shadow:0 0 0 ${end ? 22 : 14}px ${page},0 0 0 ${end ? 34 : 14}px ${end ? t.accent : page}}
-.num{font-weight:800;font-size:72px;line-height:1}
-.go{position:absolute;right:56px;bottom:80px;width:96px;height:96px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${t.accent};color:${t.onAccent};box-shadow:0 0 0 10px ${page}}
-.icon{flex:none;display:flex;align-items:center;justify-content:center;background:${t.accent};color:${t.onAccent}}
-.headline{color:${t.text}}
-.subheadline{text-wrap:balance;color:${mix(t.textMuted, t.text, 0.5)}}`;
-
-  if (n === 0) {
-    const under = subHeight(spec.subheadline, 38, last ? 860 : 900, 26);
-    // Between the edge and the line, clear of the numbered stop.
-    const mainH = last ? 590 : isFirst(s) ? 740 : 696;
-    const box = { width: last ? 900 : 936, height: Math.min(470, mainH - under - (last ? 0 : 214)), max: 150 };
-    const css = `${base}
-.main{position:absolute;left:72px;right:72px;top:${last ? 88 : 72}px;height:${mainH}px;display:flex;flex-direction:column;${last ? "align-items:center;justify-content:center;text-align:center" : "justify-content:space-between"}}
-.icon{width:184px;height:184px;border-radius:52px}
-.words{flex:none;display:flex;flex-direction:column;gap:26px;${last ? "align-items:center" : ""}}
-.headline{${titleCss(spec.headline, box)}}
-.subheadline{max-width:${last ? 860 : 900}px;font-size:38px;line-height:1.34}`;
-    const body = html`<div class="page">${strip}<div class="main">${last ? "" : html`<div class="icon">${iconSvg(spec.heroIcon, spec.headline, 104, 1.8)}</div>`}${words(spec)}</div></div>`;
-    return { css, body };
-  }
-
-  const box = { width: 780, height: 190, max: 86 };
-  const head = Math.max(128, titleHeight(spec.headline, box) + subHeight(spec.subheadline, 32, 780, 16));
-  const [cols, rows] = n === 4 ? [2, 2] : [1, n];
-  const cardH = Math.min(n === 1 ? 300 : 210, Math.floor((728 - head - 40 - 20 * (rows - 1)) / rows));
-  const ico = Math.max(56, Math.min(cols === 2 ? 92 : 116, cardH - 40));
-  const px = labelPx(spec.nodes, (cols === 2 ? 458 : 936) - 74 - ico - 28, cardH - 28, cols === 2 ? 42 : 58, 22);
-  const css = `${base}
-.main{position:absolute;left:72px;right:72px;top:68px;height:728px;display:flex;flex-direction:column;justify-content:space-between;gap:40px}
-.top{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:28px}
-.icon{width:128px;height:128px;border-radius:38px}
-.words{width:780px;display:flex;flex-direction:column;gap:16px}
-.headline{${titleCss(spec.headline, box)}}
-.subheadline{font-size:32px;line-height:1.34}
-.cards{flex:1;display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));align-content:space-evenly;gap:20px}
-.card{height:${cardH}px;overflow:hidden;display:flex;align-items:center;gap:28px;padding:0 36px;border-radius:34px;background:${dark ? t.surface : "#FFFFFF"};border:2px solid ${dark ? mix(t.surface, t.text, 0.16) : "#FFFFFF"};box-shadow:0 22px 40px -26px rgba(0,0,0,.45)}
-.ico{flex:none;width:${ico}px;height:${ico}px;border-radius:${Math.round(ico * 0.3)}px;display:flex;align-items:center;justify-content:center;background:${mix(dark ? t.surface : "#FFFFFF", t.accent, 0.16)};color:${t.accent}}
-.label{flex:1;min-width:0;font-weight:800;font-size:${px}px;line-height:${labelLine(spec)};letter-spacing:-.02em;text-wrap:balance;color:${t.text}}`;
-  const body = html`<div class="page">${strip}<div class="main"><div class="top">${words(spec)}<div class="icon">${iconSvg(spec.heroIcon, spec.headline, 72)}</div></div>
-<div class="cards">${spec.nodes.map((x, i) => html`<div class="card"><div class="ico">${iconSvg(spec.icons[i], x, Math.round(ico * 0.56))}</div><div class="label">${x}</div></div>`)}</div></div></div>`;
-  return { css, body };
+.stop{position:absolute;left:${540 - goal / 2}px;bottom:${190 - goal / 2}px;width:${goal}px;height:${goal}px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${t.accent};color:${t.onAccent};box-shadow:0 0 0 ${last ? 18 : 14}px ${page},0 0 0 ${last ? 28 : 14}px ${last ? t.accent : page}}
+.n{font-weight:800;font-size:72px;line-height:1}
+.go2{position:absolute;right:56px;bottom:80px;width:96px;height:96px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${t.accent};color:${t.onAccent};box-shadow:0 0 0 10px ${page}}`,
+    body: html`<div class="page">${strip}${c.body}</div>`,
+  };
 }
 
 // ─── 1 poster ────────────────────────────────────────────────────────────────
 
-function poster(spec: ImageSpec, t: ImageTheme, s: DeckSlide): Slide {
+function poster(spec: ImageSpec, t: ImageTheme, s: DeckSlide, role: SlideRole): Slide {
   const dark = t.mode === "dark";
-  const n = spec.nodes.length;
-  const loud = isFirst(s) || isLast(s);
+  const loud = role === "cover" || role === "close";
   const night = !loud && s.index % 2 === 0;
   const fill = loud ? t.accent : night ? (dark ? t.surface : t.text) : t.bg;
   const ink = loud ? t.onAccent : night && !dark ? t.bg : t.text;
   /** Large drawing colour: icons and numbers, never words. */
   const pen = loud ? t.onAccent : night && !dark ? mix(t.accent, t.bg, 0.5) : t.accent;
-  const base = `
-.page{position:absolute;inset:0;overflow:hidden;background:${fill};color:${ink}}
-.ghost{position:absolute;color:${loud ? away(fill, ink, 0.12) : fill}}
+  const k: Look = {
+    ink,
+    muted: ink,
+    pen,
+    // On the accent the solid shapes turn over: the light colour with accent letters.
+    solid: loud ? t.onAccent : t.accent,
+    onSolid: loud ? t.accent : t.onAccent,
+    list: "rule",
+    panel: fill,
+    panelInk: ink,
+    panelIcon: pen,
+    panelIconBg: fill,
+    rule: mix(fill, ink, 0.22),
+  };
+  const bar = html`<div class="bar">${Array.from({ length: s.total }, (_, i) => html`<i class="${i <= s.index ? "on" : ""}"></i>`)}</div>`;
+  // Points open on their number; the others leave that room to the words.
+  const lead = role === "point" ? 196 : 0;
+  const top = 66 + (lead ? lead + 24 : 0);
+  const c = content(spec, role, { w: 936, h: 1080 - 118 - top, hero: role === "recap", arrow: role === "cover" && s.total > 1 }, k);
+  const ghost = loud ? html`<div class="ghost">${iconSvg(spec.heroIcon, spec.headline, 640, 1)}</div>` : "";
+  return {
+    css: `${c.css}
+.page{position:absolute;inset:0;overflow:hidden;background:${fill}}
+.c{left:72px;top:${top}px}
+.ghost{position:absolute;right:-150px;${role === "close" ? "top:-150px" : "bottom:-90px"};color:${away(fill, ink, 0.12)}}
+.lead{position:absolute;left:72px;right:72px;top:66px;height:${lead}px;display:flex;align-items:center;justify-content:space-between;color:${pen}}
+.big{font-weight:800;font-size:${Math.round(lead / 0.74)}px;line-height:${lead}px;letter-spacing:-.05em}
 .bar{position:absolute;left:72px;right:72px;bottom:58px;display:flex;gap:14px}
 .bar i{flex:1;height:12px;border-radius:6px;background:${mix(fill, ink, 0.24)}}
-.bar .on{background:${pen}}
-.go{flex:none;width:136px;height:136px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${pen};color:${fill}}
-.headline,.subheadline{color:${ink}}
-.subheadline{text-wrap:balance}`;
-  const bar = html`<div class="bar">${Array.from({ length: s.total }, (_, i) => html`<i class="${i <= s.index ? "on" : ""}"></i>`)}</div>`;
-
-  if (n === 0) {
-    const last = isLast(s);
-    const under = subHeight(spec.subheadline, 40, last ? 936 : 740, 0);
-    const box = { width: 936, height: last ? Math.min(430, 560 - under) : Math.min(620, 760 - Math.max(136, under) - (loud ? 0 : 250)), max: last ? 136 : loud ? 168 : 140 };
-    const css = `${base}
-.ghost{right:-150px;${last ? "top:-150px" : "bottom:-90px"}}
-.main{position:absolute;left:72px;right:72px;top:72px;height:${1080 - 72 - 128}px;display:flex;flex-direction:column;justify-content:space-between}
-.top{flex:none;height:210px;display:flex;align-items:center;justify-content:space-between;color:${pen}}
-.num{font-weight:800;font-size:284px;line-height:210px;letter-spacing:-.05em}
-.icon{flex:none;width:224px;height:224px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${pen};color:${fill}}
-.headline{${titleCss(spec.headline, box)}}
-.words{flex:none;display:flex;flex-direction:column;gap:30px}
-.foot{flex:none;min-height:136px;display:flex;align-items:flex-end;justify-content:space-between;gap:48px}
-.subheadline{flex:0 1 auto;font-weight:600;font-size:40px;line-height:1.34}`;
-    const ghost = loud ? html`<div class="ghost">${iconSvg(spec.heroIcon, spec.headline, last ? 640 : 720, 1)}</div>` : "";
-    const sub = spec.subheadline ? html`<div class="subheadline">${spec.subheadline}</div>` : html`<i></i>`;
-    const badge = html`<div class="icon">${iconSvg(spec.heroIcon, spec.headline, 124, 1.8)}</div>`;
-    const body = last
-      ? html`<div class="page">${ghost}<div class="main">${badge}${words(spec)}</div>${bar}</div>`
-      : html`<div class="page">${ghost}<div class="main">${loud ? "" : html`<div class="top"><div class="num">${s.index}</div>${iconSvg(spec.heroIcon, spec.headline, 180, 1.4)}</div>`}<div class="headline">${spec.headline}</div><div class="foot">${sub}${s.total === 1 ? "" : html`<div class="go">${arrow(76)}</div>`}</div></div>${bar}</div>`;
-    return { css, body };
-  }
-
-  const box = { width: 936, height: 200, max: 100 };
-  const head = titleHeight(spec.headline, box) + subHeight(spec.subheadline, 33, 936, 16);
-  const [cols, rows] = n === 4 ? [2, 2] : [1, n];
-  const room = 1080 - 66 - 118 - head - 44;
-  // The number gives way before the list does.
-  const big = Math.max(150, Math.min(290, room - rows * 118 - 40));
-  const row = Math.min(n === 1 ? 200 : 150, Math.floor((room - big - 20) / rows));
-  const ico = Math.min(68, row - 30);
-  const px = labelPx(spec.nodes, (cols === 2 ? 450 : 936) - ico - 28, row - 22, cols === 2 ? 40 : 56, 22);
-  const css = `${base}
-.main{position:absolute;left:72px;right:72px;top:66px;height:${1080 - 66 - 118}px;display:flex;flex-direction:column;justify-content:space-between}
-.top{flex:none;height:${big}px;display:flex;align-items:center;justify-content:space-between;color:${pen}}
-.num{font-weight:800;font-size:${Math.round(big / 0.74)}px;line-height:${big}px;letter-spacing:-.05em}
-.words{flex:none;display:flex;flex-direction:column;gap:16px}
-.headline{${titleCss(spec.headline, box)}}
-.subheadline{font-size:33px;line-height:1.34}
-.list{flex:none;display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));column-gap:36px}
-.row{height:${row}px;overflow:hidden;display:flex;align-items:center;gap:28px;border-top:4px solid ${mix(fill, ink, 0.22)};color:${pen}}
-.row svg{flex:none}
-.label{flex:1;min-width:0;font-weight:800;font-size:${px}px;line-height:${labelLine(spec)};letter-spacing:-.02em;text-wrap:balance;color:${ink}}`;
-  const body = html`<div class="page"><div class="main"><div class="top">${loud ? "" : html`<div class="num">${s.index}</div>`}${iconSvg(spec.heroIcon, spec.headline, Math.round(big * 0.86), 1.4)}</div>${words(spec)}
-<div class="list">${spec.nodes.map((x, i) => html`<div class="row">${iconSvg(spec.icons[i], x, ico)}<div class="label">${x}</div></div>`)}</div></div>${bar}</div>`;
-  return { css, body };
+.bar .on{background:${pen}}`,
+    body: html`<div class="page">${ghost}${lead ? html`<div class="lead"><div class="big">${s.index}</div>${iconSvg(spec.heroIcon, spec.headline, 170, 1.4)}</div>` : ""}${c.body}${bar}</div>`,
+  };
 }
 
 // ─── 2 folders ───────────────────────────────────────────────────────────────
 
-function folders(spec: ImageSpec, t: ImageTheme, s: DeckSlide): Slide {
+function folders(spec: ImageSpec, t: ImageTheme, s: DeckSlide, role: SlideRole): Slide {
   const dark = t.mode === "dark";
-  const n = spec.nodes.length;
-  const loud = isFirst(s) || isLast(s);
-  const last = isLast(s);
+  const loud = role === "cover" || role === "close";
   const table = mix(t.bg, t.accent, dark ? 0.16 : 0.24);
   const paper = dark ? t.surface : "#FFFFFF";
   const fill = loud ? t.accent : paper;
   const ink = loud ? t.onAccent : t.text;
-  const tabW = (952 - 14 * (s.total - 1)) / s.total;
+  const k: Look = {
+    ink,
+    muted: loud ? t.onAccent : mix(t.textMuted, t.text, 0.3),
+    pen: loud ? t.onAccent : t.accent,
+    solid: loud ? t.onAccent : t.accent,
+    onSolid: loud ? t.accent : t.onAccent,
+    list: "card",
+    panel: mix(paper, t.accent, dark ? 0.14 : 0.1),
+    panelInk: t.text,
+    panelIcon: t.accent,
+    panelIconBg: paper,
+    rule: mix(paper, t.text, 0.2),
+  };
+  const gap = s.total > 6 ? 10 : 14;
+  const tabW = (952 - gap * (s.total - 1)) / s.total;
   const shut = mix(table, t.accent, 0.3);
-  const base = `
+  const tabs = Array.from({ length: s.total }, (_, i) => html`<div class="${i === s.index ? "tab open" : "tab"}" style="left:${64 + i * (tabW + gap)}px">${i + 1}</div>`);
+  const last = s.index === s.total - 1;
+  // The body is 952 x 854.
+  const c = content(spec, role, { w: 952 - 120, h: 854 - 112, hero: true, arrow: role === "cover" && s.total > 1 }, k);
+  return {
+    css: `${c.css}
 .page{position:absolute;inset:0;background:${table}}
 .tab{position:absolute;top:84px;width:${tabW}px;height:140px;border-radius:30px 30px 0 0;padding-top:24px;text-align:center;font-weight:800;font-size:38px;line-height:1.2;background:${shut};color:${mix(shut, t.text, 0.72)}}
 .open{top:60px;padding-top:32px;font-size:46px;background:${fill};color:${loud ? t.onAccent : t.accent}}
 .back{position:absolute;left:84px;right:44px;top:180px;bottom:44px;border-radius:44px;background:${mix(shut, "#000000", 0.12)}}
-.body{position:absolute;left:64px;right:64px;top:162px;bottom:64px;overflow:hidden;border-radius:${isFirst(s) ? 0 : 44}px ${last || s.total === 1 ? 0 : 44}px 44px 44px;background:${fill};color:${ink};box-shadow:0 44px 70px -34px rgba(0,0,0,.55)}
+.body{position:absolute;left:64px;right:64px;top:162px;bottom:64px;overflow:hidden;border-radius:${s.index === 0 ? 0 : 44}px ${last ? 0 : 44}px 44px 44px;background:${fill};box-shadow:0 44px 70px -34px rgba(0,0,0,.55)}
 .ghost{position:absolute;right:-110px;bottom:-110px;color:${away(t.accent, t.onAccent, 0.12)}}
-.icon{flex:none;display:flex;align-items:center;justify-content:center;background:${loud ? t.onAccent : t.accent};color:${loud ? t.accent : t.onAccent}}
-.go{position:absolute;right:52px;bottom:52px;width:124px;height:124px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${loud ? t.onAccent : t.accent};color:${loud ? t.accent : t.onAccent}}
-.headline{color:${ink}}
-.subheadline{text-wrap:balance;color:${loud ? t.onAccent : mix(t.textMuted, t.text, 0.3)}}`;
-  const tabs = Array.from({ length: s.total }, (_, i) => html`<div class="${i === s.index ? "tab open" : "tab"}" style="left:${64 + i * (tabW + 14)}px">${i + 1}</div>`);
-  const frame = (inner: SafeHtml) => html`<div class="page"><div class="back"></div>${tabs}<div class="body">${inner}</div></div>`;
-  // The body is 952 x 854.
-
-  if (n === 0) {
-    const leads = !last && s.total > 1;
-    const subW = leads ? 660 : 800;
-    const sub = subHeight(spec.subheadline, 38, subW, 26);
-    const under = leads && sub ? Math.max(138, sub) : sub;
-    // The arrow stands bottom right: beside the headline when no line sits under it.
-    const box = { width: leads && !sub ? 664 : 816, height: Math.min(460, 854 - 128 - 196 - 40 - under), max: 138 };
-    const css = `${base}
-.main{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:64px 68px;${last ? "align-items:center;justify-content:space-evenly;text-align:center" : ""}}
-.icon{width:${last ? 220 : 180}px;height:${last ? 220 : 180}px;border-radius:${last ? "50%" : "50px"}}
-.words{flex:none;display:flex;flex-direction:column;gap:26px;${last ? "align-items:center" : ""}}
-.headline{max-width:${box.width}px;${titleCss(spec.headline, box)}}
-.subheadline{min-height:${leads ? 112 : 0}px;max-width:${subW}px;font-weight:600;font-size:38px;line-height:1.34}`;
-    return {
-      css,
-      body: frame(html`${isFirst(s) ? html`<div class="ghost">${iconSvg(spec.heroIcon, spec.headline, 620, 1)}</div>` : ""}<div class="main"><div class="icon">${iconSvg(spec.heroIcon, spec.headline, last ? 124 : 102, 1.8)}</div>${words(spec)}</div>${leads ? html`<div class="go">${arrow(68)}</div>` : ""}`),
-    };
-  }
-
-  const box = { width: 650, height: 200, max: 84 };
-  const head = Math.max(132, titleHeight(spec.headline, box) + subHeight(spec.subheadline, 31, 650, 16));
-  const [cols, rows] = n === 2 || n === 4 ? [2, n / 2] : [1, n];
-  const tileH = Math.min(n === 2 ? 420 : 280, Math.floor((854 - 112 - head - 40 - 20 * (rows - 1)) / rows));
-  // Icon above the label where the tile is tall enough for both, beside it otherwise.
-  const tall = n === 2 || (n === 4 && tileH >= 232);
-  const tileW = cols === 2 ? 406 : 832;
-  const ico = tall ? Math.max(56, Math.min(n === 2 ? 150 : 104, tileH - 150)) : Math.max(56, Math.min(cols === 2 ? 64 : 104, tileH - 44));
-  const [padX, gapX] = cols === 2 && !tall ? [28, 20] : [38, 28];
-  const px = tall
-    ? labelPx(spec.nodes, 326, tileH - ico - 76, n === 2 ? 52 : 42, 22)
-    : labelPx(spec.nodes, tileW - 2 * padX - ico - gapX, tileH - 28, cols === 2 ? 40 : 54, 22);
-  const css = `${base}
-.main{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:56px 60px}
-.top{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:36px}
-.icon{width:132px;height:132px;border-radius:50%}
-.words{width:650px;display:flex;flex-direction:column;gap:16px}
-.headline{${titleCss(spec.headline, box)}}
-.subheadline{font-size:31px;line-height:1.34}
-.grid{flex:none;display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));gap:20px}
-.tile{height:${tileH}px;overflow:hidden;display:flex;${tall ? "flex-direction:column;justify-content:space-between;padding:32px 38px" : `align-items:center;gap:${gapX}px;padding:0 ${padX}px`};border-radius:32px;background:${mix(paper, t.accent, dark ? 0.14 : 0.1)};color:${t.accent}}
-.tile svg{flex:none}
-.label{${tall ? "" : "flex:1;min-width:0;"}font-weight:800;font-size:${px}px;line-height:${labelLine(spec)};letter-spacing:-.02em;text-wrap:balance;color:${t.text}}`;
-  return {
-    css,
-    body: frame(html`<div class="main"><div class="top">${words(spec)}<div class="icon">${iconSvg(spec.heroIcon, spec.headline, 74)}</div></div>
-<div class="grid">${spec.nodes.map((x, i) => html`<div class="tile">${iconSvg(spec.icons[i], x, ico, 1.7)}<div class="label">${x}</div></div>`)}</div></div>`),
+.c{left:60px;top:56px}`,
+    body: html`<div class="page"><div class="back"></div>${tabs}<div class="body">${role === "cover" ? html`<div class="ghost">${iconSvg(spec.heroIcon, spec.headline, 620, 1)}</div>` : ""}${c.body}</div></div>`,
   };
 }
 
 const DECKS = [trail, poster, folders];
 
 export function deckSlide(spec: ImageSpec, theme: ImageTheme, slide: DeckSlide): Slide {
-  return DECKS[slide.variant % DECKS.length](spec, theme, slide);
+  return DECKS[slide.variant % DECKS.length](spec, theme, slide, roleOf(spec, slide));
 }

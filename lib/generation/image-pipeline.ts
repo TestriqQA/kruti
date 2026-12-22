@@ -12,6 +12,7 @@ import {
   toCodeFallbackSpec,
   hasBrowserContent,
   toSatoriSpec,
+  toSatoriSlide,
   type ImageSpec,
 } from "@/lib/image-spec";
 import { verifyBrowserRender, verifyCodeRender, verifyModelImage } from "@/lib/image-verify";
@@ -442,7 +443,7 @@ export async function renderVerifiedSlide(
   postId: string,
   opts: SlideRenderOpts
 ): Promise<CodeRenderResult> {
-  if (engine === "satori") return renderVerifiedSatori(category, spec, theme, postId, opts);
+  if (engine === "satori") return renderVerifiedSatori(category, toSatoriSlide(spec), theme, postId, opts);
   const res = await renderVerifiedBrowser(category, spec, theme, postId, opts);
   if (res.ok) return res;
   return { ok: false, reason: "failed", attempts: res.attempts, issues: res.cancelled ? ["Cancelled"] : res.issues };

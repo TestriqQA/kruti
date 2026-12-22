@@ -390,22 +390,50 @@ export const MATRIX_SAMPLE: { themes: string[]; fields: Partial<ImageSpec> } = {
   },
 };
 
-/** One carousel: a hook, two points and a takeaway, drawn in every deck design. */
+/** One carousel: cover, three points, the recap and the close, drawn in every deck design. */
 export const DECK_SAMPLE: Partial<ImageSpec>[] = [
-  { headline: "Slow Queries Are Not Guesswork", subheadline: "How we cut a report from 9 seconds to 200 ms", heroIcon: "data" },
   {
+    slideRole: "cover",
+    headline: "Slow Queries Are Not Guesswork",
+    subheadline: "For teams whose reports crawl and nobody knows why",
+    heroIcon: "data",
+    cards: ["3 steps"],
+    core: "Anita Rao",
+  },
+  {
+    slideRole: "point",
     headline: "Read The Plan First",
-    subheadline: "The database already tells you where the time goes",
+    bodyText: "The database already tells you where the time goes. Run the query with its plan before you change a line.",
     heroIcon: "search",
     nodes: ["Run Explain Analyze", "Find The Seq Scan", "Check Row Estimates"],
     icons: ["code", "search", "chart"],
   },
   {
+    slideRole: "point",
     headline: "Fix One Thing",
-    subheadline: "Change one index, then measure again",
+    bodyText: "Change one index, then measure again. Two changes at once hide which one helped.",
     heroIcon: "tools",
     nodes: ["Add One Index", "Measure Again"],
     icons: ["data", "time"],
   },
-  { headline: "Measure, Then Touch The Code", subheadline: "Save this for your next slow page", heroIcon: "target" },
+  {
+    slideRole: "point",
+    headline: "Keep The Number",
+    bodyText: "Write the before and after timings in the pull request, so the next person starts from facts.",
+    heroIcon: "chart",
+  },
+  {
+    slideRole: "recap",
+    headline: "Quick Recap",
+    heroIcon: "checklist",
+    nodes: ["Read The Plan First", "Fix One Thing", "Keep The Number"],
+  },
+  {
+    slideRole: "close",
+    headline: "Measure, Then Touch The Code",
+    bodyText: "What was your slowest query fix?",
+    heroIcon: "target",
+    cards: ["Save this for your next slow page"],
+    core: "Anita Rao",
+  },
 ];

@@ -663,29 +663,37 @@ const STYLE_FIELD_GUIDE: Record<
 };
 
 /**
- * The carousel's narrative arc, per-slide field guidance and rules, read by
- * buildCarouselSpecPrompt.
+ * What each slide of a carousel carries, read by buildCarouselSpecPrompt.
+ * LinkedIn shows only the cover in the feed, and readers save decks they can
+ * use, so every slide has a job: the cover promises, each point explains, the
+ * recap sums up and the close asks for one thing.
  */
-function carouselArcBlock(count: number): string {
-  return `SLIDE ARC (follow this order):
-- Slide 1 is the HOOK: the post's single most important claim, stated flat and hard. It is the only slide most people see, so its headline must NAME THE SUBJECT: someone who reads nothing else knows what the deck is about. "Not About Guesswork" could open any deck; "Slow Queries Are Not Guesswork" could only open this one. Give this slide a "subheadline" too. No labels on this slide.
-- The middle slides are the post's key points, in the order the body makes them, ONE point per slide, each with its own supporting labels.
-- The LAST slide is the TAKEAWAY or call to action that closes the post. No labels on this slide.
-Produce EXACTLY ${count} slides. If the post has fewer distinct points than that, split the most important point into a "what" slide and a "how" slide rather than repeating one or padding with invented material.`;
+function carouselPlanBlock(minPoints: number, maxPoints: number): string {
+  return `THE DECK, in this order:
+1. COVER - the only slide the feed shows, so it decides whether anyone swipes.
+   - "cover.headline": the specific promise or tension the deck delivers - an outcome, a number or a clear claim from the post - and it NAMES THE SUBJECT. "Slow Queries Are Not Guesswork" could only open this deck; "Not About Guesswork" could open any. 3 to 8 words, at most 52 characters, Title Case.
+   - "cover.subheadline": who it is for (the readers the post addresses - never the author's own role), or the problem it solves, in one line. At most 90 characters, sentence case, no ending period.
+   - "countWord": the plural noun for what the points are - lessons, steps, mistakes, checks, habits - lowercase, in the post's language. Code puts the number in front ("4 lessons"). Use "" if no single word fits.
+2. POINTS - "points" holds ${minPoints} to ${maxPoints} entries: ONE per distinct point the post makes, in the order the body makes them. Count the post's real points and stop there: never pad, never split one point in two to reach a number, never invent one.
+   - "headline": the point as a short instruction or claim. 2 to 6 words, at most 34 characters, Title Case. No slide may repeat another's point.
+   - "bodyText": the explanation a reader needs to act on it - why it matters or how to do it - in 1 or 2 plain sentences taken from the post. 12 to 28 words, at most 160 characters, ending with a period. Never restate the headline.
+   - "nodes": 0 to 3 concrete things from the post the reader can use for this point - a step, an example, a number, a tool. Each 2 to 4 words, at most 28 characters, and clear on its own: "Paginate every list" or "4,000 rows sent, 20 shown", never a bare number ("20") or a lone topic word ("queue"). Use [] when the post gives nothing concrete beyond the explanation.
+   - "icons": ONE concept from the icon list for EACH entry in "nodes", same order and length; [] when "nodes" is [].
+   - "heroIcon": ONE concept from the icon list for the point.
+3. RECAP - code lists every point's headline again as a checklist, the slide people save. "recapTitle": its heading, 1 to 4 words in the post's language, such as "Quick Recap" or "Save This Checklist".
+4. CLOSE
+   - "close.headline": the one takeaway the whole post builds to. 3 to 9 words, at most 52 characters. Never a thank-you, never "Conclusion".
+   - "close.question": one short question that invites readers to answer in the comments from their own experience of this topic. At most 80 characters, ending with "?".
+   - "close.cta": ONE call to action that suits the content, 2 to 6 words, at most 34 characters: "Save this for your next hire" for a checklist or how-to, "Share this with your team" for advice others need, "Follow for more on pricing" when the post is part of a series. Never "Thanks for reading", never a link.
+   - "close.heroIcon": ONE concept from the icon list for the takeaway.
+The author's name is added by code to the cover and the close: never write it.`;
 }
 
-const CAROUSEL_SLIDE_FIELDS = `FIELDS, per slide:
-- "headline": that slide's one point, in your own words. 2 to 6 words, at most 34 characters, Title Case. Specific and concrete, never a vague label, and never the post title copied verbatim. No quotation marks, no hashtags.
-- "subheadline": ONE supporting line for that slide, at most 70 characters, plain sentence case, no ending period. Use "" if the slide needs none.
-- "nodes": 2 to 4 short labels carrying that slide's detail, each 1 to 4 words and at most 28 characters, drawn strictly from the post. Use [] for the first and last slides so they render as clean statement slides.
-- "icons": ONE concept from the icon list for EACH entry in that slide's "nodes", in the same order and the same length. Choose on meaning. Use [] when "nodes" is [].
-- "heroIcon": ONE concept from the icon list representing that slide's point. Always provide this on every slide - it is what the hook and takeaway slides are built around.`;
-
 const CAROUSEL_RULES = `RULES:
-- Every slide must follow from the one before it and set up the one after it. A reader swiping through should feel one argument, not four separate posts.
-- Everything must come from the post. Invent no facts, figures, statistics, claims or brand names.
+- Every slide must follow from the one before it and set up the one after it. A reader swiping through should feel one argument, not separate posts.
+- Everything must come from the post. Invent no facts, figures, statistics, claims, examples or brand names. Where the post says little about a point, the slide says little too.
+- Write every slide in the language and script the post is written in.
 - Spell every word correctly. These strings are rendered as-is, so a typo ships.
-- No slide may repeat another slide's headline or point.
 - Plain hyphens only, never em-dashes or en-dashes. No emojis. No markdown.`;
 
 // ─── Single Post Regeneration ─────────────────────────────────────────────────
@@ -1270,22 +1278,24 @@ RULES:
 
 /**
  * The carousel plan as a spec: one palette for the whole deck, then the words
- * of each slide. Slides are always code-rendered (infographic slide layout),
- * whatever the post's style, so this is the carousel design prompt plus the
- * palette menu - on Flash-Lite in JSON-schema mode.
+ * of the cover, each point, the recap and the close. Slides are always
+ * code-rendered (infographic slide layout), whatever the post's style, so this
+ * is the carousel design prompt plus the palette menu - on Flash-Lite in
+ * JSON-schema mode.
  */
 export function buildCarouselSpecPrompt(input: {
   title: string;
   body: string;
   postType: string;
-  count: number;
+  minPoints: number;
+  maxPoints: number;
   category: ImageCategory;
   paletteMenu: string;
   iconMenu: string;
   userProfile?: UserVisualProfile;
 }): string {
-  const { title, body, postType, count, category, userProfile } = input;
-  return `You are a senior editorial designer writing the SPEC for a ${count}-slide square (1:1) LinkedIn carousel. Code renders every slide exactly as written - you are not describing pictures, you are choosing the words and one palette for the whole deck.
+  const { title, body, postType, category, userProfile } = input;
+  return `You are a senior editorial designer writing the SPEC for a square (1:1) LinkedIn carousel made from the post below. Code renders every slide exactly as written - you are not describing pictures, you are choosing the words and one palette for the whole deck.
 
 THE POST:
 Title (hook): ${title}
@@ -1294,21 +1304,17 @@ Post type: ${postType}
 
 ${carouselProfileBlock(userProfile)}
 
-Read the post, then plan the ${count} slides as ONE continuous argument.
+Read the post, then plan the deck as ONE continuous argument. Each slide must give the reader something to learn or use, not just a big title.
 
 FORMAT - the whole deck belongs to the image style chosen for this post, so write every slide to suit it: ${category.briefGuidance}
 
 PALETTE - choose the ONE palette, shared by every slide, whose mood fits this post best (copy the id exactly into "themeId"):
 ${input.paletteMenu}
 
-${carouselArcBlock(count)}
+${carouselPlanBlock(input.minPoints, input.maxPoints)}
 
 ICONS - every slide carries real vector icons, so pick the CONCEPT each one should show from exactly this list (one word, copied exactly):
 ${input.iconMenu}
-
-Return EXACTLY ${count} entries in "slides", in carousel order.
-
-${CAROUSEL_SLIDE_FIELDS}
 
 ${CAROUSEL_RULES}
 - Single-line plain text in every string, with no double-quote characters inside any value.`;

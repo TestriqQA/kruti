@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { storeImageBuffer } from "@/lib/imagen";
-import { getCarouselSpecPlan, type ImageSpec } from "@/lib/image-spec";
+import { CAROUSEL_MAX_SLIDES, getCarouselSpecPlan, syncCarouselSlides, type ImageSpec } from "@/lib/image-spec";
 import { getImageCategory, resolveImageCategory } from "@/lib/image-categories";
 import {
   renderVerifiedSlide,
@@ -33,7 +33,6 @@ import { stopIfCancelled } from "@/lib/ndjson";
  */
 
 const IMAGE_GEN_LIMIT_PER_POST = 2;
-const CAROUSEL_COUNT = 4;
 /** Per slide after the plan: render + verify (+ a tightened re-render) + upload. */
 const SLIDE_RESERVE_MS = CODE_RENDER_EXPECTED_MS * 2;
 
@@ -185,11 +184,10 @@ export async function runCarouselGeneration(
     const category = resolveImageCategory(post.imageStyle);
     const plan = await getCarouselSpecPlan(
       { title: post.title, body: post.body, postType: post.postType },
-      CAROUSEL_COUNT,
       category,
       userVisualProfile,
       // The planner leaves time for every slide's render, verify and upload.
-      { seed: post.id, deadline: deadline - CAROUSEL_COUNT * SLIDE_RESERVE_MS, signal }
+      { seed: post.id, deadline: deadline - CAROUSEL_MAX_SLIDES * SLIDE_RESERVE_MS, signal }
     );
 
     const total = plan.slides.length;
@@ -210,9 +208,11 @@ export async function runCarouselGeneration(
       ...(plan.degraded ? { degraded: true } : {}),
       slides: plan.slides.map((s, i) => ({
         index: i,
-        role: i === 0 ? "hook" : i === total - 1 ? "takeaway" : "point",
+        role: s.slideRole === "cover" || (!s.slideRole && i === 0) ? "hook" : s.slideRole === "close" || (!s.slideRole && i === total - 1) ? "takeaway" : s.slideRole === "recap" ? "recap" : "point",
         headline: s.headline,
         subheadline: s.subheadline ?? "",
+        // Additive: the point's explanation, or the close's question.
+        body: s.bodyText ?? "",
         nodes: s.nodes ?? [],
       })),
     });
@@ -298,6 +298,23 @@ export async function runCarouselGeneration(
       passing.push({ planned: i, spec: res.spec, buffer: res.buffer, verify: res.verify, numbered: { index: i, total } });
     }
 
+    // A point that dropped out must leave the cover's count and the recap's list
+    // too, or the saved deck promises a point it does not have. A slide whose
+    // words change is drawn again in pass 2 (its numbering no longer matches).
+    const syncDeck = () => {
+      const next = syncCarouselSlides(passing.map((p) => p.spec));
+      passing = passing.flatMap((p, k) => {
+        const spec = next[k];
+        if (spec === p.spec) return [p];
+        if (!spec) {
+          send({ type: "slide", index: p.planned, status: "error", message: "Recap left out: too few points" });
+          return [];
+        }
+        return [{ ...p, spec, numbered: { index: -1, total: 0 } }];
+      });
+    };
+    if (passing.length < total) syncDeck();
+
     // Pass 2. Restarts whenever a slide drops out (a re-render that no longer
     // passes, or an upload that fails), because every survivor's dots then
     // change. Each restart removes one slide, so this runs at most `total`
@@ -371,6 +388,7 @@ export async function runCarouselGeneration(
       if (switched) continue;
       if (dropped >= 0) {
         passing = passing.filter((_, k) => k !== dropped);
+        syncDeck();
         continue;
       }
       // The whole deck is uploaded with gap-free numbering: only now does each
