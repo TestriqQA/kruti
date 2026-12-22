@@ -738,6 +738,40 @@ const CODE_STYLE_FOR: Record<string, string> = {
 };
 
 /**
+ * The AI style a code style moves to when a batch must carry one AI image
+ * (ensureOneModelStyle). Order is the order posts are given up, and it is a
+ * heuristic, not a read of the post. First come the pairs that round-trip: if
+ * the AI image fails, the post falls back (CODE_STYLE_FOR) to the very style
+ * it was written for. The rest fall back to a nearby layout instead.
+ * Left out on purpose: data-chart (a real figure belongs in a real chart),
+ * code-snippet and receipt-mockup (exact code and amounts the image model
+ * cannot letter), and photo-frame (the author's own picture).
+ */
+const MODEL_STYLE_FOR: [string, string][] = [
+  ["quote-card", "photorealistic-photo"],
+  ["playbook-cover", "ui-mockup"],
+  ["flowchart-framework", "handwritten-sketch"],
+  ["infographic", "vector-illustration"],
+  ["typography-poster", "photorealistic-photo"],
+  ["editorial-cover", "photorealistic-photo"],
+  ["audiogram", "photorealistic-photo"],
+  ["event-banner", "photorealistic-photo"],
+  ["red-flags", "meme-humor"],
+  ["before-after", "comic-strip"],
+  ["sticky-notes", "handwritten-sketch"],
+  ["notes-page", "handwritten-sketch"],
+  ["annotated-page", "handwritten-sketch"],
+  ["starter-pack", "vector-illustration"],
+  ["social-screenshot", "ui-mockup"],
+  ["chat-mockup", "ui-mockup"],
+  ["notification-mockup", "ui-mockup"],
+  ["iceberg", "vector-illustration"],
+  ["venn-matrix", "vector-illustration"],
+  ["mind-map", "isometric-3d"],
+  ["timeline-road", "isometric-3d"],
+];
+
+/**
  * Browser styles with no satori layout of their own, mapped to the satori
  * style that carries the same post when the browser renderer is off or fails.
  * The spec is converted by toSatoriSpec() (lib/image-spec.ts).
@@ -799,6 +833,10 @@ function registryProblems(): string[] {
   for (const id of CODE_RENDER_STYLE_IDS) if (!known.has(id)) problems.push(`CODE_RENDER_STYLE_IDS names unknown "${id}"`);
   for (const id of Object.keys(CODE_STYLE_FOR)) {
     if (getStrategy(id) !== "gemini") problems.push(`CODE_STYLE_FOR maps "${id}", which is not a gemini style`);
+  }
+  for (const [from, to] of MODEL_STYLE_FOR) {
+    if (!known.has(from) || getStrategy(from) === "gemini") problems.push(`MODEL_STYLE_FOR moves "${from}", which is not a code style`);
+    if (getStrategy(to) !== "gemini") problems.push(`MODEL_STYLE_FOR moves "${from}" to "${to}", which is not an AI style`);
   }
   for (const [old, to] of Object.entries(LEGACY_STYLE_MAP)) {
     if (known.has(old)) problems.push(`legacy id "${old}" is a live id again`);
@@ -947,6 +985,35 @@ export function getImageCategoryColor(id: string | null | undefined): string {
   if (group === GROUP_ILLUSTRATION)
     return "bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300";
   return "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300";
+}
+
+/**
+ * A batch's image styles with at least one drawn by the image model, when the
+ * AI route is on. The posts prompt asks for one; this is the backstop for a
+ * batch where the model chose none. With 7 AI styles among 31, a five-post
+ * batch with no AI image was common (owner's report, 22 Dec 2026). One post
+ * moves to the AI style nearest its own, picked by MODEL_STYLE_FOR order.
+ * Returns the input unchanged when the route is off or a post already has one.
+ */
+export function ensureOneModelStyle(styles: string[]): string[] {
+  if (styles.length === 0 || !isAiImageRouteEnabled()) return styles;
+  if (styles.some((id) => routeFor(getImageCategory(id)) === "model")) return styles;
+  for (const [from, to] of MODEL_STYLE_FOR) {
+    const i = styles.indexOf(from);
+    if (i === -1) continue;
+    const out = styles.slice();
+    out[i] = to;
+    return out;
+  }
+  return styles;
+}
+
+/** One line for the posts prompt: the batch must carry one AI-drawn style. */
+export function modelStyleRequirement(postCount: number): string {
+  if (postCount < 1 || !isAiImageRouteEnabled()) return "";
+  const ids = offeredImageStyleIds().filter((id) => routeFor(getImageCategory(id)) === "model");
+  if (ids.length === 0) return "";
+  return `At least ONE of the ${postCount} posts must use one of these illustrated or photographic styles: ${ids.join(", ")}. Give it to the post whose content suits a drawn scene best.`;
 }
 
 /**
