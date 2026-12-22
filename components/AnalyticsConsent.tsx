@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CONSENT_STORAGE_KEY,
   GA_MEASUREMENT_ID,
   OPEN_COOKIE_SETTINGS_EVENT,
   openCookieSettings,
@@ -59,15 +60,37 @@ function stopAnalytics(): void {
 export function AnalyticsConsent() {
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState<AnalyticsChoice | null>(null);
+  const firstButton = useRef<HTMLButtonElement>(null);
+  // Where focus was when "Cookie settings" reopened the banner, to go back to.
+  const returnFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const saved = readAnalyticsChoice();
     setCurrent(saved);
     if (saved === "granted") loadAnalytics();
     else setOpen(saved === null);
-    const reopen = () => setOpen(true);
+    const reopen = () => {
+      returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setOpen(true);
+      // The banner sits at the end of the page: move a keyboard user to it.
+      requestAnimationFrame(() => firstButton.current?.focus());
+    };
+    // A choice made in another tab applies here too, so a withdrawal stops
+    // GA in every open tab, not only the one it was made in.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== CONSENT_STORAGE_KEY) return;
+      const next = readAnalyticsChoice();
+      setCurrent(next);
+      if (next === "granted") loadAnalytics();
+      else if (next === "denied") stopAnalytics();
+      if (next) setOpen(false);
+    };
     window.addEventListener(OPEN_COOKIE_SETTINGS_EVENT, reopen);
-    return () => window.removeEventListener(OPEN_COOKIE_SETTINGS_EVENT, reopen);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(OPEN_COOKIE_SETTINGS_EVENT, reopen);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const choose = useCallback((choice: AnalyticsChoice) => {
@@ -76,6 +99,8 @@ export function AnalyticsConsent() {
     setOpen(false);
     if (choice === "granted") loadAnalytics();
     else stopAnalytics();
+    returnFocus.current?.focus();
+    returnFocus.current = null;
   }, []);
 
   if (!open) return null;
@@ -85,6 +110,9 @@ export function AnalyticsConsent() {
       role="dialog"
       aria-modal="false"
       aria-labelledby="cookie-consent-title"
+      // The expired-subscription paywall (SubscriptionLock) swallows clicks on
+      // the dashboard; consent must stay changeable there, so it is exempt.
+      data-allow-when-locked=""
       className="fixed inset-x-3 bottom-3 z-[60] mx-auto max-w-xl rounded-2xl border border-gray-200 bg-white p-4 shadow-xl sm:bottom-5 sm:p-5 dark:border-white/10 dark:bg-gray-900"
     >
       <h2 id="cookie-consent-title" className="text-sm font-semibold text-gray-900 dark:text-gray-100">
@@ -105,6 +133,7 @@ export function AnalyticsConsent() {
       )}
       <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <button
+          ref={firstButton}
           type="button"
           onClick={() => choose("denied")}
           className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50 dark:border-white/15 dark:text-gray-100 dark:hover:bg-white/5"
@@ -130,6 +159,8 @@ export function CookieSettingsButton({ className }: { className?: string }) {
       type="button"
       onClick={openCookieSettings}
       className={className}
+      // Must work behind the expired-subscription paywall too (SubscriptionLock).
+      data-allow-when-locked=""
     >
       Cookie settings
     </button>
