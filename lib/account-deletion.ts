@@ -103,6 +103,17 @@ export async function eraseUserCompletely(userId: string): Promise<ErasureResult
   // with it the only id that can stop Razorpay charging this card. Throws
   // SubscriptionCancelError, in which case nothing has been deleted.
   await stopRecurringBilling(userId, "account-deletion");
+  // From here the subscription is cancelled, so a failure below leaves an
+  // account with no billing: say so loudly for support.
+  try {
+    return await eraseAfterBillingStopped(userId);
+  } catch (err) {
+    console.error(`[account-deletion] user ${userId}: subscription already cancelled, but erasure failed - retry the deletion`, err);
+    throw err;
+  }
+}
+
+async function eraseAfterBillingStopped(userId: string): Promise<ErasureResult> {
 
   // Order matters: read the file references while the rows still exist.
   const urls = await collectBlobUrls(userId);

@@ -854,6 +854,15 @@ export async function stopRecurringBilling(userId: string, logTag: string): Prom
     try {
       state = String((await razorpay.subscriptions.fetch(refId)).status ?? "");
     } catch (fetchErr) {
+      // Razorpay does not know this id under the current keys (a test-mode
+      // subscription on a shared database, another account): it cannot charge
+      // anyone through these keys, and refusing would block the erasure for
+      // good. A network or server error is different and still refuses.
+      const e = fetchErr as { statusCode?: number; error?: { description?: string } };
+      if ((e?.statusCode === 400 || e?.statusCode === 404) && /does not exist/i.test(e?.error?.description ?? "")) {
+        console.warn(`[${logTag}] subscription ${refId} of user ${userId} is unknown to Razorpay - erasing anyway`);
+        return;
+      }
       console.error(`[${logTag}] Razorpay fetch error:`, fetchErr);
     }
     if (STOPPED_AT_RAZORPAY.has(state)) {
