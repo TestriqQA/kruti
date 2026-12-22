@@ -124,7 +124,7 @@ const nextConfig = {
           },
           {
             key: "Content-Security-Policy",
-            // GA_HOSTS: Google Analytics 4 (app/layout.tsx loads gtag.js). The
+            // GA_HOSTS: Google Analytics 4 (components/AnalyticsConsent.tsx loads gtag.js, only after consent). The
             // host list is Google's own CSP guidance for GA4: the script from
             // googletagmanager.com, hits to the regional *.google-analytics.com
             // and *.analytics.google.com endpoints, and pixel fallbacks.
