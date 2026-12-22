@@ -2,6 +2,7 @@ import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
 import LegalContact from "@/components/LegalContact";
 import LegalSection from "@/components/LegalSection";
+import { CookieSettingsButton } from "@/components/AnalyticsConsent";
 
 export const metadata: Metadata = {
   title: "Cookie Policy | Kruti.io",
@@ -17,7 +18,7 @@ export default function CookiePolicyPage() {
           Cookie Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 23, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -36,8 +37,14 @@ export default function CookiePolicyPage() {
 
       <LegalSection id="cookies-we-use" title="2. Cookies We Use">
         <p>
-          Kruti.io uses only <strong>essential cookies</strong> required for the platform to
-          function. We do not use advertising, analytics, or social media tracking cookies.
+          Kruti.io uses <strong>essential cookies</strong> required for the platform to
+          function, and, only if you allow it, <strong>analytics cookies</strong> from Google
+          Analytics. We do not use advertising or social media tracking cookies.
+        </p>
+        <p>
+          Essential cookies are always on, because sign-in and payments cannot work without them.
+          Analytics cookies are off until you choose &ldquo;Allow analytics&rdquo; on the cookie
+          banner; until then the Google Analytics script is not loaded at all.
         </p>
 
         <div className="overflow-x-auto mt-4">
@@ -81,6 +88,18 @@ export default function CookiePolicyPage() {
                 <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Essential</td>
                 <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Session</td>
               </tr>
+              <tr>
+                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">_ga</td>
+                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Google Analytics: tells visits from the same browser apart, so we can count visitors</td>
+                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Analytics (only with your consent)</td>
+                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">2 years</td>
+              </tr>
+              <tr>
+                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">_ga_S7N11CZFK4</td>
+                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Google Analytics: keeps track of the current visit (session)</td>
+                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Analytics (only with your consent)</td>
+                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">2 years</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -110,6 +129,14 @@ export default function CookiePolicyPage() {
               LinkedIn&rsquo;s Cookie Policy
             </a>.
           </li>
+          <li>
+            <strong>Google Analytics (only if you allow analytics):</strong> loading it discloses
+            your IP address and browser to Google, which uses the cookies above to measure page
+            visits on our behalf. This is governed by{" "}
+            <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+              how Google uses information from sites that use its services
+            </a>.
+          </li>
         </ul>
         <p>
           <strong>Note:</strong> Google AI API calls (Gemini) are made server-side and
@@ -133,6 +160,10 @@ export default function CookiePolicyPage() {
             tone and target audience &mdash; and it is cleared once onboarding is submitted.
           </li>
           <li>
+            <strong>Analytics choice</strong> (<code className="text-xs">kruti-analytics-consent-v1</code>):
+            whether you allowed or declined analytics cookies, so we do not ask on every visit.
+          </li>
+          <li>
             <strong>Trial notice dismissal</strong>: a record that you dismissed the
             trial-ending notice, so it is not shown again the same day.
           </li>
@@ -147,6 +178,13 @@ export default function CookiePolicyPage() {
       </LegalSection>
 
       <LegalSection id="managing-cookies" title="5. How to Manage Cookies">
+        <p>
+          <strong>Your analytics choice:</strong> you can allow or decline analytics cookies at any
+          time. Declining stops Google Analytics and deletes its cookies from this site.
+        </p>
+        <p>
+          <CookieSettingsButton className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50 dark:border-white/15 dark:text-gray-100 dark:hover:bg-white/5" />
+        </p>
         <p>
           You can control and manage cookies through your browser settings. Most browsers allow
           you to:
@@ -194,9 +232,9 @@ export default function CookiePolicyPage() {
       <LegalSection id="do-not-track" title="6. Do Not Track Signals">
         <p>
           Kruti.io does not currently respond to &ldquo;Do Not Track&rdquo; (DNT) browser signals.
-          However, since we do not use any third-party advertising or analytics tracking cookies,
-          your browsing on our platform is not tracked for advertising purposes regardless of
-          your DNT setting.
+          We do not use advertising cookies, so your browsing on our platform is not tracked for
+          advertising purposes regardless of your DNT setting. Google Analytics runs only if you
+          allow it on the cookie banner.
         </p>
       </LegalSection>
 

@@ -156,9 +156,13 @@ export default function PostEditorClient({
     // whatever state it was last left in. Two reads of an already-computed
     // layout box are cheap, and React drops the re-render when the boolean has
     // not changed, so a scroll costs nothing per event.
+    // The bar is sticky only from sm (640px) up; below that it stays in the
+    // page flow, and turning "stuck" on would add rows to it and make the
+    // page jump while scrolling.
+    const pinnable = () => window.matchMedia("(min-width: 640px)").matches;
     const measure = () => {
       const top = scroller.getBoundingClientRect().top;
-      setNavStuck(el.getBoundingClientRect().bottom <= top + TOOLBAR_H);
+      setNavStuck(pinnable() && el.getBoundingClientRect().bottom <= top + TOOLBAR_H);
     };
 
     measure();
@@ -374,9 +378,9 @@ export default function PostEditorClient({
     }
   }
 
-  async function handleRegenerate() {
-    // Save current version for undo
-    setPreviousVersion({ title, body, hashtags: [...hashtags] });
+  /** Regenerates the post's text. True only when a new version arrived and is on screen. */
+  async function handleRegenerate(): Promise<boolean> {
+    const before = { title, body, hashtags: [...hashtags] };
     setRegenerating(true);
     try {
       const res = await fetch("/api/generate/post", {
@@ -384,17 +388,33 @@ export default function PostEditorClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ postId: post.id }),
       });
-      const updated = await res.json();
-      // Refused for an incomplete profile: the popup explains it, and there is
-      // no new version to undo back from.
-      if (raiseProfileGate(updated)) {
-        setPreviousVersion(null);
-        return;
+      // A proxy error page during a deploy is HTML, not JSON.
+      const updated = await res.json().catch(() => ({}));
+      // Refused for an incomplete profile: the popup explains it.
+      if (raiseProfileGate(updated)) return false;
+      if (!res.ok || !updated.title || !updated.body) {
+        // Rate limit, subscription, or the model failed: nothing changed, so
+        // there is no new version to undo back from.
+        toast(updated.error || "Couldn't regenerate this post. Please try again.", "error");
+        return false;
       }
-      if (updated.title) setTitle(updated.title);
-      if (updated.body) setBody(updated.body);
+      setPreviousVersion(before);
+      setTitle(updated.title);
+      setBody(updated.body);
+      // The server saved new hashtags with the new text. Leaving the old ones on
+      // screen meant the next Save or Publish wrote them back over the new set.
+      try {
+        const tags = typeof updated.hashtags === "string" ? JSON.parse(updated.hashtags) : updated.hashtags;
+        if (Array.isArray(tags)) setHashtags(tags.filter((t: unknown): t is string => typeof t === "string"));
+      } catch {
+        // Unreadable hashtags: keep the current ones rather than clearing them.
+      }
       toast("Post regenerated - click Undo to restore previous version", "success");
       router.refresh();
+      return true;
+    } catch {
+      toast("Couldn't regenerate this post. Please check your connection and try again.", "error");
+      return false;
     } finally {
       setRegenerating(false);
     }
@@ -489,6 +509,8 @@ export default function PostEditorClient({
     if (lastSingleImage.imageUrl) {
       setImageUrl(lastSingleImage.imageUrl);
       pushGeneration([lastSingleImage.imageUrl]);
+      // The server cleared the carousel with this save; so does the preview.
+      setCarouselImages([]);
       setDocumentUrl(null);
       setDocumentName(null);
     }
@@ -656,12 +678,27 @@ export default function PostEditorClient({
     cancelAutoSave();
     // Persist the per-post mode so the regenerate endpoint uses it,
     // then regenerate the post content in the selected (Human / AI) mode.
-    await fetch(`/api/content/${post.id}`, {
+    const saved = await fetch(`/api/content/${post.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ humanModeOverride: next }),
-    });
-    await handleRegenerate();
+    }).then((r) => r.ok, () => false);
+    if (!saved) {
+      setHumanMode(!next);
+      toast("Couldn't change the writing mode. Please try again.", "error");
+      return;
+    }
+    if (!(await handleRegenerate())) {
+      // The text was not rewritten in the new mode, so the switch would claim
+      // something untrue: put the mode back the way it was.
+      const restored = await fetch(`/api/content/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ humanModeOverride: !next }),
+      }).then((r) => r.ok, () => false);
+      // Show what the post really holds: the new mode stays if it could not be put back.
+      if (restored) setHumanMode(!next);
+    }
   }
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -682,6 +719,7 @@ export default function PostEditorClient({
       if (res.ok && data.imageUrl) {
         setImageUrl(data.imageUrl);
         pushGeneration([data.imageUrl]);
+        setCarouselImages([]);
         setDocumentUrl(null);
         setDocumentName(null);
         toast("Image uploaded", "success");
@@ -969,7 +1007,7 @@ export default function PostEditorClient({
             {/* Steps through the same ordered list the posts page shows. The
                 count is here because "Previous"/"Next" on their own never said
                 what they moved between. */}
-            <div className="flex items-stretch overflow-hidden rounded-control border border-edge bg-card shadow-lift">
+            <div className="flex items-stretch overflow-hidden rounded-control border border-edge bg-card shadow-lift [&>button]:px-2.5 sm:[&>button]:px-3.5">
               <button
                 onClick={() => prevPostId && router.push(`/posts/${prevPostId}`)}
                 disabled={!prevPostId}
@@ -1052,7 +1090,7 @@ export default function PostEditorClient({
       {/* Toolbar: only what you do to this post. Navigation moved to the
           header and deleting to Post details, which is what got this down to
           one row. */}
-      <div className="sticky top-0 z-30 flex flex-wrap items-center gap-2 rounded-card border border-edge bg-card/95 px-4 py-3 shadow-lift backdrop-blur-md">
+      <div className="z-30 flex flex-wrap items-center gap-2 rounded-card border border-edge bg-card/95 px-4 py-3 shadow-lift backdrop-blur-md sm:sticky sm:top-0">
         {/* Only while the header's copies are out of view, so the two are never
             both on screen saying the same thing. */}
         {navStuck && (
@@ -1249,7 +1287,7 @@ export default function PostEditorClient({
           ) : (
             <AlertCircle className="w-5 h-5 text-bad flex-shrink-0" />
           )}
-          <p className={cn("text-sm", postResult.success ? "text-ok" : "text-bad")}>
+          <p className={cn("min-w-0 break-words text-sm", postResult.success ? "text-ok" : "text-bad")}>
             {postResult.success
               ? "Successfully posted to LinkedIn!"
               : `Failed to post: ${postResult.error}`}
@@ -1340,7 +1378,7 @@ export default function PostEditorClient({
                       onClick={() => {
                         setHashtags((prev) => prev.filter((_, idx) => idx !== i));
                       }}
-                      className="ml-0.5 opacity-0 group-hover:opacity-100 hover:text-bad transition-opacity"
+                      className="ml-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 hover:text-bad transition-opacity"
                       title="Remove hashtag"
                     >
                       <X className="w-3 h-3" />
@@ -2050,7 +2088,7 @@ export default function PostEditorClient({
               label="Image no longer available"
             />
           </div>
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex w-max items-center gap-3">
             <a
               href={imageUrl}
               target="_blank"

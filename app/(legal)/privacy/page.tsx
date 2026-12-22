@@ -19,7 +19,7 @@ export default function PrivacyPolicyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          Last Updated: December 21, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 23, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -240,6 +240,13 @@ export default function PrivacyPolicyPage() {
             </a>.
           </li>
           <li>
+            <strong>Google LLC (Google Analytics):</strong> website usage measurement, only if you
+            allow analytics cookies. Subject to{" "}
+            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+              Google&rsquo;s Privacy Policy
+            </a>.
+          </li>
+          <li>
             <strong>Razorpay:</strong> Payment processing for subscriptions. Subject to{" "}
             <a href="https://razorpay.com/privacy/" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
               Razorpay&rsquo;s Privacy Policy
@@ -274,7 +281,15 @@ export default function PrivacyPolicyPage() {
       <LegalSection id="cookies-and-tracking" title="6. Cookies and Tracking">
         <p>
           We use essential cookies for authentication and session management. We do not use
-          third-party advertising or analytics cookies.
+          advertising cookies.
+        </p>
+        <p>
+          With your consent only, we use Google Analytics to understand which pages are visited
+          and improve the site. It is off until you choose &ldquo;Allow analytics&rdquo; on the
+          cookie banner, and you can withdraw that consent at any time through
+          &ldquo;Cookie settings&rdquo; in the footer. Google Analytics receives your IP address,
+          browser details and the pages you view; it does not receive your name, email or the
+          content you create.
         </p>
         <p>
           For a detailed breakdown of cookies and similar technologies we use, please refer to
@@ -436,7 +451,7 @@ export default function PrivacyPolicyPage() {
         <ul className="list-disc pl-5 space-y-1">
           <li>
             <strong>Google (United States):</strong> AI content generation via Google Gemini and
-            Gemini APIs
+            Gemini APIs, and Google Analytics if you allow analytics cookies
           </li>
           <li>
             <strong>Razorpay (India):</strong> Payment processing

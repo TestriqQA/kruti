@@ -126,9 +126,8 @@ function editorial(input: BrowserTemplateInput) {
   // The facts wrap in the room the byline leaves them.
   const rows = factRows(spec.nodes, 26, 28, by ? 936 - byWidth - 30 : 936, 30);
   const footH = Math.max(rows ? rows * 46 - 12 : 0, by ? 54 : 0);
-  const sub = spec.subheadline ? 44 : 0;
   // The panel is 1080 - 660 - 10 = 410 high: 46 top, 54 bottom, 22 above the foot.
-  const room = 410 - 46 - 54 - (footH ? footH + 22 : 0) - sub;
+  const room = 410 - 46 - 54 - (footH ? footH + 22 : 0);
   // A short caption may grow into the room the panel has: a small one floats.
   const head = title(spec.headline, { width: 936, height: room, max: 96, min: 36 });
   const css = `
@@ -138,7 +137,6 @@ function editorial(input: BrowserTemplateInput) {
 .panel{position:absolute;left:72px;right:72px;top:${box.height + 10 + 46}px;bottom:54px;display:flex;flex-direction:column;justify-content:space-between}
 .headline{flex:none;color:${t.text};${head.css}}
 .words{overflow:hidden}
-.subheadline{flex:none;font-size:28px;line-height:1.3;white-space:nowrap;overflow:hidden;color:${mix(t.textMuted, t.text, 0.3)}}
 .words{display:flex;flex-direction:column;gap:10px}
 .foot{flex:none;display:flex;align-items:flex-end;justify-content:space-between;gap:30px}
 ${factCss(26, t.text, t.accent, 30)}
@@ -147,7 +145,7 @@ ${factCss(26, t.text, t.accent, 30)}
 .name{font-weight:600;font-size:24px;line-height:1.3;white-space:nowrap;max-width:${BYLINE_NAME_MAX}px;overflow:hidden;text-overflow:ellipsis;color:${t.text}}`;
   return {
     css,
-    body: html`<div class="page">${photo(input, box)}<div class="rule"></div><div class="panel"><div class="words"><div class="headline">${spec.headline}</div>${spec.subheadline ? html`<div class="subheadline">${spec.subheadline}</div>` : ""}</div><div class="foot">${facts(spec, 26, 28) || html`<i></i>`}${by}</div></div></div>`,
+    body: html`<div class="page">${photo(input, box)}<div class="rule"></div><div class="panel"><div class="words"><div class="headline">${spec.headline}</div></div><div class="foot">${facts(spec, 26, 28) || html`<i></i>`}${by}</div></div></div>`,
   };
 }
 

@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { eraseUserCompletely } from "@/lib/account-deletion";
+import { SubscriptionCancelError } from "@/lib/billing";
 
 /**
  * Self-service account deletion (DPDP s.12(3), right to erasure).
@@ -21,6 +22,9 @@ import { eraseUserCompletely } from "@/lib/account-deletion";
  */
 
 const CONFIRMATION = "DELETE MY ACCOUNT";
+
+const CANCEL_FAILED =
+  "We could not stop your subscription with our payment provider, so nothing has been deleted yet. Please try again in a few minutes, or contact support.";
 
 export async function DELETE(req: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -53,7 +57,15 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  const result = await eraseUserCompletely(user.id);
+  let result: Awaited<ReturnType<typeof eraseUserCompletely>>;
+  try {
+    result = await eraseUserCompletely(user.id);
+  } catch (err) {
+    if (err instanceof SubscriptionCancelError) {
+      return NextResponse.json({ error: CANCEL_FAILED }, { status: 502 });
+    }
+    throw err;
+  }
 
   // The session is a JWT, so it is not invalidated server-side by this. The
   // client signs out immediately afterwards; any request it made in between

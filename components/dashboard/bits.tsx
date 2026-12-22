@@ -44,7 +44,7 @@ export function StatCard({
 }) {
   const interactive = Boolean(href || onClick);
   const className = cn(
-    "card flex items-start gap-4 px-5 py-5 text-left",
+    "card flex flex-col items-start gap-3 px-4 py-4 text-left sm:flex-row sm:gap-4 sm:px-5 sm:py-5",
     interactive && "card-lift ring-focus",
     active && "ring-2 ring-brand"
   );

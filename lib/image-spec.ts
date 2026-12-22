@@ -552,7 +552,9 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     s.icons = s.icons.filter((_, i) => keep[i]);
   }
   if (category.id === "photo-frame") {
-    // A caption strip has room for three facts beside the photo, no more.
+    // A caption and at most three facts: no layout draws a second line, so a
+    // subheadline would only fail the check and cost a retry.
+    s.subheadline = "";
     s.nodes = s.nodes.slice(0, 3);
     s.icons = s.icons.slice(0, 3);
   }

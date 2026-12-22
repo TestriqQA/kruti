@@ -287,7 +287,10 @@ export async function runSingleImageGeneration(
             ...(reserved ? {} : { imageGenCount: { increment: 1 } }),
             // Keep every generated image in the per-post history so it stays reusable
             imageHistory: appendImageHistory(fresh?.imageHistory ?? post.imageHistory, [result.url]),
-            // An image and a PDF document are mutually exclusive on LinkedIn
+            // An image and a PDF document are mutually exclusive on LinkedIn,
+            // and a carousel is published ahead of a single image: the new
+            // image replaces both, or the user would still post the old deck.
+            carouselImages: null,
             documentUrl: null,
             documentName: null,
           },
