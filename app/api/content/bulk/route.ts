@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
       id: { in: postIds },
       plan: { userId: session.user.id },
     },
-    select: { id: true, scheduledAt: true },
+    select: { id: true, scheduledAt: true, postedToLinkedIn: true },
   });
 
   if (posts.length !== postIds.length) {
@@ -89,7 +89,9 @@ export async function POST(req: NextRequest) {
       const tz = user?.timezone || "Asia/Kolkata";
       const now = Date.now();
       const tomorrow = toZonedDayKey(new Date(now + 24 * 60 * 60 * 1000), tz);
-      const planned = posts.map((p) => {
+      // Already on LinkedIn: never re-armed, and reported as such.
+      const onLinkedIn = posts.filter((p) => p.postedToLinkedIn).length;
+      const planned = posts.filter((p) => !p.postedToLinkedIn).map((p) => {
         const day = p.scheduledAt ? toZonedDayKey(p.scheduledAt, tz) : tomorrow;
         return { id: p.id, at: localTimeToUTC(day, hhmm, tz) };
       });
@@ -111,7 +113,7 @@ export async function POST(req: NextRequest) {
       const updated = results.reduce((n, r) => n + r.count, 0);
       return NextResponse.json({
         updated,
-        skippedPublishing: future.length - updated,
+        skippedPublishing: future.length - updated + onLinkedIn,
         skippedPast: planned.length - future.length,
       });
     }

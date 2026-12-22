@@ -17,6 +17,7 @@ import { PROFILE_SELECT } from "@/lib/profile-guard";
 // The window below and what the UI calls "missed" have to be the same number,
 // or a surface would promise a publish the cron has already given up on.
 import { AUTO_POST_STALE_MS } from "@/lib/post-schedule";
+import { PUBLISH_LOCK_MS } from "@/lib/publish-lock";
 // One rule for "may a job act for this account", shared with the request-time
 // check. Spelling the status list out in each job is what hid an admin's posts.
 import { entitledUserFilter } from "@/lib/subscription-check";
@@ -43,6 +44,8 @@ const AUTO_POST_CANDIDATES = 50;
 const AUTO_POST_PER_RUN = 6;
 /** Publishes in flight at once inside a run. */
 const AUTO_POST_CONCURRENCY = 3;
+/** No new publish starts after this much of a run: the route is capped at 60s. */
+const AUTO_POST_START_BUDGET_MS = 35_000;
 
 // ─── Retry backoff ──────────────────────────────────────────────────────────
 // A failed publish or send goes back in the queue with its time already past,
@@ -95,8 +98,17 @@ export async function runAutoPost(): Promise<{
   // is not expressible as a Prisma filter - so fetching a single row would let
   // one user whose profile fell behind a newly added onboarding input wedge the
   // whole queue: their post would be skipped and nobody else's would go out.
+  // A post left "publishing" by a run that was killed mid-publish (route
+  // timeout, deploy) is due again once its lock has expired: without this it
+  // stayed "publishing", never retried and never reported. If the killed run
+  // had already reached LinkedIn, the retry gets the duplicate refusal, which
+  // is reconciled below instead of posting twice.
+  const claimable = [
+    { status: "ready" },
+    { status: "publishing", updatedAt: { lt: new Date(now.getTime() - PUBLISH_LOCK_MS) } },
+  ];
   const dueWhere = {
-    status: "ready",
+    OR: claimable,
     postedToLinkedIn: false,
     scheduledAt: {
       gte: staleThreshold, // Skip posts older than 72 hours
@@ -209,7 +221,7 @@ export async function runAutoPost(): Promise<{
     // second run matches zero rows and moves on. Same pattern the website and
     // mobile publish routes already use.
     const claimed = await prisma.post.updateMany({
-      where: { id: post.id, postedToLinkedIn: false, status: "ready" },
+      where: { id: post.id, postedToLinkedIn: false, OR: claimable },
       data: { status: "publishing" },
     });
     if (claimed.count === 0) {
@@ -283,9 +295,24 @@ export async function runAutoPost(): Promise<{
   // A small pool: each publish is mostly waiting on LinkedIn (and on storage
   // for a document), so a few at once keep a run short without bursting.
   let next = 0;
+  const runStarted = Date.now();
   await Promise.all(
     Array.from({ length: Math.min(AUTO_POST_CONCURRENCY, duePosts.length) }, async () => {
-      while (next < duePosts.length) await publishOne(duePosts[next++]);
+      while (next < duePosts.length) {
+        // A run cut off mid-publish strands its claimed posts until their lock
+        // expires, so late in the run nothing new is started: the rest go out
+        // on the next minute's run instead.
+        if (Date.now() - runStarted > AUTO_POST_START_BUDGET_MS) return;
+        const post = duePosts[next++];
+        try {
+          await publishOne(post);
+        } catch (err) {
+          // Only the claim or the release can throw here (a database error).
+          // One worker failing must not end the run while the others publish.
+          failed++;
+          console.error(`[Cron:auto-post] ❌ Could not process ${post.id}:`, err);
+        }
+      }
     })
   );
 
