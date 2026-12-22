@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { putFile } from "@/lib/storage";
+import { isPostUpload, putFile } from "@/lib/storage";
 import { cropOnePixelBorder } from "@/lib/image-edit";
 import { replaceImageHistoryGroup } from "@/lib/image-history";
 
@@ -16,8 +16,13 @@ async function cropAndReupload(url: string, postId: string, idx: number): Promis
   if (!res.ok) throw new Error(`Failed to fetch image (${res.status})`);
   const input = Buffer.from(await res.arrayBuffer());
   const { buffer, ext, contentType } = await cropOnePixelBorder(input);
-  const filename = `cropped-${postId}-${idx}-${Date.now()}.${ext}`;
-  const { url: stored } = await putFile(`generated/${filename}`, buffer, contentType);
+  // A cropped upload is still the user's own photo: it keeps the upload name,
+  // so "Frame this photo" still finds it and cost reports still leave it out
+  // (no image model ran). Everything else is a re-encode of a generated image.
+  const key = isPostUpload(url, postId)
+    ? `uploads/upload-${postId}-${Date.now()}-cropped.${ext}`
+    : `generated/cropped-${postId}-${idx}-${Date.now()}.${ext}`;
+  const { url: stored } = await putFile(key, buffer, contentType);
   return stored;
 }
 

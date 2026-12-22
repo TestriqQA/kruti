@@ -294,6 +294,9 @@ export function specFieldsFor(category: ImageCategory): ImageSpecFieldSet {
       return { ...none, bodyText: true };
     case "chat-mockup":
       return { ...none, messages: true };
+    case "photo-frame":
+      // The facts the post gives about the photo: when, where, what.
+      return { ...none, nodes: true };
     case "sticky-notes":
     case "red-flags":
     case "notification-mockup":
@@ -547,6 +550,11 @@ export function normalizeSpecForLayout(spec: ImageSpec, category: ImageCategory)
     const keep = s.nodes.map((x) => x.toLowerCase() !== cta);
     s.nodes = s.nodes.filter((_, i) => keep[i]);
     s.icons = s.icons.filter((_, i) => keep[i]);
+  }
+  if (category.id === "photo-frame") {
+    // A caption strip has room for three facts beside the photo, no more.
+    s.nodes = s.nodes.slice(0, 3);
+    s.icons = s.icons.slice(0, 3);
   }
   if (category.id === "data-chart" && s.chart && s.chart.points.length > 0) {
     s.cards = [];

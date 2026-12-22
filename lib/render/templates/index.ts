@@ -24,6 +24,7 @@ import { comparison } from "@/lib/render/templates/comparison";
 import { quoteCard } from "@/lib/render/templates/quote";
 import { playbook } from "@/lib/render/templates/playbook";
 import { eventBanner } from "@/lib/render/templates/event";
+import { photoFrame } from "@/lib/render/templates/photo-frame";
 import { deckSlide, type DeckSlide } from "@/lib/render/templates/deck";
 import type { ImageTheme } from "@/lib/image-themes";
 import type { ImageSpec } from "@/lib/image-spec";
@@ -60,6 +61,7 @@ const TEMPLATES: Record<string, BrowserTemplate> = {
   "quote-card": quoteCard,
   "playbook-cover": playbook,
   "event-banner": eventBanner,
+  "photo-frame": photoFrame,
 };
 
 // Checked once at load, like the registry's own rules: a browser style with no

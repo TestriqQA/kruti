@@ -67,10 +67,16 @@ export interface ImageCategory {
    *               headless Chromium in the image-renderer service. Its satori
    *               stand-in draws it when the browser cannot: its own satori
    *               layout, or SATORI_STYLE_FOR's style when it has none.
-   *   "photo"   - the user's own uploaded photo, framed by a code template.
-   *               Reserved: no style uses it until Phase E of the image-engine plan.
    */
   strategy: RenderStrategy;
+  /**
+   * The style frames the user's OWN uploaded photo (lib/generation/photo-frame.ts)
+   * and so can only be drawn on request, with that photo. Never offered to the
+   * posts model, never stored as Post.imageStyle, never chosen by bulk or the
+   * carousel: resolveImageCategory() maps it to the default style. A browser
+   * style with its own satori layout, so the backup shows the photo too.
+   */
+  userPhoto?: boolean;
   /**
    * The older two-way split, derived from `strategy` (gemini = "model", every
    * other strategy = "code"). Kept because routing, the spec and the events
@@ -96,7 +102,7 @@ export interface ImageCategory {
   canvas: ImageCanvas;
 }
 
-export type RenderStrategy = "gemini" | "satori" | "browser" | "photo";
+export type RenderStrategy = "gemini" | "satori" | "browser";
 
 export interface ImageCanvas {
   width: number;
@@ -557,6 +563,21 @@ const IMAGE_CATEGORY_DEFS: ImageCategoryDef[] = [
       "a physical printed object staged as a product shot: a book or playbook cover with real spine and page thickness, or a printed checklist sheet lying on a surface. Paper texture, a soft cast shadow and a slight angle so it reads as an object you could pick up.",
   },
   {
+    id: "photo-frame",
+    strategy: "browser",
+    userPhoto: true,
+    variants: 3,
+    paletteFamilies: ["warm", "neutral"],
+    label: "Photo Frame",
+    group: GROUP_PHOTO,
+    genApproach: "text-card",
+    visualStyle: "photoreal-documentary",
+    briefGuidance:
+      "The author's own photo from the moment the post describes (a team, an event, a workplace), framed with a short caption. The photo is real and already chosen: write only the caption and the facts the post states about it.",
+    imageDirection:
+      "the author's own uploaded photo in a designed frame with a caption panel. Never generated.",
+  },
+  {
     id: "event-banner",
     strategy: "browser",
     variants: 3,
@@ -647,6 +668,11 @@ export function isImageCategoryId(v: unknown): v is string {
   return typeof v === "string" && IMAGE_CATEGORY_IDS.has(v);
 }
 
+/** A style a post may be stored with: any live id except the photo styles, which need the photo. */
+export function isStorableImageStyle(v: unknown): v is string {
+  return isImageCategoryId(v) && !getImageCategory(v).userPhoto;
+}
+
 /**
  * True when a stored value resolves to a real style, false when
  * getImageCategory() would quietly hand back the default instead.
@@ -692,6 +718,7 @@ export const CODE_RENDER_STYLE_IDS = [
   "playbook-cover",
   "social-screenshot",
   "event-banner",
+  "photo-frame",
 ] as const;
 
 /**
@@ -749,7 +776,9 @@ function registryProblems(): string[] {
   for (const c of IMAGE_CATEGORIES) {
     // Persisted in Post.imageStyle and matched by canonicalId(): lower-case words joined by "-".
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(c.id)) problems.push(`style id "${c.id}" is not kebab-case`);
-    if (c.strategy === "photo") problems.push(`"${c.id}": the photo strategy has no renderer yet`);
+    // Its backup must be able to show the photo, which only its own layout does.
+    if (c.userPhoto && (c.strategy !== "browser" || !codeIds.has(c.id))) problems.push(`"${c.id}" frames a user photo, so it must be a browser style with its own satori layout`);
+    if (c.userPhoto && c.id === DEFAULT_IMAGE_CATEGORY) problems.push(`"${c.id}" frames a user photo and cannot be the default`);
     if (c.strategy === "satori" && !codeIds.has(c.id)) problems.push(`"${c.id}" is a satori style missing from CODE_RENDER_STYLE_IDS`);
     if (c.strategy === "gemini") {
       if (codeIds.has(c.id)) problems.push(`"${c.id}" is a gemini style listed in CODE_RENDER_STYLE_IDS`);
@@ -873,7 +902,9 @@ export function getImageCategory(id: string | null | undefined): ImageCategory {
  * than the default one.
  */
 export function resolveImageCategory(id: string | null | undefined): ImageCategory {
-  const category = getImageCategory(id);
+  // A photo style without its photo has nothing to draw.
+  const found = getImageCategory(id);
+  const category = found.userPhoto ? getImageCategory(DEFAULT_IMAGE_CATEGORY) : found;
   return routeFor(category) === "model" ? category : codeFallbackFor(category);
 }
 
@@ -886,7 +917,7 @@ export function resolveImageCategory(id: string | null | undefined): ImageCatego
 export function offeredImageStyleIds(): string[] {
   const ai = isAiImageRouteEnabled();
   const browser = isBrowserRenderEnabled();
-  return IMAGE_CATEGORIES.filter((c) => (c.strategy === "gemini" ? ai : needsBrowser(c.id) ? browser : true)).map((c) => c.id);
+  return IMAGE_CATEGORIES.filter((c) => !c.userPhoto && (c.strategy === "gemini" ? ai : needsBrowser(c.id) ? browser : true)).map((c) => c.id);
 }
 
 /**
@@ -895,7 +926,8 @@ export function offeredImageStyleIds(): string[] {
  * code style so a post is only ever stored with a style we can draw.
  */
 export function clampImageStyle(raw: unknown): string {
-  const id = canonicalId(raw as string) ?? DEFAULT_IMAGE_CATEGORY;
+  const found = canonicalId(raw as string) ?? DEFAULT_IMAGE_CATEGORY;
+  const id = getImageCategory(found).userPhoto ? DEFAULT_IMAGE_CATEGORY : found;
   if (!isAiImageRouteEnabled() && CODE_STYLE_FOR[id]) return CODE_STYLE_FOR[id];
   if (!isBrowserRenderEnabled() && SATORI_STYLE_FOR[id]) return SATORI_STYLE_FOR[id];
   return id;
