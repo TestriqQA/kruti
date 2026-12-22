@@ -5,10 +5,11 @@ import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { notPublishingNow } from "@/lib/publish-lock";
+import { localTimeToUTC, toZonedDayKey } from "@/lib/timezone";
 
 // POST /api/content/bulk
 // Body: { action: "schedule-time" | "status" | "delete", postIds: string[], time?: string, status?: string }
-// "schedule-time": time = "HH:MM", keeps each post's existing date, updates time only
+// "schedule-time": time = "HH:MM" in the USER's timezone; keeps each post's local date, updates time only
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
       id: { in: postIds },
       plan: { userId: session.user.id },
     },
-    select: { id: true, scheduledAt: true },
+    select: { id: true, scheduledAt: true, postedToLinkedIn: true },
   });
 
   if (posts.length !== postIds.length) {
@@ -74,34 +75,47 @@ export async function POST(req: NextRequest) {
 
   switch (action) {
     case "schedule-time": {
-      if (!time || !/^\d{1,2}:\d{2}$/.test(time)) {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(time ?? "");
+      if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) {
         return NextResponse.json({ error: "time is required (format HH:MM)" }, { status: 400 });
       }
-      const [hours, minutes] = time.split(":").map(Number);
+      const hhmm = `${m[1].padStart(2, "0")}:${m[2]}`;
 
-      // Update each post individually to preserve its existing date. A post a
-      // publish is holding right now is skipped (lib/publish-lock.ts).
+      // The time is the user's wall-clock time. The server runs in UTC, so
+      // setHours() on a server Date stored 09:00 IST as 09:00 UTC (14:30 IST)
+      // and could move a post to the previous day. Each post keeps its day as
+      // the USER sees it; a post with no date goes to tomorrow, theirs.
+      const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { timezone: true } });
+      const tz = user?.timezone || "Asia/Kolkata";
+      const now = Date.now();
+      const tomorrow = toZonedDayKey(new Date(now + 24 * 60 * 60 * 1000), tz);
+      // Already on LinkedIn: never re-armed, and reported as such.
+      const onLinkedIn = posts.filter((p) => p.postedToLinkedIn).length;
+      const planned = posts.filter((p) => !p.postedToLinkedIn).map((p) => {
+        const day = p.scheduledAt ? toZonedDayKey(p.scheduledAt, tz) : tomorrow;
+        return { id: p.id, at: localTimeToUTC(day, hhmm, tz) };
+      });
+      // A time already gone on that day is left alone rather than armed: the
+      // auto-post cron would publish it at once, which is not what was asked.
+      const future = planned.filter((p) => p.at.getTime() > now);
+
+      // A post a publish is holding right now is skipped (lib/publish-lock.ts),
+      // and so is one already on LinkedIn.
       const results = await prisma.$transaction(
-        posts.map((p) => {
-          let newScheduledAt: Date;
-          if (p.scheduledAt) {
-            // Keep existing date, update time
-            newScheduledAt = new Date(p.scheduledAt);
-          } else {
-            // No existing date - use tomorrow
-            newScheduledAt = new Date();
-            newScheduledAt.setDate(newScheduledAt.getDate() + 1);
-          }
-          newScheduledAt.setHours(hours, minutes, 0, 0);
-          return prisma.post.updateMany({
-            where: { id: p.id, ...notPublishingNow() },
+        future.map((p) =>
+          prisma.post.updateMany({
+            where: { id: p.id, postedToLinkedIn: false, ...notPublishingNow() },
             // Re-arming starts the post fresh - see the PATCH route (postError / retry backoff).
-            data: { scheduledAt: newScheduledAt, status: "ready", postError: null },
-          });
-        })
+            data: { scheduledAt: p.at, status: "ready", postError: null },
+          })
+        )
       );
       const updated = results.reduce((n, r) => n + r.count, 0);
-      return NextResponse.json({ updated, skippedPublishing: posts.length - updated });
+      return NextResponse.json({
+        updated,
+        skippedPublishing: future.length - updated + onLinkedIn,
+        skippedPast: planned.length - future.length,
+      });
     }
 
     case "status": {
