@@ -1,6 +1,7 @@
 import { COMPANY, companyNameWithConstitution } from "@/lib/company";
 import Link from "next/link";
 import SignInButton from "@/components/SignInButton";
+import { CookieSettingsButton } from "@/components/AnalyticsConsent";
 
 const PRODUCT_LINKS = [
   { href: "/#how", label: "How it works" },
@@ -23,7 +24,15 @@ const LEGAL_LINKS = [
   { href: "/disclaimer", label: "Disclaimer" },
 ];
 
-function FooterColumn({ title, links }: { title: string; links: { href: string; label: string }[] }) {
+function FooterColumn({
+  title,
+  links,
+  extra,
+}: {
+  title: string;
+  links: { href: string; label: string }[];
+  extra?: React.ReactNode;
+}) {
   return (
     <div>
       <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">{title}</h3>
@@ -38,6 +47,7 @@ function FooterColumn({ title, links }: { title: string; links: { href: string; 
             </Link>
           </li>
         ))}
+        {extra && <li>{extra}</li>}
       </ul>
     </div>
   );
@@ -90,7 +100,13 @@ export default function Footer({ reviewLogin = false }: { reviewLogin?: boolean 
               </li>
             </ul>
           </div>
-          <FooterColumn title="Legal" links={LEGAL_LINKS} />
+          <FooterColumn
+            title="Legal"
+            links={LEGAL_LINKS}
+            extra={
+              <CookieSettingsButton className="text-sm text-gray-600 transition-colors hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400" />
+            }
+          />
         </div>
 
         {/* Who operates the service, site-wide. Reads from lib/company.ts so it

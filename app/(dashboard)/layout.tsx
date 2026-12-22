@@ -3,6 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Sidebar from "@/components/Sidebar";
 import Link from "next/link";
+import { CookieSettingsButton } from "@/components/AnalyticsConsent";
 import { getSubscriptionState } from "@/lib/subscription-check";
 import { prisma } from "@/lib/prisma";
 import { replyCutoff } from "@/lib/support";
@@ -135,6 +136,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
               <Link href="/terms" className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Terms</Link>
               <Link href="/refund" className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Refunds</Link>
               <Link href="/cookies" className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Cookies</Link>
+              <CookieSettingsButton className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors" />
             </nav>
           </footer>
         </main>

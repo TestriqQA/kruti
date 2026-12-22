@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, Plus_Jakarta_Sans } from "next/font/google";
-import Script from "next/script";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
+import { AnalyticsConsent } from "@/components/AnalyticsConsent";
 import { cn } from "@/lib/utils";
 import { SITE_URL, OG_IMAGE_PATH, absoluteUrl } from "@/lib/site-url";
 
@@ -66,20 +66,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning className="scroll-smooth">
-      <head>
-        <Script async src="https://www.googletagmanager.com/gtag/js?id=G-S7N11CZFK4" strategy="afterInteractive" />
-        <Script id="google-analytics" strategy="afterInteractive">
-          {`
-            window.dataLayer = window.dataLayer || [];
-            function gtag(){dataLayer.push(arguments);}
-            gtag('js', new Date());
-
-            gtag('config', 'G-S7N11CZFK4');
-          `}
-        </Script>
-      </head>
       <body className={cn(inter.className, inter.variable, display.variable, "bg-white dark:bg-gray-950 text-gray-900 dark:text-gray-100")}>
         <Providers>{children}</Providers>
+        {/* Google Analytics loads only after the visitor allows it here. */}
+        <AnalyticsConsent />
       </body>
     </html>
   );
