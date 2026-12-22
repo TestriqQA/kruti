@@ -685,12 +685,13 @@ export default function PostEditorClient({
     if (!(await handleRegenerate())) {
       // The text was not rewritten in the new mode, so the switch would claim
       // something untrue: put the mode back the way it was.
-      setHumanMode(!next);
-      await fetch(`/api/content/${post.id}`, {
+      const restored = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ humanModeOverride: !next }),
-      }).catch(() => {});
+      }).then((r) => r.ok, () => false);
+      // Show what the post really holds: the new mode stays if it could not be put back.
+      if (restored) setHumanMode(!next);
     }
   }
 
