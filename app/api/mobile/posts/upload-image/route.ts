@@ -95,6 +95,9 @@ export async function POST(req: NextRequest) {
       data: {
         imageUrl: blob.url,
         imageHistory: appendImageHistory(post.imageHistory, [blob.url]),
+        // Replaces a carousel too, as the web upload does: a carousel is
+        // published ahead of a single image.
+        carouselImages: null,
         documentUrl: null,
         documentName: null,
       },

@@ -489,6 +489,8 @@ export default function PostEditorClient({
     if (lastSingleImage.imageUrl) {
       setImageUrl(lastSingleImage.imageUrl);
       pushGeneration([lastSingleImage.imageUrl]);
+      // The server cleared the carousel with this save; so does the preview.
+      setCarouselImages([]);
       setDocumentUrl(null);
       setDocumentName(null);
     }
@@ -682,6 +684,7 @@ export default function PostEditorClient({
       if (res.ok && data.imageUrl) {
         setImageUrl(data.imageUrl);
         pushGeneration([data.imageUrl]);
+        setCarouselImages([]);
         setDocumentUrl(null);
         setDocumentName(null);
         toast("Image uploaded", "success");
