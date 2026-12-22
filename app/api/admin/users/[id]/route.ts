@@ -1,4 +1,5 @@
 import { eraseUserCompletely } from "@/lib/account-deletion";
+import { SubscriptionCancelError } from "@/lib/billing";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
@@ -71,8 +72,18 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   }
 
   if (mode === "full") {
-    const result = await eraseUserCompletely(params.id);
-    return NextResponse.json({ success: true, mode, ...result });
+    try {
+      const result = await eraseUserCompletely(params.id);
+      return NextResponse.json({ success: true, mode, ...result });
+    } catch (err) {
+      if (err instanceof SubscriptionCancelError) {
+        return NextResponse.json(
+          { error: "Razorpay did not cancel this user's subscription, so nothing was deleted. Cancel it in the Razorpay dashboard, then try again." },
+          { status: 502 }
+        );
+      }
+      throw err;
+    }
   }
 
   // Content only - the account, subscription and credentials deliberately remain.
