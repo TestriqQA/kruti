@@ -10,7 +10,7 @@ import { checkActiveSubscription } from "@/lib/subscription-check";
 import { assessProfile, profileGapMessage } from "@/lib/profile-completeness";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { formatPostBody, cleanGeneratedTitle } from "@/lib/format";
-import { offeredImageStyleIds, imageStyleTaxonomyBlock, clampImageStyle } from "@/lib/image-categories";
+import { offeredImageStyleIds, imageStyleTaxonomyBlock, clampImageStyle, ensureOneModelStyle, modelStyleRequirement } from "@/lib/image-categories";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
 import { promptField } from "@/lib/preview-tools";
@@ -283,7 +283,7 @@ export async function runPostsGeneration(
     allowedTypes,
     researchBrief,
     selectedStyles,
-    imageStyleTaxonomyBlock(),
+    [imageStyleTaxonomyBlock(), modelStyleRequirement(postCount)].filter(Boolean).join("\n\n"),
     offeredImageStyleIds().join("|"),
     postsInPlan
   );
@@ -412,6 +412,8 @@ export async function runPostsGeneration(
   }
 
   send({ type: "save", status: "start", total: posts.length });
+  // One AI-drawn image per batch, even when the model picked none.
+  const imageStyles = ensureOneModelStyle(posts.map((p) => clampImageStyle(p.imageStyle)));
   const createdPosts = [];
   // The allowance for every planned post is already claimed, so whatever this
   // loop fails to create is handed back in the finally - including when an
@@ -435,7 +437,7 @@ export async function runPostsGeneration(
         // The actual selected style this post was written in (drives the UI badge);
         // falls back to null for safety so the badge shows the post type.
         style: styleAssignment[idx] ?? null,
-        imageStyle: clampImageStyle(post.imageStyle),
+        imageStyle: imageStyles[idx],
         imagePrompt: post.imagePrompt,
         weekNumber: 1,
         scheduledAt,
