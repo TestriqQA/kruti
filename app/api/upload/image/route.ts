@@ -61,6 +61,9 @@ export async function POST(req: NextRequest) {
       data: {
         imageUrl: blob.url,
         imageHistory: appendImageHistory(post.imageHistory, [blob.url]),
+        // The upload replaces a carousel too: a carousel is published ahead of
+        // a single image, so leaving it would post the old deck.
+        carouselImages: null,
         documentUrl: null,
         documentName: null,
       },
