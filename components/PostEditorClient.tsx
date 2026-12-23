@@ -43,7 +43,7 @@ import { useAutoSave } from "@/hooks/useAutoSave";
 import { useSession } from "next-auth/react";
 import { formatInTimeZone } from "date-fns-tz";
 import { fromZonedTime } from "date-fns-tz";
-import { WATERMARK_TEXT } from "@/lib/subscription-check";
+import { assemblePostText, LINKEDIN_TEXT_LIMIT, WATERMARK_TEXT } from "@/lib/post-text";
 import { parseImageHistory } from "@/lib/image-history";
 import { raiseProfileGate } from "@/lib/profile-gate";
 import {
@@ -280,7 +280,10 @@ export default function PostEditorClient({
   const [posting, setPosting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [postResult, setPostResult] = useState<{ success: boolean; error?: string } | null>(null);
+  // unknown: the request may or may not have reached LinkedIn (dropped
+  // connection, a proxy error page). Shown as a warning, never as a failure:
+  // "Failed" invites a retry, and a retry could post it twice.
+  const [postResult, setPostResult] = useState<{ success: boolean; error?: string; unknown?: boolean } | null>(null);
   /**
    * Why the last save was refused, when it was.
    *
@@ -327,8 +330,11 @@ export default function PostEditorClient({
     return d.getDay() === 0 || d.getDay() === 6;
   })();
 
-  const charCount = body.length;
-  const charLimit = 3000;
+  // What LinkedIn counts: the whole text the publish sends (lib/post-text.ts),
+  // not the body alone - the hook, hashtags, signature and watermark go too.
+  const charCount = assemblePostText({ title, body, hashtags, signature, watermark: showWatermark }).length;
+  const charLimit = LINKEDIN_TEXT_LIMIT;
+  const overLimit = charCount > charLimit;
 
   async function handleSave() {
     await savePost();
@@ -345,6 +351,9 @@ export default function PostEditorClient({
   async function savePost(forPublish = false): Promise<boolean> {
     cancelAutoSave(); // Prevent race with auto-save
     setSaving(true);
+    // What this save sends, for markSaved: keystrokes typed while it is in
+    // flight are not in it, and must still be autosaved.
+    const sent = { title, body, customSignature: signature === (postSignature || "") ? null : signature };
     try {
       // Combine date + time, convert from user's timezone to UTC
       let scheduledAt: string | null = null;
@@ -379,7 +388,7 @@ export default function PostEditorClient({
       }
 
       setSaveError(null);
-      markSaved(); // Update auto-save's last-saved baseline
+      markSaved(sent); // Update auto-save's last-saved baseline
       setSaved(true);
       toast("Post saved successfully", "success");
       setTimeout(() => setSaved(false), 2000);
@@ -606,13 +615,8 @@ export default function PostEditorClient({
   }
 
   function handleCopy() {
-    let fullText = `${body}\n\n${hashtags.map((h) => `#${h}`).join(" ")}`;
-    if (signature.trim()) {
-      fullText += `\n\n${signature.trim()}`;
-    }
-    if (showWatermark) {
-      fullText += `\n\n${WATERMARK_TEXT}`;
-    }
+    // The same text a publish sends, and the counter counts (lib/post-text.ts).
+    const fullText = assemblePostText({ title, body, hashtags, signature, watermark: showWatermark });
     navigator.clipboard.writeText(fullText);
     setCopied(true);
     toast("Copied to clipboard", "success");
@@ -622,6 +626,7 @@ export default function PostEditorClient({
   function getPublishChecklist() {
     return [
       { label: "Post body has content", passed: body.trim().length > 20 },
+      { label: `Within LinkedIn's ${charLimit.toLocaleString("en-IN")} characters (${charCount.toLocaleString("en-IN")} now)`, passed: !overLimit },
       { label: "Image attached", passed: !!imageUrl, optional: true },
       { label: "Hashtags added", passed: hashtags.length > 0, optional: true },
       { label: "Schedule date set", passed: !!scheduledDate, optional: true },
@@ -645,8 +650,15 @@ export default function PostEditorClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ postId: post.id }),
       });
-      const data = await res.json();
-      if (data.success) {
+      // A proxy error page during a deploy is not JSON: read it as an unknown outcome.
+      const data = await res.json().catch(() => null);
+      if (!data) {
+        // We cannot tell whether LinkedIn took the post. Never say it failed:
+        // a retry could post it twice. Reload what the server recorded.
+        setPostResult({ success: false, unknown: true });
+        toast("We could not confirm whether the post went out. Check LinkedIn before trying again.", "error");
+        router.refresh();
+      } else if (data.success) {
         setPostResult({ success: true });
         setStatus("published");
         toast("Successfully posted to LinkedIn!", "success");
@@ -661,8 +673,15 @@ export default function PostEditorClient({
         router.refresh();
       } else {
         setPostResult({ success: false, error: data.error });
-        toast(`Failed to post: ${data.error}`, "error");
+        toast(`Failed to post: ${data.error || "LinkedIn did not accept the post."}`, "error");
       }
+    } catch {
+      // The connection dropped after the request left: LinkedIn may have the
+      // post. The spinner used to stop with no message at all, and the user
+      // clicked again.
+      setPostResult({ success: false, unknown: true });
+      toast("Connection lost while posting. Check LinkedIn before trying again - the post may already be there.", "error");
+      router.refresh();
     } finally {
       setPosting(false);
     }
@@ -1304,16 +1323,18 @@ export default function PostEditorClient({
       )}
 
       {postResult && (
-        <div className={cn("rounded-control p-4 flex items-start gap-3", postResult.success ? "bg-ok-tint border border-ok/30" : "bg-bad-tint border border-bad/30")}>
+        <div className={cn("rounded-control p-4 flex items-start gap-3", postResult.success ? "bg-ok-tint border border-ok/30" : postResult.unknown ? "bg-warn-tint border border-warn/30" : "bg-bad-tint border border-bad/30")}>
           {postResult.success ? (
             <CheckCircle className="w-5 h-5 text-ok flex-shrink-0" />
           ) : (
-            <AlertCircle className="w-5 h-5 text-bad flex-shrink-0" />
+            <AlertCircle className={cn("w-5 h-5 flex-shrink-0", postResult.unknown ? "text-warn" : "text-bad")} />
           )}
-          <p className={cn("min-w-0 break-words text-sm", postResult.success ? "text-ok" : "text-bad")}>
+          <p className={cn("min-w-0 break-words text-sm", postResult.success ? "text-ok" : postResult.unknown ? "text-warn" : "text-bad")}>
             {postResult.success
               ? "Successfully posted to LinkedIn!"
-              : `Failed to post: ${postResult.error}`}
+              : postResult.unknown
+                ? "We could not confirm whether this post went out. Check your LinkedIn profile before posting it again, then reload this page."
+                : `Failed to post: ${postResult.error}`}
           </p>
         </div>
       )}
@@ -1365,8 +1386,11 @@ export default function PostEditorClient({
               <label className="text-xs font-semibold text-text-2 uppercase tracking-wide">
                 Post Body
               </label>
-              <span className={cn("text-xs", charCount > charLimit * 0.9 ? "text-orange-500" : "text-text-3")}>
-                {charCount} / {charLimit}
+              <span
+                title="Everything LinkedIn receives: hook, body, hashtags, signature and any watermark"
+                className={cn("text-xs", overLimit ? "font-semibold text-bad" : charCount > charLimit * 0.9 ? "text-orange-500" : "text-text-3")}
+              >
+                {charCount} / {charLimit} with hook, hashtags &amp; signature
               </span>
             </div>
             <textarea
@@ -2188,6 +2212,11 @@ export default function PostEditorClient({
             {!getPublishChecklist()[0].passed && (
               <p className="text-xs text-bad">Post body must have at least 20 characters to publish.</p>
             )}
+            {overLimit && (
+              <p className="text-xs text-bad">
+                LinkedIn would refuse this post. Shorten it by {(charCount - charLimit).toLocaleString("en-IN")} characters.
+              </p>
+            )}
             <p className="text-xs text-center text-text-3 flex items-center justify-center gap-1">
               <svg className="w-3.5 h-3.5 text-ok flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" /></svg>
               Posted via LinkedIn&apos;s official API - safe &amp; compliant
@@ -2201,7 +2230,7 @@ export default function PostEditorClient({
               </button>
               <button
                 onClick={handlePostToLinkedIn}
-                disabled={!getPublishChecklist()[0].passed}
+                disabled={!getPublishChecklist().every((item) => item.optional || item.passed)}
                 className="flex-1 py-2.5 bg-brand text-white rounded-control text-sm font-medium hover:bg-brand-hover transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">

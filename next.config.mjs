@@ -64,6 +64,14 @@ const nextConfig = {
   experimental: {
     instrumentationHook: true,
     /**
+     * Dynamic pages are fetched fresh on every visit instead of reused from the
+     * browser's router cache for 30 seconds (the Next 14 default; Next 15 made 0
+     * the default). The post editor saves edits on the way out (useAutoSave),
+     * and coming back within 30 seconds showed the text from before that save -
+     * the next keystroke then autosaved the old text over the saved edit.
+     */
+    staleTimes: { dynamic: 0 },
+    /**
      * The code-rendered post images (lib/render-card.tsx) read their font files
      * from disk at request time. Next's tracer cannot see a runtime
      * `fs.readFileSync(path.join(process.cwd(), ...))`, so without this the

@@ -81,6 +81,7 @@ const POSITIONING_OPTIONS = [
 ];
 
 import ChipMultiSelect from "@/components/ChipMultiSelect";
+import { useToast } from "@/components/Toast";
 
 const CONTENT_GOALS = [
   "Lead Generation", "Network Building", "Brand Awareness",
@@ -145,6 +146,7 @@ function FieldNote({
 }
 
 export default function SettingsClient({ user }: { user: User | null }) {
+  const { toast } = useToast();
   const router = useRouter();
 
   // Basic profile
@@ -325,17 +327,36 @@ export default function SettingsClient({ user }: { user: User | null }) {
     }
   }
 
+  // A refused cancel used to stop the spinner and nothing else: the dialog
+  // stayed open with no message, and a user could take it as done and be
+  // charged next month. Both outcomes are said out loud now.
   async function handleCancelSubscription() {
     setCancelLoading(true);
     try {
       const res = await fetch("/api/subscription/cancel", { method: "POST" });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         setShowCancelConfirm(false);
+        // A date only when it is still ahead: in the grace days after a missed
+        // renewal it is already past, and a failed renewal is cancelled at once.
+        const endAt = sub?.currentPeriodEnd ? new Date(sub.currentPeriodEnd) : null;
+        const end = endAt && endAt > new Date() && sub?.status === "active" ? endAt.toLocaleDateString() : null;
+        toast(
+          end
+            ? `Subscription cancelled. You keep access until ${end}, and you will not be charged again.`
+            : "Subscription cancelled. You will not be charged again.",
+          "success"
+        );
         router.refresh();
+      } else {
+        toast(
+          data.error ||
+            "We could not cancel your subscription, so it is still active. Please try again, or contact support if it keeps failing.",
+          "error"
+        );
       }
-    } catch (err) {
-      console.error("Cancel error:", err);
+    } catch {
+      toast("Could not reach the server, so nothing was cancelled. Please check your connection and try again.", "error");
     } finally {
       setCancelLoading(false);
     }

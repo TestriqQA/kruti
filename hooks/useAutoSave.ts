@@ -25,6 +25,12 @@ export function useAutoSave({
   const mountedRef = useRef(false);
   const lastSavedRef = useRef({ title, body, customSignature });
   const isDirtyRef = useRef(false);
+  // The values on screen now, for the save on leaving (see the unmount effect).
+  const latestRef = useRef({ title, body, customSignature, isPublished });
+  // The autosave request in flight, so the save on leaving goes after it and
+  // an older text cannot land last.
+  const pendingRef = useRef<Promise<unknown> | null>(null);
+  latestRef.current = { title, body, customSignature, isPublished };
 
   const isDirty =
     title !== lastSavedRef.current.title || 
@@ -42,12 +48,25 @@ export function useAutoSave({
     }
   }, []);
 
-  // Mark content as saved (called after manual save succeeds)
-  const markSaved = useCallback(() => {
-    lastSavedRef.current = { title, body, customSignature };
-    cancelAutoSave();
-    setStatus("idle");
-  }, [title, body, customSignature, cancelAutoSave]);
+  /**
+   * Mark content as saved (called after a manual save succeeds), with the
+   * values that save SENT. Marking the values on screen instead counted
+   * keystrokes typed while the save was in flight as saved, and cancelled the
+   * autosave that would have sent them.
+   */
+  const markSaved = useCallback(
+    (sent?: { title: string; body: string; customSignature: string | null }) => {
+      lastSavedRef.current = sent ?? { title, body, customSignature };
+      const l = latestRef.current;
+      const changedSince =
+        l.title !== lastSavedRef.current.title ||
+        l.body !== lastSavedRef.current.body ||
+        l.customSignature !== lastSavedRef.current.customSignature;
+      if (!changedSince) cancelAutoSave();
+      setStatus("idle");
+    },
+    [title, body, customSignature, cancelAutoSave]
+  );
 
   // Perform the auto-save
   const doAutoSave = useCallback(
@@ -62,7 +81,7 @@ export function useAutoSave({
       savingRef.current = true;
       setStatus("saving");
       try {
-        const res = await fetch(`/api/content/${postId}`, {
+        const request = fetch(`/api/content/${postId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ 
@@ -71,6 +90,8 @@ export function useAutoSave({
             customSignature: currentSignature 
           }),
         });
+        pendingRef.current = request.catch(() => null);
+        const res = await request;
 
         if (res.ok) {
           lastSavedRef.current = { title: currentTitle, body: currentBody, customSignature: currentSignature };
@@ -126,10 +147,28 @@ export function useAutoSave({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, []);
 
-  // Cleanup on unmount
+  // Leaving the editor inside the 3-second wait (All posts, the previous/next
+  // arrows, the sidebar) unmounts it, and the pending save was simply
+  // cancelled: the last edit was lost with no warning, because beforeunload
+  // does not fire on in-app navigation. Send it on the way out instead.
+  // keepalive lets the request finish after the page has moved on.
   useEffect(() => {
-    return () => cancelAutoSave();
-  }, [cancelAutoSave]);
+    return () => {
+      cancelAutoSave();
+      const l = latestRef.current;
+      const saved = lastSavedRef.current;
+      if (l.isPublished) return;
+      if (l.title === saved.title && l.body === saved.body && l.customSignature === saved.customSignature) return;
+      const send = () =>
+        fetch(`/api/content/${postId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: l.title, body: l.body, customSignature: l.customSignature }),
+          keepalive: true,
+        }).catch(() => {});
+      (pendingRef.current ?? Promise.resolve()).then(send, send);
+    };
+  }, [cancelAutoSave, postId]);
 
   return { status, isDirty, cancelAutoSave, markSaved };
 }
