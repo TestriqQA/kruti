@@ -5,6 +5,13 @@ import { CreditCard, Clock, AlertTriangle, XCircle, Filter, Plus } from "lucide-
 import Avatar from "@/components/Avatar";
 import { cn } from "@/lib/utils";
 import { displaySubscriptionStatus } from "@/lib/entitlement";
+import { useToast } from "@/components/Toast";
+
+/** Same rule as the API: a paid status, or a live Razorpay subscription behind the row. */
+function isPaidRow(sub: { status: string; razorpaySubscriptionId: string | null }): boolean {
+  if (sub.status === "active" || sub.status === "cancel_pending") return true;
+  return !!sub.razorpaySubscriptionId?.startsWith("sub_") && sub.status !== "canceled";
+}
 
 // Admin sees the stored status (it is what the webhook wrote and what the
 // status actions change) plus an "expired" tag when the gate's rule says the
@@ -58,6 +65,7 @@ export default function AdminSubscriptionsClient({
   const [activeTab, setActiveTab] = useState("all");
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const { toast } = useToast();
 
   const fetchSubs = useCallback(async (status?: string) => {
     setLoading(true);
@@ -78,38 +86,43 @@ export default function AdminSubscriptionsClient({
     fetchSubs(tab);
   }
 
-  async function handleStatusChange(subId: string, newStatus: string) {
-    const confirmed = window.confirm(`Change subscription status to "${newStatus}"?`);
-    if (!confirmed) return;
+  /** One PATCH, with the server's answer shown: a refusal used to look like success. */
+  async function patchSubscription(subId: string, body: object, done: string) {
     setActionLoading(subId);
     try {
-      await fetch(`/api/admin/subscriptions/${subId}`, {
+      const res = await fetch(`/api/admin/subscriptions/${subId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify(body),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || `The change was refused (HTTP ${res.status}). Nothing was changed.`, "error");
+        return;
+      }
+      toast(done, "success");
       fetchSubs(activeTab);
-    } catch (err) {
-      console.error("Status change failed:", err);
+    } catch {
+      toast("Could not reach the server. Nothing was changed.", "error");
     } finally {
       setActionLoading(null);
     }
   }
 
-  async function handleExtendTrial(subId: string, days: number) {
-    setActionLoading(subId);
-    try {
-      await fetch(`/api/admin/subscriptions/${subId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ extendTrial: days }),
-      });
-      fetchSubs(activeTab);
-    } catch (err) {
-      console.error("Extend trial failed:", err);
-    } finally {
-      setActionLoading(null);
-    }
+  async function handleStatusChange(sub: SubscriptionRow, newStatus: string) {
+    const who = sub.user.email || sub.user.name || "this user";
+    const message =
+      newStatus === "canceled"
+        ? `Cancel the subscription of ${who}?\n\nThey lose access at once.${sub.razorpaySubscriptionId?.startsWith("sub_") ? " Their Razorpay subscription is cancelled first, so the card is not charged again." : ""}`
+        : `Set the subscription of ${who} to "${newStatus}"?`;
+    if (!window.confirm(message)) return;
+    await patchSubscription(sub.id, { status: newStatus }, `Subscription set to ${newStatus}`);
+  }
+
+  async function handleExtendTrial(sub: SubscriptionRow, days: number) {
+    const who = sub.user.email || sub.user.name || "this user";
+    if (!window.confirm(`Give ${who} ${days} more trial days?`)) return;
+    await patchSubscription(sub.id, { extendTrial: days }, `Trial extended by ${days} days`);
   }
 
   const totalSubs = Object.values(statusCounts).reduce((a, b) => a + b, 0);
@@ -249,7 +262,7 @@ export default function AdminSubscriptionsClient({
                         {/* Status change buttons */}
                         {sub.status !== "active" && (
                           <button
-                            onClick={() => handleStatusChange(sub.id, "active")}
+                            onClick={() => handleStatusChange(sub, "active")}
                             disabled={actionLoading === sub.id}
                             className="px-2 py-1 text-xs bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-100 dark:hover:bg-green-900/30 transition-colors disabled:opacity-50"
                           >
@@ -258,14 +271,15 @@ export default function AdminSubscriptionsClient({
                         )}
                         {sub.status !== "canceled" && (
                           <button
-                            onClick={() => handleStatusChange(sub.id, "canceled")}
+                            onClick={() => handleStatusChange(sub, "canceled")}
                             disabled={actionLoading === sub.id}
                             className="px-2 py-1 text-xs bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-400 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
                           >
                             Cancel
                           </button>
                         )}
-                        {/* Extend trial dropdown */}
+                        {/* Extend trial dropdown: not on a paying row (see isPaidRow) */}
+                        {!isPaidRow(sub) && (
                         <div className="relative group">
                           <button
                             disabled={actionLoading === sub.id}
@@ -277,7 +291,7 @@ export default function AdminSubscriptionsClient({
                             {[7, 14, 30].map((days) => (
                               <button
                                 key={days}
-                                onClick={() => handleExtendTrial(sub.id, days)}
+                                onClick={() => handleExtendTrial(sub, days)}
                                 className="block w-full px-4 py-2 text-xs text-left hover:bg-gray-50 dark:hover:bg-gray-800 dark:text-gray-300"
                               >
                                 +{days} days
@@ -285,6 +299,7 @@ export default function AdminSubscriptionsClient({
                             ))}
                           </div>
                         </div>
+                        )}
                       </div>
                     </td>
                   </tr>
