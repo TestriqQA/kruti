@@ -3,6 +3,7 @@ import { IMAGE_SIZE, type RenderedNode } from "@/lib/render-card";
 import type { ImageTheme } from "@/lib/image-themes";
 import type { ImageSpec } from "@/lib/image-spec";
 import { recognizeText, type OcrWord } from "@/lib/ocr";
+import { readImageTexts } from "@/lib/gemini";
 import type { BrowserTextBox } from "@/lib/render/browser-client";
 
 /**
@@ -88,6 +89,12 @@ const OCR_TIMEOUT_MS = 8000;
  * about 0.3s more.
  */
 const OCR_FIRST_MAX_SIDE = 1400;
+/** Longest the scene-label read may take; past it the image is delivered on the OCR verdict. */
+export const LABEL_CHECK_MS = 6000;
+/** Below this there is no point starting the call (it takes 1-2s). */
+const LABEL_CHECK_MIN_MS = 2500;
+/** The picture sent for the scene-label read: enough for small hand-lettering, ~1.2k tokens. */
+const LABEL_CHECK_MAX_SIDE = 1280;
 /**
  * Further reads, in order, and ONLY while the words read so far would fail the
  * image - a clean image is read once. White-only covers white type over a photo
@@ -603,7 +610,7 @@ function dedupeIssues(list: string[]): string[] {
 export async function verifyModelImage(
   buffer: Buffer,
   spec: ImageSpec,
-  opts: { timeoutMs?: number } = {}
+  opts: { timeoutMs?: number; labelCheckMs?: number } = {}
 ): Promise<ModelVerifyResult> {
   const issues: string[] = [];
 
@@ -691,7 +698,47 @@ export async function verifyModelImage(
     read = read.concat(tokenize(more.text));
     missing = missingWords(mustRead, headlineKey, read);
   }
-  return { status: missing.length > 0 ? "fail" : "pass", issues: missing };
+  if (missing.length > 0) return { status: "fail", issues: missing };
+
+  // ── 5. Labels and pills written more than once. Tesseract reads none of the
+  // hand-lettering inside a sketch, so "Three bets" in three boxes passed
+  // everything above (live image, 22 Dec 2026). ──
+  const repeats = await repeatedSceneText(buffer, spec, opts.labelCheckMs ?? LABEL_CHECK_MS);
+  return repeats.length > 0 ? { status: "fail", issues: repeats } : { status: "pass", issues: [] };
+}
+
+/**
+ * Labels and chips the image carries in more places than once, read by the
+ * text model (readImageTexts). Only an exact repeat of a string the spec asked
+ * for fails: the reading is not used to judge spelling or extra words, which
+ * stay with OCR. No reading (off, no time, API error) is no finding - this
+ * check never blocks an image on its own failure.
+ * IMAGE_LABEL_CHECK=off|0|false turns it off.
+ */
+async function repeatedSceneText(buffer: Buffer, spec: ImageSpec, budgetMs: number): Promise<string[]> {
+  const flag = (process.env.IMAGE_LABEL_CHECK ?? "").trim().toLowerCase();
+  if (flag === "off" || flag === "0" || flag === "false") return [];
+  const targets = Array.from(new Set([...(spec.labels ?? []), ...(spec.chips ?? [])].map((s) => s.trim()).filter(Boolean)));
+  if (targets.length === 0 || budgetMs < LABEL_CHECK_MIN_MS) return [];
+  const started = Date.now();
+  try {
+    const jpeg = await sharp(buffer).resize(LABEL_CHECK_MAX_SIDE, LABEL_CHECK_MAX_SIDE, { fit: "inside" }).jpeg({ quality: 85 }).toBuffer();
+    const readings = await readImageTexts(jpeg, { timeoutMs: Math.min(LABEL_CHECK_MS, budgetMs) });
+    const seen = new Map<string, number>();
+    for (const r of readings) {
+      const key = normalizeText(r.text);
+      seen.set(key, (seen.get(key) ?? 0) + r.count);
+    }
+    const issues = targets
+      .filter((t) => (seen.get(normalizeText(t)) ?? 0) > 1)
+      // No count in the note: the reading is sure of "more than once", not of how many.
+      .map((t) => `"${t}" is written more than once - it names ONE element: draw that element once and letter it once`);
+    console.log(`[ImageVerify] label read: ${Date.now() - started}ms, ${readings.length} strings, ${issues.length} repeated`);
+    return issues;
+  } catch (err) {
+    console.warn(`[ImageVerify] label read skipped after ${Date.now() - started}ms: ${(err as Error).message}`);
+    return [];
+  }
 }
 
 /**

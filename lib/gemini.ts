@@ -150,6 +150,59 @@ export async function generateGroundedText(prompt: string, limits: CallLimits = 
 // Deliberately NOT TEXT_MODEL.
 export const BRIEF_MODEL = "gemini-4-hydrogen";
 
+/** One distinct string seen in an image, and in how many separate places. */
+export interface ImageTextReading {
+  text: string;
+  count: number;
+}
+
+const IMAGE_TEXT_SCHEMA = {
+  type: "object",
+  properties: {
+    texts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { text: { type: "string" }, count: { type: "integer" } },
+        required: ["text", "count"],
+      },
+    },
+  },
+  required: ["texts"],
+};
+
+/**
+ * Every readable string in an image, as TEXT_MODEL sees it. Exists for what
+ * Tesseract cannot read: hand-lettering and labels drawn inside a scene. On
+ * seven real 4K images (23 Dec 2026) it read all of them in under 2s for
+ * ~1.2k input tokens, where OCR read none of a notebook sketch's labels.
+ * Throws on API error or abort; the caller treats that as "no reading".
+ */
+export async function readImageTexts(jpeg: Buffer, limits: CallLimits = {}): Promise<ImageTextReading[]> {
+  const abortSignal = limitSignal(limits);
+  if (abortSignal?.aborted) throw new Error("Image text read aborted before start");
+  const response = await getGenAIClient().models.generateContent({
+    model: TEXT_MODEL,
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: "image/jpeg", data: jpeg.toString("base64") } },
+          {
+            text: "List every piece of readable text in this image: printed type, handwriting, labels inside boxes or on notes, text on screens and signs. One entry per distinct string, with `count` = how many separate places it is written. Transcribe exactly what is written, including misspellings. Ignore illegible scribbles and texture that only imitates writing.",
+          },
+        ],
+      },
+    ],
+    config: { responseMimeType: "application/json", responseJsonSchema: IMAGE_TEXT_SCHEMA, abortSignal },
+  });
+  const data = parseJSON<{ texts?: unknown }>((response.text ?? "").trim());
+  const list = Array.isArray(data?.texts) ? data.texts : [];
+  return list
+    .map((x) => ({ text: String((x as ImageTextReading)?.text ?? ""), count: Math.max(1, Math.round(Number((x as ImageTextReading)?.count) || 1)) }))
+    .filter((x) => x.text.trim());
+}
+
 export interface StructuredJsonUsage {
   input: number;
   output: number;

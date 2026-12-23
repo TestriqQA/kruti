@@ -15,7 +15,7 @@ import {
   toSatoriSlide,
   type ImageSpec,
 } from "@/lib/image-spec";
-import { verifyBrowserRender, verifyCodeRender, verifyModelImage } from "@/lib/image-verify";
+import { LABEL_CHECK_MS, verifyBrowserRender, verifyCodeRender, verifyModelImage } from "@/lib/image-verify";
 import { browserRendererAvailable, renderHtmlInBrowser } from "@/lib/render/browser-client";
 import { buildBrowserHtml, buildSlideHtml, hasBrowserTemplate } from "@/lib/render/templates";
 import type { DeckSlide } from "@/lib/render/templates/deck";
@@ -313,6 +313,8 @@ async function runModelRoute(
       // A short budget makes OCR return null -> "skipped" -> delivered. That is
       // the documented trade: never fail an image because our checker was slow.
       timeoutMs: Math.max(250, Math.min(OCR_BUDGET_MS, remainingForOcr)),
+      // Whatever the OCR budget leaves; too little and the label read is skipped.
+      labelCheckMs: Math.min(LABEL_CHECK_MS, remainingForOcr - OCR_BUDGET_MS),
     });
     if (signal?.aborted) return cancelledResult(attempts, spec);
 
