@@ -190,6 +190,27 @@ export async function runCarouselGeneration(
       { seed: post.id, deadline: deadline - CAROUSEL_MAX_SLIDES * SLIDE_RESERVE_MS, signal }
     );
 
+    // No real plan (planner unavailable or out of time): stop here, as the
+    // single image does. The stand-in deck reads "<title> / Point 1 / Point 2 /
+    // The Takeaway"; it used to be rendered, saved over the post's image, charged
+    // one of its generations and reported as "Carousel created" - and a Ready
+    // post then published it to LinkedIn.
+    if (plan.degraded) {
+      await refundReservation();
+      const message =
+        plan.degradedReason === "time"
+          ? "Carousel generation ran out of time. Please try again in a moment."
+          : "AI is temporarily unavailable, so we couldn't plan this carousel. Nothing was changed - please try again shortly.";
+      send({ type: "plan", status: "error", message });
+      send({
+        type: "error",
+        message,
+        ...(reserved ? { remaining: IMAGE_GEN_LIMIT_PER_POST - (await currentGenCount()), limit: IMAGE_GEN_LIMIT_PER_POST } : {}),
+        status: 503,
+      });
+      return;
+    }
+
     const total = plan.slides.length;
     send({
       type: "plan",
@@ -204,8 +225,6 @@ export async function runCarouselGeneration(
       // an infographic deck, and naming its style here would misdescribe it.
       palette: plan.theme.name,
       style: getImageCategory("infographic").label,
-      // Additive: the planner was unavailable and this is the thin title deck.
-      ...(plan.degraded ? { degraded: true } : {}),
       slides: plan.slides.map((s, i) => ({
         index: i,
         role: s.slideRole === "cover" || (!s.slideRole && i === 0) ? "hook" : s.slideRole === "close" || (!s.slideRole && i === total - 1) ? "takeaway" : s.slideRole === "recap" ? "recap" : "point",

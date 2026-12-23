@@ -10,6 +10,7 @@ import {
 import { cn, formatDate } from "@/lib/utils";
 import { StatCard, StatusBadge } from "@/components/dashboard/bits";
 import { raiseProfileGate } from "@/lib/profile-gate";
+import { useToast } from "@/components/Toast";
 import { useSession } from "next-auth/react";
 
 interface Newsletter {
@@ -51,6 +52,7 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
   const { data: sessionData } = useSession();
   const isTrialExpired = sessionData?.user?.subscriptionStatus === "trialing" &&
     sessionData?.user?.trialEnd != null && new Date(sessionData.user.trialEnd) < new Date();
+  const { toast } = useToast();
   const [newsletters, setNewsletters] = useState<Newsletter[]>(initial);
   const [generating, setGenerating] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(initial[0]?.id ?? null);
@@ -75,12 +77,27 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ month: currentMonth, year: currentYear }),
       });
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        // Was silently swallowed before, which made the button look broken.
-        raiseProfileGate(await res.json().catch(() => null));
+        // The profile gate shows its own popup; anything else (rate limit, AI
+        // error, an expired trial) used to leave the button looking broken.
+        if (!raiseProfileGate(data)) {
+          toast((data && data.error) || "Could not generate the newsletter. Please try again.", "error");
+        }
         return;
       }
+      // The list lives in state seeded once from the page, and router.refresh()
+      // does not reset it: a new issue stayed hidden until a full reload, so
+      // users clicked again and made more. Add it here and open it.
+      const created = data?.newsletter as Newsletter | undefined;
+      if (created?.id) {
+        setNewsletters((prev) => [created, ...prev.filter((n) => n.id !== created.id)]);
+        setExpandedId(created.id);
+        toast("Newsletter draft created", "success");
+      }
       router.refresh();
+    } catch {
+      toast("Could not reach the server. Please try again.", "error");
     } finally {
       setGenerating(false);
     }
