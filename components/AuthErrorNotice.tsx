@@ -13,8 +13,9 @@ import { AlertTriangle, X } from "lucide-react";
 const MESSAGES: Record<string, string> = {
   AccessDenied: "LinkedIn sign-in was cancelled. Click Start free or Sign in to try again.",
   OAuthSignin: "We could not start LinkedIn sign-in. Please try again in a moment.",
-  OAuthCallback: "LinkedIn sign-in did not finish. Please try again. If it keeps happening, try a fresh browser window.",
-  Callback: "LinkedIn sign-in did not finish. Please try again. If it keeps happening, try a fresh browser window.",
+  // A Cancel on LinkedIn's screen also arrives as Callback: NextAuth 4 does not pass the reason on.
+  OAuthCallback: "LinkedIn sign-in was cancelled or did not finish. Please try again. If it keeps happening, try a fresh browser window.",
+  Callback: "LinkedIn sign-in was cancelled or did not finish. Please try again. If it keeps happening, try a fresh browser window.",
   OAuthCreateAccount: "We could not create your account. Please try again in a moment.",
   OAuthAccountNotLinked:
     "This email is already on a Kruti.io account that was set up another way, so LinkedIn sign-in could not be linked to it.",
@@ -25,11 +26,15 @@ const GENERIC = "Sign-in did not work. Please try again.";
 export default function AuthErrorNotice({ code, supportEmail }: { code: string; supportEmail: string }) {
   const [open, setOpen] = useState(true);
   if (!open) return null;
-  const message = MESSAGES[code] ?? GENERIC;
-  const needsSupport = code === "OAuthAccountNotLinked" || !(code in MESSAGES);
+  // Own keys only: the code comes from the URL, and "__proto__" or
+  // "constructor" would otherwise resolve to Object's own members.
+  const known = Object.prototype.hasOwnProperty.call(MESSAGES, code);
+  const message = known ? MESSAGES[code] : GENERIC;
+  const needsSupport = code === "OAuthAccountNotLinked" || !known;
 
   return (
-    <div role="alert" className="fixed inset-x-0 top-20 z-[60] flex justify-center px-4">
+    // Below the landing header (z-50), so its phone menu opens over this.
+    <div role="alert" className="fixed inset-x-0 top-20 z-40 flex justify-center px-4">
       <div className="flex w-full max-w-xl items-start gap-3 rounded-card border border-bad/30 bg-bad-tint p-4 text-sm text-text shadow-lift-lg">
         <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-bad" />
         <p className="min-w-0 flex-1 leading-relaxed">

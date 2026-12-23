@@ -26,6 +26,13 @@ import CarouselProgressModal, {
 /** Shown when a generation stream ends without its final event (deploy, dropped connection). */
 const INTERRUPTED_MESSAGE =
   "The connection was cut before this finished. Anything already saved will appear after the page refreshes - please check, then try again if needed.";
+/**
+ * The same for the post editor, which keeps its image in its own state and
+ * does not pick up a refresh: say to reload, so nobody pays for a second
+ * generation when the first one was in fact saved.
+ */
+const INTERRUPTED_IMAGE_MESSAGE =
+  "The connection was cut before this finished, and the image may already be saved. Reload the page to check before generating again.";
 
 type StreamEvent = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -710,10 +717,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
         // No "done": the stream was cut, and nothing says an image was saved.
-        if (!outcome.value) {
-          router.refresh();
-          throw new Error(INTERRUPTED_MESSAGE);
-        }
+        if (!outcome.value) throw new Error(INTERRUPTED_IMAGE_MESSAGE);
 
         // Published even when the editor is unmounted. Whenever it next mounts
         // for this post it picks the result up, so a user who navigated away
@@ -929,10 +933,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
         // No "done": the stream was cut. "Carousel created (0 images)" was false.
-        if (!outcome.value) {
-          router.refresh();
-          throw new Error(INTERRUPTED_MESSAGE);
-        }
+        if (!outcome.value) throw new Error(INTERRUPTED_IMAGE_MESSAGE);
 
         if (outcome.value) setLastCarousel(outcome.value);
         toast(`Carousel created (${outcome.value?.count ?? 0} images)`, "success");
