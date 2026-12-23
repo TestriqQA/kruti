@@ -4,11 +4,36 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { putFile } from "@/lib/storage";
 import { appendImageHistory } from "@/lib/image-history";
+import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import sharp from "sharp";
+
+/** What the bytes are, as sharp reads them - never what the browser claimed. */
+const IMAGE_FORMATS: Record<string, { ext: string; contentType: string }> = {
+  jpeg: { ext: "jpg", contentType: "image/jpeg" },
+  png: { ext: "png", contentType: "image/png" },
+  gif: { ext: "gif", contentType: "image/gif" },
+  webp: { ext: "webp", contentType: "image/webp" },
+};
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  // Same gates as every other paid action: a lapsed account cannot keep
+  // filling storage, and nobody can upload in a loop.
+  const sub = await checkActiveSubscription(session.user.id);
+  if (!sub.allowed) {
+    return NextResponse.json({ error: sub.reason, subscriptionRequired: true }, { status: 403 });
+  }
+  const rl = checkRateLimit(session.user.id, "upload", RATE_LIMITS.upload);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Too many uploads. Try again in ${rl.retryAfterSecs}s.`, rateLimited: true },
+      { status: 429 }
+    );
   }
 
   try {
@@ -49,11 +74,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Generate unique filename and upload it. The extension is cleaned
-    // because it comes from the user's file name and ends up in the stored path.
-    const ext = (file.name.split(".").pop() ?? "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "png";
-    const filename = `upload-${postId}-${Date.now()}.${ext}`;
-    const blob = await putFile(`uploads/${filename}`, file, file.type);
+    // The type and extension come from the bytes. The browser's type and the
+    // file name are only what the user's machine claims: a renamed file was
+    // stored as an image, showed broken, and was then left off the LinkedIn post.
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const format = await sharp(bytes).metadata().then((m) => IMAGE_FORMATS[m.format ?? ""], () => undefined);
+    if (!format) {
+      return NextResponse.json(
+        { error: "That file is not a JPG, PNG, GIF or WebP image." },
+        { status: 400 }
+      );
+    }
+    const filename = `upload-${postId}-${Date.now()}.${format.ext}`;
+    const blob = await putFile(`uploads/${filename}`, bytes, format.contentType);
 
     // Update the post with the new image URL (and keep it in the reusable history)
     await prisma.post.update({

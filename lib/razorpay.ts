@@ -1,6 +1,26 @@
 import Razorpay from "razorpay";
 import crypto from "crypto";
 
+/** True when both Razorpay keys are set (and the key id is not the .env.example placeholder). */
+export function razorpayConfigured(): boolean {
+  const id = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+  return !!id && !!process.env.RAZORPAY_KEY_SECRET && id !== "rzp_test_REPLACE_ME";
+}
+
+/**
+ * Whether payment calls may be skipped because no keys are configured: only
+ * outside production. The old check was "keys missing" alone, so a production
+ * box that lost RAZORPAY_KEY_SECRET handed every Subscribe click a free year,
+ * and Cancel marked subscriptions cancelled without telling Razorpay.
+ */
+export function paymentsBypassed(): boolean {
+  return !razorpayConfigured() && process.env.NODE_ENV !== "production";
+}
+
+/** Shown when production has no Razorpay keys: payments must fail closed. */
+export const PAYMENTS_UNAVAILABLE_MESSAGE =
+  "Payments are not available right now. Please try again later or contact support.";
+
 // ── SDK Instance (lazy to avoid crash at build time) ───────────────────────────
 let _razorpay: InstanceType<typeof Razorpay> | null = null;
 export function getRazorpay(): InstanceType<typeof Razorpay> {

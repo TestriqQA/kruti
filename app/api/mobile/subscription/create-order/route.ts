@@ -35,11 +35,10 @@ import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { startOfCycle } from "@/lib/post-quota";
 import { ORDER_AMOUNTS, ORDER_PURPOSE, checkCanBuyOrder, savePendingOrder } from "@/lib/billing";
+import { PAYMENTS_UNAVAILABLE_MESSAGE, paymentsBypassed, razorpayConfigured } from "@/lib/razorpay";
 
-const DEV_MODE =
-  !process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-  !process.env.RAZORPAY_KEY_SECRET ||
-  process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID === "rzp_test_REPLACE_ME";
+// Outside production only: production with no keys must never activate for free.
+const DEV_MODE = paymentsBypassed();
 
 export async function POST(req: NextRequest) {
   const userId = await getMobileUserId(req);
@@ -56,7 +55,12 @@ export async function POST(req: NextRequest) {
     /* no body — default INR */
   }
 
-  // ── DEV BYPASS (only when keys are placeholders) ──
+  if (!razorpayConfigured() && !DEV_MODE) {
+    console.error("[mobile/create-order] Razorpay keys are not configured in production - order refused");
+    return NextResponse.json({ error: PAYMENTS_UNAVAILABLE_MESSAGE }, { status: 503 });
+  }
+
+  // ── DEV BYPASS (local development only, no keys) ──
   if (DEV_MODE) {
     const currentPeriodEnd = new Date();
     currentPeriodEnd.setFullYear(currentPeriodEnd.getFullYear() + 1);

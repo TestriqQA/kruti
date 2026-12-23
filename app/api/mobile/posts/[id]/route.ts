@@ -13,6 +13,7 @@ import { getMobileUserId } from "@/lib/mobileAuth";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
+import { mediaLinksAllowed } from "@/lib/post-media";
 
 export async function GET(
   req: NextRequest,
@@ -76,6 +77,12 @@ export async function PATCH(
   });
   if (!existing)
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // Same rule as the web route (lib/post-media.ts): a media link must be one of
+  // this post's own stored files, or the server could be made to fetch any address.
+  if (!mediaLinksAllowed(body, existing)) {
+    return NextResponse.json({ error: "That image link is not one of this post's files." }, { status: 400 });
+  }
 
   // hashtags may arrive as array or space-joined string → store JSON array string.
   let hashtagsValue: string | null | undefined = undefined;
