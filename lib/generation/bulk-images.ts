@@ -78,7 +78,9 @@ export async function runBulkImageGeneration(
     send({ type: "error", message, rateLimited: true });
     return;
   }
-  const rl = checkRateLimit(userId, "image-gen-bulk", BULK_RUNS);
+  // Admins (testing, support) are not held to the run count; one at a time still applies.
+  const role = (await prisma.user.findUnique({ where: { id: userId }, select: { role: true } }))?.role;
+  const rl = role === "admin" ? { allowed: true, retryAfterSecs: 0 } : checkRateLimit(userId, "image-gen-bulk", BULK_RUNS);
   if (!rl.allowed) {
     const message = `Too many image runs. Try again in ${rl.retryAfterSecs}s.`;
     send({ type: "preflight", key: "ratelimit", status: "error", message });

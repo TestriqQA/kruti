@@ -144,11 +144,14 @@ export async function runPostsGeneration(
     // Reset the counter once the 30-day window has elapsed.
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     if (!subscription.cyclePostsResetAt || subscription.cyclePostsResetAt < thirtyDaysAgo) {
-      await prisma.subscription.update({
-        where: { id: subscription.id },
+      // Guarded like lib/post-allowance.ts: only a row still past its window is
+      // reset, so a claim made in between (a Duplicate) is not wiped out.
+      await prisma.subscription.updateMany({
+        where: { id: subscription.id, OR: [{ cyclePostsResetAt: null }, { cyclePostsResetAt: { lt: thirtyDaysAgo } }] },
         data: { postsGeneratedThisCycle: 0, cyclePostsResetAt: new Date() },
       });
-      subscription.postsGeneratedThisCycle = 0;
+      const fresh = await prisma.subscription.findUnique({ where: { id: subscription.id }, select: { postsGeneratedThisCycle: true } });
+      subscription.postsGeneratedThisCycle = fresh?.postsGeneratedThisCycle ?? 0;
     }
   }
 

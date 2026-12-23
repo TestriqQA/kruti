@@ -10,14 +10,15 @@ const STATUSES = new Set(["trialing", "active", "cancel_pending", "past_due", "u
 const MAX_EXTEND_DAYS = 90;
 
 /**
- * Whether a row is a paying subscription: a paid status, or a live Razorpay
- * recurring subscription behind it. Turning such a row into a trial cut the
- * user's allowance to the trial's, added the trial watermark to their posts
- * and locked them when the "trial" ended - while Razorpay kept charging.
+ * Whether a row is a paying subscription. Turning such a row into a trial cut
+ * the user's allowance to the trial's, added the trial watermark to their
+ * posts and locked them when the "trial" ended - while Razorpay kept charging.
+ * By status, not by the Razorpay id: checkout writes a sub_ id onto a trial
+ * row as soon as Subscribe is clicked, before any payment.
  */
-function isPaid(sub: { status: string; razorpaySubscriptionId: string | null }): boolean {
-  if (sub.status === "active" || sub.status === "cancel_pending") return true;
-  return !!sub.razorpaySubscriptionId?.startsWith("sub_") && sub.status !== "canceled";
+const PAID_STATUSES = new Set(["active", "cancel_pending", "past_due", "unpaid"]);
+function isPaid(sub: { status: string }): boolean {
+  return PAID_STATUSES.has(sub.status);
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
@@ -40,7 +41,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // once while Razorpay kept charging the card, and the next renewal webhook
     // quietly made the row active again. Stop the Razorpay subscription first;
     // if that fails, change nothing.
-    if (body.status === "canceled" && sub.status !== "canceled") {
+    // A cancel_pending subscription is already set to end at Razorpay (cycle
+    // end): it charges nothing more, and Razorpay may refuse a second cancel.
+    if (body.status === "canceled" && sub.status !== "canceled" && sub.status !== "cancel_pending") {
       try {
         await stopRecurringBilling(sub.userId, "admin/cancel");
       } catch (err) {

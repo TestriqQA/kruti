@@ -7,10 +7,9 @@ import { cn } from "@/lib/utils";
 import { displaySubscriptionStatus } from "@/lib/entitlement";
 import { useToast } from "@/components/Toast";
 
-/** Same rule as the API: a paid status, or a live Razorpay subscription behind the row. */
-function isPaidRow(sub: { status: string; razorpaySubscriptionId: string | null }): boolean {
-  if (sub.status === "active" || sub.status === "cancel_pending") return true;
-  return !!sub.razorpaySubscriptionId?.startsWith("sub_") && sub.status !== "canceled";
+/** Same rule as the API (by status: a trial row gets a sub_ id at checkout, before paying). */
+function isPaidRow(sub: { status: string }): boolean {
+  return ["active", "cancel_pending", "past_due", "unpaid"].includes(sub.status);
 }
 
 // Admin sees the stored status (it is what the webhook wrote and what the
@@ -113,7 +112,7 @@ export default function AdminSubscriptionsClient({
     const who = sub.user.email || sub.user.name || "this user";
     const message =
       newStatus === "canceled"
-        ? `Cancel the subscription of ${who}?\n\nThey lose access at once.${sub.razorpaySubscriptionId?.startsWith("sub_") ? " Their Razorpay subscription is cancelled first, so the card is not charged again." : ""}`
+        ? `Cancel the subscription of ${who}?\n\nThey lose access at once.${sub.razorpaySubscriptionId?.startsWith("sub_") && sub.status !== "cancel_pending" ? " Their Razorpay subscription is cancelled first, so the card is not charged again." : ""}`
         : `Set the subscription of ${who} to "${newStatus}"?`;
     if (!window.confirm(message)) return;
     await patchSubscription(sub.id, { status: newStatus }, `Subscription set to ${newStatus}`);
