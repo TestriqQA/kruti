@@ -382,11 +382,15 @@ export default function PostsClient({
         );
         // The route skips posts already on LinkedIn and posts being published
         // right now; the refresh below shows their real state.
-        const skipped = selected.size - data.updated;
+        const skippedPast = data.skippedPast ?? 0;
+        const skipped = selected.size - data.updated - skippedPast;
         showFeedback(
           `${data.updated} post${data.updated !== 1 ? "s" : ""} updated` +
             (skipped > 0
               ? ` - ${skipped} skipped (already on LinkedIn or being published right now)`
+              : "") +
+            (skippedPast > 0
+              ? ` - ${skippedPast} not changed because ${skippedPast === 1 ? "its" : "their"} time has already passed: pick a new date first`
               : "")
         );
       }

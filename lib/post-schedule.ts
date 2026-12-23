@@ -69,6 +69,41 @@ export function postScheduleKind(
   return at < t - AUTO_POST_STALE_MS ? "missed" : "due";
 }
 
+/** Shown when a write would arm a post at a time that has already passed. */
+export const PAST_TIME_MESSAGE =
+  "That date and time has already passed, so this post would be published straight away. Pick a time in the future, or use Post to LinkedIn to publish it now.";
+/** Shown when a write tries to set "published" by hand. */
+export const PUBLISHED_BY_HAND_MESSAGE =
+  "A post becomes Published only when it is posted to LinkedIn. Use Post to LinkedIn, or set it to Ready with a date.";
+
+/**
+ * Whether a write would hand the auto-post cron a post whose time has already
+ * passed - which the cron publishes within a minute. Dragging a Ready post
+ * onto yesterday, or marking a draft with an old date Ready, used to do
+ * exactly that: a real public post nobody asked for.
+ *
+ * Only a CHANGE counts. A post that is already Ready at that same time may be
+ * saved again: that is how a failed publish is retried (the save clears its
+ * error and the cron takes it on the next run). Times are compared to the
+ * minute, which is all any screen can set.
+ *
+ * "publishing" counts as armed too: the cron takes back a publish lock that a
+ * killed run left behind (lib/scheduler.ts).
+ */
+export function armsInPast(
+  before: { status: string; scheduledAt?: Date | string | null },
+  after: { status: string; scheduledAt?: Date | string | null },
+  now: Date = new Date()
+): boolean {
+  const armed = (s: string) => s === "ready" || s === "publishing";
+  if (!armed(after.status) || !after.scheduledAt) return false;
+  const at = new Date(after.scheduledAt).getTime();
+  if (Number.isNaN(at) || at > now.getTime()) return false;
+  const minute = (t: number) => Math.floor(t / 60_000);
+  const was = before.scheduledAt ? new Date(before.scheduledAt).getTime() : NaN;
+  return !armed(before.status) || minute(was) !== minute(at);
+}
+
 /** True when the post will not go out unless the user does something. */
 export function needsAttention(kind: PostScheduleKind): boolean {
   return kind === "missed" || kind === "unscheduled";
@@ -92,7 +127,7 @@ export function scheduleNote(post: SchedulablePost, now: Date = new Date()): str
     case "unscheduled":
       return "This post is marked Ready but has no date, so nothing will publish it. Set a date and time to put it in the queue.";
     case "due":
-      return "This post's time has passed. Auto-publish takes one post every five minutes, so it goes out on one of the next runs.";
+      return "This post's time has passed. Auto-publish runs every minute, so it goes out shortly.";
     case "draft":
       return post.scheduledAt
         ? "This has a date, but it is still a Draft - auto-publish only takes posts marked Ready. Change the status to Ready to arm it."

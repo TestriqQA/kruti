@@ -6,6 +6,7 @@ import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { isStorableImageStyle } from "@/lib/image-categories";
 import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
+import { armsInPast, PAST_TIME_MESSAGE, PUBLISHED_BY_HAND_MESSAGE } from "@/lib/post-schedule";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions);
@@ -74,6 +75,26 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     where: { id: params.id, plan: { userId: session.user.id } },
   });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // "published" is a fact about LinkedIn, set by a publish. Chosen by hand it
+  // showed a post as Published that had never been sent. A post that already
+  // is published may send the value back unchanged.
+  if (body.status === "published" && existing.status !== "published" && !existing.postedToLinkedIn) {
+    return NextResponse.json({ error: PUBLISHED_BY_HAND_MESSAGE }, { status: 400 });
+  }
+  if ("scheduledAt" in body && body.scheduledAt && Number.isNaN(new Date(body.scheduledAt).getTime())) {
+    return NextResponse.json({ error: "That date and time could not be read." }, { status: 400 });
+  }
+  // Never arm a post at a time that has already passed (see armsInPast).
+  if (
+    !existing.postedToLinkedIn &&
+    armsInPast(existing, {
+      status: "status" in body ? body.status : existing.status,
+      scheduledAt: "scheduledAt" in body ? body.scheduledAt : existing.scheduledAt,
+    })
+  ) {
+    return NextResponse.json({ error: PAST_TIME_MESSAGE, pastTime: true }, { status: 400 });
+  }
 
   // A write that re-arms the post (status or time) must not land while a
   // publish holds it - see lib/publish-lock.ts. Autosave (title/body/signature)
