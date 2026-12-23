@@ -23,6 +23,17 @@ import CarouselProgressModal, {
   type SlideStatus,
 } from "@/components/CarouselProgressModal";
 
+/** Shown when a generation stream ends without its final event (deploy, dropped connection). */
+const INTERRUPTED_MESSAGE =
+  "The connection was cut before this finished. Anything already saved will appear after the page refreshes - please check, then try again if needed.";
+/**
+ * The same for the post editor, which keeps its image in its own state and
+ * does not pick up a refresh: say to reload, so nobody pays for a second
+ * generation when the first one was in fact saved.
+ */
+const INTERRUPTED_IMAGE_MESSAGE =
+  "The connection was cut before this finished, and the image may already be saved. Reload the page to check before generating again.";
+
 type StreamEvent = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 type PipelineKind = "posts" | "images" | "single-image";
@@ -555,6 +566,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
       let failure: string | null = null;
       let summary: string | null = null;
+      let bulkGenerated = 0;
       let gateBlocked = false;
 
       try {
@@ -576,6 +588,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
             gateBlocked = raiseProfileGate(ev) || gateBlocked;
           } else if (ev.type === "done") {
             const images = (ev.images ?? []) as { id: string; imageUrl: string }[];
+            bulkGenerated = Number(ev.generated ?? 0);
             setLastImageBatch(images.length > 0 ? images : null);
             summary = `Generated images for ${ev.generated} of ${ev.total} post(s)${
               ev.errors ? ` - ${ev.errors}` : ""
@@ -592,11 +605,19 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         // as "retry", which will never clear this.
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
+        // No "done" event: the connection was cut (a deploy, a proxy timeout).
+        // Saying "finished" there was false; some images may still have saved.
+        if (summary === null) {
+          router.refresh();
+          throw new Error(INTERRUPTED_MESSAGE);
+        }
 
-        const text = summary ?? "Image generation finished";
+        const text = summary;
         setImageStatus(text);
         setImagePipeline((p) => (p ? { ...p, running: false, done: true, summary: text } : p));
-        toast(text, "success");
+        // Green only when something was made: an all-failed run used to show
+        // the same green toast as a good one.
+        toast(text, bulkGenerated > 0 ? "success" : "error");
         router.refresh(); // pulls the new images into whatever page is open
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
@@ -695,6 +716,8 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
+        // No "done": the stream was cut, and nothing says an image was saved.
+        if (!outcome.value) throw new Error(INTERRUPTED_IMAGE_MESSAGE);
 
         // Published even when the editor is unmounted. Whenever it next mounts
         // for this post it picks the result up, so a user who navigated away
@@ -909,6 +932,8 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
+        // No "done": the stream was cut. "Carousel created (0 images)" was false.
+        if (!outcome.value) throw new Error(INTERRUPTED_IMAGE_MESSAGE);
 
         if (outcome.value) setLastCarousel(outcome.value);
         toast(`Carousel created (${outcome.value?.count ?? 0} images)`, "success");
@@ -999,6 +1024,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
         // ── Stage B: posts ──
         let created = 0;
+        let sawDone = false;
         let remaining: number | null = null;
 
         const postsRes = await fetch("/api/generate/posts", {
@@ -1017,6 +1043,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
             failure = String(ev.message ?? "Posts generation failed");
             gateBlocked = raiseProfileGate(ev) || gateBlocked;
           } else if (ev.type === "done") {
+            sawDone = true;
             created = Number(ev.count ?? 0);
             remaining = ev.postsRemaining ?? null;
           } else if (ev.type === "post") {
@@ -1026,6 +1053,13 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
+        // A cut stream (no "done") or a run that saved nothing is not a success:
+        // the green "0 draft posts are ready" used to send people to an empty list.
+        if (!sawDone) {
+          router.refresh();
+          throw new Error(INTERRUPTED_MESSAGE);
+        }
+        if (created === 0) throw new Error("No posts were created. Please try again.");
 
         const text = `${created} draft posts created${
           remaining !== null ? ` (${remaining} remaining this cycle)` : ""
