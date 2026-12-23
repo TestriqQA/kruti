@@ -3,6 +3,19 @@ import { getValidAccessToken } from "@/lib/linkedin-token";
 import { shouldShowWatermark, WATERMARK_TEXT } from "@/lib/subscription-check";
 import { formatPostBody, cleanInline } from "@/lib/format";
 import { imagesToPdf } from "@/lib/images-to-pdf";
+import { readLinkedFile } from "@/lib/storage";
+
+/** Largest media read from storage for a publish: a 4K PNG, or a 25 MB uploaded PDF. */
+const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 30 * 1024 * 1024;
+
+/** The image type from its first bytes (we stored it, but the header is not kept). */
+function imageContentType(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+  if (bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  if (bytes.subarray(0, 3).toString("latin1") === "GIF") return "image/gif";
+  return "image/png";
+}
 
 // Versioned LinkedIn REST APIs (documents + posts) require this month header.
 const LINKEDIN_VERSION = "202601";
@@ -451,15 +464,16 @@ async function uploadImageToLinkedIn(
     return null;
   }
 
-  // Step 2: Fetch image from Blob URL and upload binary to LinkedIn
-  const imageRes = await fetch(imageUrl);
-  if (!imageRes.ok) {
-    console.error("Failed to fetch image from Blob URL:", imageUrl);
+  // Step 2: Read the image from our storage and upload it to LinkedIn. Only
+  // our own stored files are read (readLinkedFile): imageUrl is user-writable.
+  let imageBuffer: Buffer;
+  try {
+    imageBuffer = await readLinkedFile(imageUrl, MAX_IMAGE_BYTES);
+  } catch (err) {
+    console.error("Could not read the post image from storage:", imageUrl, (err as Error).message);
     return null;
   }
-
-  const imageBuffer = await imageRes.arrayBuffer();
-  const contentType = imageRes.headers.get("content-type") || "image/png";
+  const contentType = imageContentType(imageBuffer);
 
   const uploadRes = await fetch(uploadUrl, {
     method: "PUT",
@@ -467,7 +481,7 @@ async function uploadImageToLinkedIn(
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": contentType,
     },
-    body: imageBuffer,
+    body: new Uint8Array(imageBuffer),
   });
 
   if (!uploadRes.ok) {
@@ -610,11 +624,13 @@ async function uploadDocumentToLinkedIn(
   linkedinId: string,
   documentUrl: string
 ): Promise<string | null> {
-  const docRes = await fetch(documentUrl);
-  if (!docRes.ok) {
-    console.error("Failed to fetch PDF from Blob URL:", documentUrl);
+  let docBuffer: Buffer;
+  try {
+    // Only our own stored files: documentUrl is user-writable.
+    docBuffer = await readLinkedFile(documentUrl, MAX_DOCUMENT_BYTES);
+  } catch (err) {
+    console.error("Could not read the post PDF from storage:", documentUrl, (err as Error).message);
     return null;
   }
-  const docBuffer = await docRes.arrayBuffer();
   return uploadDocumentBufferToLinkedIn(accessToken, linkedinId, docBuffer);
 }

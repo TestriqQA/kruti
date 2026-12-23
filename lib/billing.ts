@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { razorpay, verifyOrderSignature } from "@/lib/razorpay";
+import { PAYMENTS_UNAVAILABLE_MESSAGE, paymentsBypassed, razorpay, razorpayConfigured, verifyOrderSignature } from "@/lib/razorpay";
 import { paymentRedeemedBy, redeemPayment } from "@/lib/payment-ledger";
 import { startOfCycle } from "@/lib/post-quota";
 import { PERIOD_GRACE_MS, isEntitledNow, isPaidPeriodRunning } from "@/lib/entitlement";
@@ -750,10 +750,13 @@ export async function cancelAtPeriodEnd(userId: string, logTag: string): Promise
 
   const refId = sub?.razorpaySubscriptionId;
 
-  const hasKeys =
-    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID &&
-    process.env.RAZORPAY_KEY_SECRET &&
-    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID !== "rzp_test_REPLACE_ME";
+  const hasKeys = razorpayConfigured();
+  // Production with no keys: a cancel that cannot reach Razorpay must not be
+  // recorded as done - the card would keep being charged.
+  if (!hasKeys && !paymentsBypassed() && refId?.startsWith("sub_") && sub?.status !== "cancel_pending") {
+    console.error(`[${logTag}] Razorpay keys are not configured in production - cancel refused`);
+    return { ok: false, status: 503, body: { error: PAYMENTS_UNAVAILABLE_MESSAGE } };
+  }
 
   // A failed web renewal (past_due = Razorpay still retrying the card,
   // unpaid = halted, can resume if the card is fixed) is still a live
@@ -835,11 +838,12 @@ export async function stopRecurringBilling(userId: string, logTag: string): Prom
   const refId = sub?.razorpaySubscriptionId;
   if (!sub || !refId?.startsWith("sub_") || sub.status === "canceled") return;
 
-  const hasKeys =
-    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID &&
-    process.env.RAZORPAY_KEY_SECRET &&
-    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID !== "rzp_test_REPLACE_ME";
-  if (!hasKeys) {
+  if (!razorpayConfigured()) {
+    // Production: erasing now would leave a subscription charging a card with
+    // no account to cancel it from. Refuse, like any other failed cancel.
+    if (!paymentsBypassed()) {
+      throw new SubscriptionCancelError(`Razorpay keys are not configured - subscription ${refId} of user ${userId} could not be cancelled`);
+    }
     console.warn(`[${logTag}] no Razorpay keys configured - subscription ${refId} of user ${userId} not cancelled`);
     return;
   }

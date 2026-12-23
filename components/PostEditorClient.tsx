@@ -487,7 +487,7 @@ export default function PostEditorClient({
     setDocumentUrl(null);
     setDocumentName(null);
     try {
-      await fetch(`/api/content/${post.id}`, {
+      const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -497,6 +497,13 @@ export default function PostEditorClient({
           documentName: null,
         }),
       });
+      if (!res.ok) {
+        // Nothing was saved: show the post as it really is.
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "Couldn't save that selection", "error");
+        router.refresh();
+        return;
+      }
       toast(isCarousel ? "Carousel restored" : "Image restored", "success");
       router.refresh();
     } catch {

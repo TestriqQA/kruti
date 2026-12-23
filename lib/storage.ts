@@ -347,6 +347,24 @@ export class NotOurFileError extends Error {
 export async function readFile(url: string, maxBytes: number, timeoutMs = 10_000): Promise<Buffer> {
   const store = storeOf(url);
   if (!store || !isOwnStoredFile(url)) throw new NotOurFileError();
+  return readFrom(url, store, maxBytes, timeoutMs);
+}
+
+/**
+ * Reads a file a post links to, for crop and publish. Unlike readFile() it
+ * takes any of our stores' addresses, Blob included, because posts from
+ * before the S3 move still link to Blob. What it refuses is everything else:
+ * those fields are user-writable, and a bare fetch() of them let any user make
+ * the server open an internal address (the box's metadata service, the
+ * image-renderer) - a server-side request forgery.
+ */
+export async function readLinkedFile(url: string, maxBytes: number, timeoutMs = 15_000): Promise<Buffer> {
+  const store = storeOf(url);
+  if (!store) throw new NotOurFileError();
+  return readFrom(url, store, maxBytes, timeoutMs);
+}
+
+async function readFrom(url: string, store: StorageProvider, maxBytes: number, timeoutMs: number): Promise<Buffer> {
   const signal = AbortSignal.timeout(timeoutMs);
   if (store === "s3") {
     const config = requireS3Config();

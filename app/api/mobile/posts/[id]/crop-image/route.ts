@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
-import { putFile } from "@/lib/storage";
+import { putFile, readLinkedFile } from "@/lib/storage";
 import { getMobileUserId } from "@/lib/mobileAuth";
 
 export const maxDuration = 60;
@@ -26,9 +26,8 @@ async function cropAndReupload(
   i: number,
 ): Promise<string | null> {
   try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
+    // Only our own stored files (readLinkedFile): the URL comes from a user-writable field.
+    const buf = await readLinkedFile(url, 40 * 1024 * 1024);
 
     const meta = await sharp(buf).metadata();
     const w = meta.width ?? 0;

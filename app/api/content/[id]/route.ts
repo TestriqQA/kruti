@@ -7,6 +7,7 @@ import { checkProfileReady } from "@/lib/profile-guard";
 import { isStorableImageStyle } from "@/lib/image-categories";
 import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
 import { armsInPast, PAST_TIME_MESSAGE, PUBLISHED_BY_HAND_MESSAGE } from "@/lib/post-schedule";
+import { mediaLinksAllowed } from "@/lib/post-media";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions);
@@ -75,6 +76,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     where: { id: params.id, plan: { userId: session.user.id } },
   });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  if (!mediaLinksAllowed(body, existing)) {
+    return NextResponse.json({ error: "That image or file link is not one of this post's files." }, { status: 400 });
+  }
 
   // "published" is a fact about LinkedIn, set by a publish. Chosen by hand it
   // showed a post as Published that had never been sent. A post that already

@@ -3,6 +3,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { putFile } from "@/lib/storage";
+import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 
 export const maxDuration = 60;
 
@@ -12,6 +14,20 @@ export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  // Same gates as every other paid action: a lapsed account cannot keep
+  // filling storage, and nobody can upload in a loop.
+  const sub = await checkActiveSubscription(session.user.id);
+  if (!sub.allowed) {
+    return NextResponse.json({ error: sub.reason, subscriptionRequired: true }, { status: 403 });
+  }
+  const rl = checkRateLimit(session.user.id, "upload", RATE_LIMITS.upload);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Too many uploads. Try again in ${rl.retryAfterSecs}s.`, rateLimited: true },
+      { status: 429 }
+    );
   }
 
   try {
@@ -38,7 +54,12 @@ export async function POST(req: NextRequest) {
 
     const safeName = (file.name || "document.pdf").replace(/[^\w.\-]+/g, "_").slice(0, 120);
     const filename = `documents/doc-${postId}-${Date.now()}-${safeName}`;
-    const blob = await putFile(filename, file, "application/pdf");
+    // A PDF starts with "%PDF-"; the browser's type is only what the user's machine claims.
+    const bytes = Buffer.from(await file.arrayBuffer());
+    if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") {
+      return NextResponse.json({ error: "That file is not a PDF." }, { status: 400 });
+    }
+    const blob = await putFile(filename, bytes, "application/pdf");
 
     const updated = await prisma.post.update({
       where: { id: postId },
