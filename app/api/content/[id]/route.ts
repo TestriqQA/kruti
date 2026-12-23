@@ -8,6 +8,8 @@ import { isStorableImageStyle } from "@/lib/image-categories";
 import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
 import { armsInPast, PAST_TIME_MESSAGE, PUBLISHED_BY_HAND_MESSAGE } from "@/lib/post-schedule";
 import { mediaLinksAllowed } from "@/lib/post-media";
+import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage } from "@/lib/post-text";
+import { shouldShowWatermark } from "@/lib/subscription-check";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions);
@@ -99,6 +101,31 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     })
   ) {
     return NextResponse.json({ error: PAST_TIME_MESSAGE, pastTime: true }, { status: 400 });
+  }
+
+  // Arming a post whose text is over LinkedIn's limit is refused now, not at
+  // publish time: there it failed, and a scheduled one was retried for 72
+  // hours and never went out. Counted on the text as it will be after this
+  // write, with the signature and watermark the publish adds.
+  const afterStatus = "status" in body ? body.status : existing.status;
+  if (armsSchedule && afterStatus === "ready" && !existing.postedToLinkedIn) {
+    const owner = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { postSignature: true, email: true, role: true, subscription: { select: { status: true } } },
+    });
+    const pick = <T,>(key: string, current: T): T => (key in body ? (body[key] as T) : current);
+    const customSignature = pick<string | null>("customSignature", existing.customSignature);
+    const hashtagsRaw = "hashtags" in body ? body.hashtags : existing.hashtags ? JSON.parse(existing.hashtags) : [];
+    const length = assemblePostText({
+      title: pick<string | null>("title", existing.title),
+      body: pick<string | null>("body", existing.body),
+      hashtags: Array.isArray(hashtagsRaw) ? hashtagsRaw : [],
+      signature: customSignature !== null && customSignature !== undefined ? customSignature : owner?.postSignature,
+      watermark: shouldShowWatermark({ subscriptionStatus: owner?.subscription?.status, email: owner?.email, role: owner?.role }),
+    }).length;
+    if (length > LINKEDIN_TEXT_LIMIT) {
+      return NextResponse.json({ error: overLimitMessage(length), overLimit: true }, { status: 400 });
+    }
   }
 
   // A write that re-arms the post (status or time) must not land while a

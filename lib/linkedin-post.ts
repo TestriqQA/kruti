@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { getValidAccessToken } from "@/lib/linkedin-token";
-import { shouldShowWatermark, WATERMARK_TEXT } from "@/lib/subscription-check";
-import { formatPostBody, cleanInline } from "@/lib/format";
+import { shouldShowWatermark } from "@/lib/subscription-check";
+import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage } from "@/lib/post-text";
+import { cleanInline } from "@/lib/format";
 import { imagesToPdf } from "@/lib/images-to-pdf";
 import { readLinkedFile } from "@/lib/storage";
 
@@ -217,47 +218,32 @@ async function publishToLinkedIn(
     }).catch(() => null);
   }
 
-  // Build full post text: hook → body → hashtags → signature
+  // Build full post text: hook → body → hashtags → signature → watermark
+  // (lib/post-text.ts, the same assembly the editor counts).
   const hashtags = post.hashtags ? (JSON.parse(post.hashtags) as string[]) : [];
-  const parts: string[] = [];
-
-  // Hook / opening line - with one blank line below it, separating it from the body.
-  const hook = cleanInline(post.title);
-  if (hook) {
-    parts.push(hook);
-    parts.push("");
-  }
-
-  // Main body (markdown stripped, list items spaced)
-  parts.push(formatPostBody(post.body));
-
-  // Hashtags
-  if (hashtags.length > 0) {
-    parts.push("");
-    parts.push(hashtags.map((h) => `#${h}`).join(" "));
-  }
-
   // User's post signature (appended to every post, overridden by customSignature if present)
   let signature = user?.postSignature?.trim();
   if (post.customSignature !== undefined && post.customSignature !== null) {
     signature = post.customSignature.trim();
   }
-  if (signature) {
-    parts.push("");
-    parts.push(signature);
-  }
+  const fullText = assemblePostText({
+    title: post.title,
+    body: post.body,
+    hashtags,
+    signature,
+    // Kruti.io watermark for trial and lifetime-free-domain users
+    watermark: shouldShowWatermark({
+      subscriptionStatus: user?.subscription?.status,
+      email: user?.email,
+      role: user?.role,
+    }),
+  });
 
-  // Kruti.io watermark for trial and lifetime-free-domain users
-  if (shouldShowWatermark({
-    subscriptionStatus: user?.subscription?.status,
-    email: user?.email,
-    role: user?.role,
-  })) {
-    parts.push("");
-    parts.push(WATERMARK_TEXT);
+  // Refused here, before any upload: LinkedIn would refuse it anyway, after
+  // the image or PDF had been sent, with a message nobody could act on.
+  if (fullText.length > LINKEDIN_TEXT_LIMIT) {
+    return { success: false, error: overLimitMessage(fullText.length) };
   }
-
-  const fullText = parts.join("\n");
 
   // Build UGC post payload (text only initially)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
