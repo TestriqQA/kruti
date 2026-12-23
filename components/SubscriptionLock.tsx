@@ -1,15 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Lock, Loader2, X, Check, Sparkles } from "lucide-react";
+import { Lock, Loader2, X, Check, Sparkles, Gift } from "lucide-react";
 import { useCheckout, PRICE, type Currency } from "@/hooks/useCheckout";
 import { cn } from "@/lib/utils";
 
+/** Same wording as the plans on the landing page and /subscribe. */
 const INCLUDED = [
-  "30 AI-written posts every month",
-  "Professional images for every post",
+  "30 AI-generated posts every 30 days",
+  "AI images and carousels for every post",
   "Scheduling and auto-publishing to LinkedIn",
   "Monthly newsletters",
+];
+
+/**
+ * The trial, shown beside the paid plan as on the landing page and /subscribe.
+ * Anyone who sees this lock has already had it - one trial per account - so it
+ * is information, not an option.
+ */
+const TRIAL_INCLUDED = [
+  "Up to 7 AI-generated posts",
+  "AI images and carousels",
+  "Scheduling and auto-publishing",
+  "No credit card needed",
 ];
 
 /**
@@ -87,7 +100,7 @@ export default function SubscriptionLock({ reason }: { reason: string }) {
       onClick={() => setOpen(false)}
     >
       <div
-        className="my-auto w-full max-w-md rounded-card border border-edge bg-white p-6 shadow-lift-lg dark:bg-[#0D131F]"
+        className="my-auto w-full max-w-2xl rounded-card border border-edge bg-white p-5 shadow-lift-lg sm:p-6 dark:bg-[#0D131F]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between">
@@ -113,55 +126,89 @@ export default function SubscriptionLock({ reason }: { reason: string }) {
           {reason}
         </p>
 
-        <div className="mt-5 inline-flex rounded-control border border-edge p-0.5">
-          {(["INR", "USD"] as Currency[]).map((c) => (
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          {/* The trial: already used, so a card to read, not a button to press. */}
+          <div className="flex flex-col rounded-card border border-edge bg-slate-50 p-4 dark:bg-white/[0.03]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gift className="h-4 w-4 text-text-3" />
+                <h3 className="text-sm font-semibold text-text">7-day free trial</h3>
+              </div>
+              <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-text-2 dark:bg-white/[0.08]">
+                Used
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-1.5">
+              <span className="font-display text-2xl font-bold text-text">Free</span>
+              <span className="text-sm text-text-2">for 7 days</span>
+            </div>
+            <ul className="mt-3 space-y-2">
+              {TRIAL_INCLUDED.map((item) => (
+                <li key={item} className="flex items-start gap-2 text-sm text-text-2">
+                  <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-text-3" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-auto pt-4 text-xs leading-relaxed text-text-3">
+              Each account gets one free trial, and this one has been used.
+            </p>
+          </div>
+
+          {/* The paid plan. */}
+          <div className="flex flex-col rounded-card border-2 border-brand p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-brand" />
+                <h3 className="text-sm font-semibold text-text">Content Pro</h3>
+              </div>
+              <div className="inline-flex rounded-control border border-edge p-0.5">
+                {(["INR", "USD"] as Currency[]).map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setCurrency(c)}
+                    aria-pressed={currency === c}
+                    className={cn(
+                      "rounded-md px-2.5 py-0.5 text-[11px] font-semibold transition-colors",
+                      currency === c
+                        ? "bg-brand text-white"
+                        : "text-text-2 hover:text-text dark:hover:text-slate-200"
+                    )}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mt-3 flex items-baseline gap-1.5">
+              <span className="font-display text-2xl font-bold text-text">
+                {PRICE[currency].symbol}
+                {PRICE[currency].amount}
+              </span>
+              <span className="text-sm text-text-2">/month</span>
+            </div>
+            <ul className="mt-3 space-y-2 sm:mb-4">
+              {INCLUDED.map((item) => (
+                <li key={item} className="flex items-start gap-2 text-sm text-text-2">
+                  <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-500" />
+                  {item}
+                </li>
+              ))}
+            </ul>
             <button
-              key={c}
-              onClick={() => setCurrency(c)}
-              className={cn(
-                "rounded-md px-3 py-1 text-xs font-semibold transition-colors",
-                currency === c
-                  ? "bg-brand text-white"
-                  : "text-text-2 hover:text-text  dark:hover:text-slate-200"
+              onClick={subscribe}
+              disabled={loading}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-control bg-brand px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-brand-hover disabled:opacity-60 sm:mt-auto"
+            >
+              {loading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
               )}
-            >
-              {c}
+              {loading ? "Opening payment..." : "Subscribe now"}
             </button>
-          ))}
+          </div>
         </div>
-
-        <div className="mt-4 flex items-baseline gap-1.5">
-          <span className="font-display text-3xl font-bold text-text">
-            {PRICE[currency].symbol}
-            {PRICE[currency].amount}
-          </span>
-          <span className="text-sm text-text-2">/month</span>
-        </div>
-
-        <ul className="mt-4 space-y-2">
-          {INCLUDED.map((item) => (
-            <li
-              key={item}
-              className="flex items-start gap-2 text-sm text-text-2"
-            >
-              <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-500" />
-              {item}
-            </li>
-          ))}
-        </ul>
-
-        <button
-          onClick={subscribe}
-          disabled={loading}
-          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-control bg-brand px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-brand-hover disabled:opacity-60"
-        >
-          {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Sparkles className="h-4 w-4" />
-          )}
-          {loading ? "Opening payment..." : "Subscribe now"}
-        </button>
 
         <p className="mt-3 text-center text-xs text-text-3">
           Secure payment via Razorpay. Cancel anytime.
