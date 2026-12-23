@@ -98,6 +98,6 @@ export const RATE_LIMITS = {
   imageGeneration: { maxRequests: 5, windowSecs: 300 } as RateLimitConfig,
   /** LinkedIn posting - 5 per hour */
   linkedinPost: { maxRequests: 5, windowSecs: 3600 } as RateLimitConfig,
-  /** File upload - 10 per 10 minutes */
-  upload: { maxRequests: 10, windowSecs: 600 } as RateLimitConfig,
+  /** File upload (image and PDF together, refused tries included) - 20 per 10 minutes */
+  upload: { maxRequests: 20, windowSecs: 600 } as RateLimitConfig,
 };

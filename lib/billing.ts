@@ -753,7 +753,7 @@ export async function cancelAtPeriodEnd(userId: string, logTag: string): Promise
   const hasKeys = razorpayConfigured();
   // Production with no keys: a cancel that cannot reach Razorpay must not be
   // recorded as done - the card would keep being charged.
-  if (!hasKeys && !paymentsBypassed() && refId?.startsWith("sub_")) {
+  if (!hasKeys && !paymentsBypassed() && refId?.startsWith("sub_") && sub?.status !== "cancel_pending") {
     console.error(`[${logTag}] Razorpay keys are not configured in production - cancel refused`);
     return { ok: false, status: 503, body: { error: PAYMENTS_UNAVAILABLE_MESSAGE } };
   }
