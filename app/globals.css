@@ -393,3 +393,188 @@ select.select-field::-ms-expand {
     color: rgb(var(--text-3));
   }
 }
+
+/* ===========================================================================
+   Kruti brand tokens (public pages, Dec 2026 redesign).
+
+   Taken from the logo: the wordmark's cobalt and the navy of the "AI" badge.
+   LinkedIn's own blue is no longer Kruti's brand colour; it appears only
+   inside LinkedIn post mock-ups and on the LinkedIn sign-in glyph.
+
+   Three stage colours carry meaning: violet = drafted, cobalt = scheduled,
+   leaf = published, always with an icon and the word. Marigold marks "now".
+   "deep" is the dark band used for a few full-width sections and the footer;
+   it is dark in both themes, so text on it uses the deep-* tokens.
+   =========================================================================== */
+@layer base {
+  :root {
+    --kx-page: 255 255 255;
+    --kx-wash: 245 248 255;
+    --kx-surface: 255 255 255;
+    --kx-line: 226 232 244;
+    --kx-ink: 11 18 38;
+    --kx-muted: 84 96 124;
+    --kx-head: 11 18 38;
+    --kx-cobalt: 37 99 235;
+    --kx-btn: 37 99 235;
+    --kx-btn-hover: 29 78 216;
+    --kx-navy: 30 58 110;
+    --kx-deep: 8 13 33;
+    --kx-deep-2: 16 26 60;
+    --kx-deep-line: 40 54 96;
+    --kx-deep-ink: 240 244 255;
+    --kx-deep-muted: 160 174 208;
+    --kx-violet: 109 74 232;
+    --kx-violet-tint: 241 237 255;
+    --kx-leaf: 11 122 85;
+    --kx-leaf-tint: 228 247 239;
+    --kx-cobalt-tint: 234 241 255;
+    --kx-marigold: 245 165 36;
+    --kx-marigold-ink: 61 37 0;
+    --kx-red: 196 50 31;
+    --kx-shadow: 15 27 51;
+  }
+  .dark {
+    --kx-page: 6 10 24;
+    --kx-wash: 11 17 38;
+    --kx-surface: 15 23 48;
+    --kx-line: 34 46 84;
+    --kx-ink: 236 241 255;
+    --kx-muted: 156 170 204;
+    --kx-head: 244 247 255;
+    --kx-cobalt: 122 165 255;
+    --kx-btn: 47 107 240;
+    --kx-btn-hover: 29 78 216;
+    --kx-navy: 150 180 240;
+    --kx-deep: 10 16 40;
+    --kx-deep-2: 18 28 64;
+    --kx-deep-line: 40 54 96;
+    --kx-deep-ink: 240 244 255;
+    --kx-deep-muted: 160 174 208;
+    --kx-violet: 176 158 255;
+    --kx-violet-tint: 36 30 78;
+    --kx-leaf: 72 214 164;
+    --kx-leaf-tint: 12 46 44;
+    --kx-cobalt-tint: 20 36 80;
+    --kx-marigold: 255 193 77;
+    --kx-marigold-ink: 46 28 0;
+    --kx-red: 255 132 116;
+    --kx-shadow: 0 0 0;
+  }
+}
+
+/* Backgrounds and motion for the public pages. */
+@layer utilities {
+  /* Soft colour glow behind the hero: cobalt, violet and sky, fading to the page. */
+  .kx-aurora {
+    background-image:
+      radial-gradient(60% 50% at 18% 0%, rgb(var(--kx-cobalt) / 0.16), transparent 70%),
+      radial-gradient(45% 45% at 85% 8%, rgb(var(--kx-violet) / 0.14), transparent 70%),
+      radial-gradient(50% 40% at 50% 38%, rgb(56 189 248 / 0.10), transparent 70%);
+  }
+  /* Fine dot grid that fades out towards the bottom. */
+  .kx-dots {
+    background-image: radial-gradient(rgb(var(--kx-ink) / 0.09) 1px, transparent 1px);
+    background-size: 22px 22px;
+    -webkit-mask-image: linear-gradient(to bottom, black, transparent 85%);
+    mask-image: linear-gradient(to bottom, black, transparent 85%);
+  }
+  /* The dark band: deep navy with a cobalt and violet glow. */
+  .kx-deep-bg {
+    background-color: rgb(var(--kx-deep));
+    background-image:
+      radial-gradient(50% 60% at 15% 0%, rgb(37 99 235 / 0.35), transparent 70%),
+      radial-gradient(40% 50% at 90% 100%, rgb(109 74 232 / 0.30), transparent 70%);
+  }
+  .kx-gradient-text {
+    background-image: linear-gradient(100deg, rgb(var(--kx-cobalt)) 0%, rgb(var(--kx-violet)) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .kx-card-shadow {
+    box-shadow:
+      0 1px 2px rgb(var(--kx-shadow) / 0.05),
+      0 12px 32px -12px rgb(var(--kx-shadow) / 0.14);
+  }
+  .kx-float-shadow {
+    box-shadow:
+      0 2px 6px rgb(var(--kx-shadow) / 0.08),
+      0 40px 80px -24px rgb(var(--kx-shadow) / 0.30);
+  }
+  .kx-float { animation: kx-float 7s ease-in-out infinite; }
+  .kx-float-slow { animation: kx-float 9s ease-in-out -3s infinite; }
+  .kx-marquee { animation: kx-marquee 48s linear infinite; }
+  .kx-marquee-rev { animation: kx-marquee 56s linear infinite reverse; }
+}
+@keyframes kx-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+@keyframes kx-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kx-float, .kx-float-slow, .kx-marquee, .kx-marquee-rev { animation: none; }
+}
+
+/* Hero extras (public home page): moving colour, a lit border, a line grid. */
+@layer utilities {
+  /* Faint line grid, strongest in the middle and gone at the edges. */
+  .kx-grid-lines {
+    background-image:
+      linear-gradient(rgb(var(--kx-ink) / 0.06) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(var(--kx-ink) / 0.06) 1px, transparent 1px);
+    background-size: 56px 56px;
+    -webkit-mask-image: radial-gradient(60% 55% at 50% 30%, black, transparent 78%);
+    mask-image: radial-gradient(60% 55% at 50% 30%, black, transparent 78%);
+  }
+  /* Slow drifting blobs of colour behind the hero. */
+  .kx-orb { animation: kx-drift 18s ease-in-out infinite alternate; will-change: transform; }
+  .kx-orb-rev { animation: kx-drift 22s ease-in-out -6s infinite alternate-reverse; will-change: transform; }
+  /* The headline gradient slides slowly from cobalt to violet and back. */
+  .kx-gradient-flow {
+    background-image: linear-gradient(100deg, rgb(var(--kx-cobalt)) 0%, rgb(var(--kx-violet)) 35%, #38bdf8 55%, rgb(var(--kx-cobalt)) 80%, rgb(var(--kx-violet)) 100%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: kx-flow 9s ease-in-out infinite alternate;
+  }
+  /* A light that travels round a border: put it on an absolutely placed layer
+     behind a card whose wrapper has overflow hidden and 1px of padding. */
+  .kx-beam {
+    background-image: conic-gradient(from 0deg, transparent 0deg, transparent 250deg, rgb(var(--kx-cobalt)) 300deg, rgb(var(--kx-violet)) 335deg, transparent 360deg);
+    animation: kx-spin 7s linear infinite;
+  }
+  /* A dot that says "live": a ring that grows and fades. */
+  .kx-ping { animation: kx-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+  /* A highlight that sweeps along a track, for the pipeline strip. */
+  .kx-sweep { animation: kx-sweep 5s ease-in-out infinite; }
+}
+@keyframes kx-drift {
+  from { transform: translate3d(-4%, -3%, 0) scale(1); }
+  to { transform: translate3d(5%, 4%, 0) scale(1.12); }
+}
+@keyframes kx-flow {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+@keyframes kx-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes kx-ping {
+  0% { transform: scale(1); opacity: 0.7; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+@keyframes kx-sweep {
+  0% { left: -20%; opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kx-orb, .kx-orb-rev, .kx-gradient-flow, .kx-beam, .kx-ping, .kx-sweep { animation: none; }
+  .kx-beam, .kx-sweep { display: none; }
+}

@@ -3,8 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { blogPosts, getBlogPost, postModifiedDate } from "@/lib/blog-data";
 import { absoluteUrl, OG_IMAGE_PATH } from "@/lib/site-url";
-import { ArrowLeft, Clock, Tag, Calendar, User, ChevronRight } from "lucide-react";
+import { Clock, Tag, Calendar, User, ChevronRight } from "lucide-react";
 import SignInButton from "@/components/SignInButton";
+import PublicHeader from "@/components/home/PublicHeader";
 
 interface Props {
   params: { slug: string };
@@ -64,7 +65,7 @@ function renderMarkdown(content: string) {
   function flushList() {
     if (listItems.length > 0) {
       elements.push(
-        <ul key={key++} className="list-disc pl-6 space-y-2 text-gray-700 dark:text-gray-300 mb-6">
+        <ul key={key++} className="list-disc break-words space-y-2.5 pl-6 mb-7 text-[17px] leading-[1.75] text-kx-ink/90 marker:text-kx-cobalt marker:font-semibold">
           {listItems.map((item, i) => (
             <li key={i} dangerouslySetInnerHTML={{ __html: formatInline(item) }} />
           ))}
@@ -74,7 +75,7 @@ function renderMarkdown(content: string) {
     }
     if (orderedItems.length > 0) {
       elements.push(
-        <ol key={key++} className="list-decimal pl-6 space-y-2 text-gray-700 dark:text-gray-300 mb-6">
+        <ol key={key++} className="list-decimal break-words space-y-2.5 pl-6 mb-7 text-[17px] leading-[1.75] text-kx-ink/90 marker:text-kx-cobalt marker:font-semibold">
           {orderedItems.map((item, i) => (
             <li key={i} dangerouslySetInnerHTML={{ __html: formatInline(item) }} />
           ))}
@@ -86,9 +87,9 @@ function renderMarkdown(content: string) {
 
   function formatInline(text: string): string {
     return text
-      .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-gray-900 dark:text-white">$1</strong>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-kx-head">$1</strong>')
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
-      .replace(/`(.+?)`/g, '<code class="bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded text-sm">$1</code>');
+      .replace(/`(.+?)`/g, '<code class="rounded-md border border-kx-line bg-kx-wash px-1.5 py-0.5 text-[0.88em] text-kx-head">$1</code>');
   }
 
   for (const line of lines) {
@@ -102,21 +103,21 @@ function renderMarkdown(content: string) {
     if (trimmed.startsWith("## ")) {
       flushList();
       elements.push(
-        <h2 key={key++} className="text-2xl font-bold text-gray-900 dark:text-white mt-10 mb-4">
+        <h2 key={key++} className="font-kxd text-2xl sm:text-3xl font-semibold tracking-tight text-kx-head mt-14 mb-5 leading-[1.2]">
           {trimmed.slice(3)}
         </h2>
       );
     } else if (trimmed.startsWith("### ")) {
       flushList();
       elements.push(
-        <h3 key={key++} className="text-xl font-semibold text-gray-900 dark:text-white mt-8 mb-3">
+        <h3 key={key++} className="font-kxd text-xl sm:text-[22px] font-semibold tracking-tight text-kx-head mt-10 mb-3 leading-snug">
           {trimmed.slice(4)}
         </h3>
       );
     } else if (trimmed.startsWith("#### ")) {
       flushList();
       elements.push(
-        <h4 key={key++} className="text-lg font-semibold text-gray-900 dark:text-white mt-6 mb-2">
+        <h4 key={key++} className="font-kxd text-lg font-semibold tracking-tight text-kx-head mt-8 mb-2 leading-snug">
           {trimmed.slice(5)}
         </h4>
       );
@@ -131,7 +132,7 @@ function renderMarkdown(content: string) {
       elements.push(
         <p
           key={key++}
-          className="text-gray-700 dark:text-gray-300 leading-relaxed mb-4"
+          className="break-words text-[17px] leading-[1.75] text-kx-ink/90 mb-6"
           dangerouslySetInnerHTML={{ __html: formatInline(trimmed) }}
         />
       );
@@ -190,7 +191,7 @@ export default function BlogPostPage({ params }: Props) {
   };
 
   return (
-    <>
+    <div className="flex-1 bg-kx-page font-kxb text-kx-ink antialiased">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
@@ -200,85 +201,91 @@ export default function BlogPostPage({ params }: Props) {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
 
-      {/* Header */}
-      <header className="border-b border-gray-200 dark:border-gray-800">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <Link href="/" className="flex items-center hover:opacity-80 transition-opacity">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto" />
-          </Link>
-          <div className="flex items-center gap-4">
+      <PublicHeader />
+
+      {/* Title band: the same aurora as the other public pages. It pulls itself
+          up under the floating header, and leaves room below for the cover. */}
+      <div
+        className={`relative -mt-[80px] overflow-hidden border-b border-kx-line pt-32 sm:pt-36 ${
+          post.image ? "pb-36 sm:pb-56" : "pb-12 sm:pb-16"
+        }`}
+      >
+        <div className="kx-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div className="kx-grid-lines pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div className="relative mx-auto w-full max-w-[44rem] px-5 sm:px-8">
+          {/* Breadcrumb */}
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-kx-muted">
+            <Link
+              href="/"
+              className="flex-none rounded-md transition-colors hover:text-kx-cobalt focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kx-cobalt"
+            >
+              Home
+            </Link>
+            <ChevronRight className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
             <Link
               href="/blog"
-              className="text-sm text-gray-600 dark:text-gray-400 hover:text-[#0A66C2] transition-colors"
+              className="flex-none rounded-md transition-colors hover:text-kx-cobalt focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kx-cobalt"
             >
               Blog
             </Link>
-            <SignInButton
-              className="text-sm font-medium text-[#0A66C2] hover:text-[#004182] transition-colors"
-            >
-              Sign In
-            </SignInButton>
-          </div>
-        </div>
-      </header>
+            <ChevronRight className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+            <span aria-current="page" className="min-w-0 truncate font-medium text-kx-ink">{post.title}</span>
+          </nav>
 
-      {/* Breadcrumb */}
-      <nav className="px-6 pt-6">
-        <div className="flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400">
-          <Link href="/" className="hover:text-[#0A66C2] transition-colors">
-            Home
-          </Link>
-          <ChevronRight className="w-3 h-3" />
-          <Link href="/blog" className="hover:text-[#0A66C2] transition-colors">
-            Blog
-          </Link>
-          <ChevronRight className="w-3 h-3" />
-          <span className="text-gray-900 dark:text-white truncate max-w-[300px]">{post.title}</span>
-        </div>
-      </nav>
-
-      {/* Article */}
-      <article className="max-w-3xl mx-auto px-6 py-10">
-        {/* Meta */}
-        <div className="flex flex-wrap items-center gap-4 mb-6">
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#0A66C2] bg-blue-50 dark:bg-blue-900/20 px-2.5 py-1 rounded-full">
-            <Tag className="w-3 h-3" />
+          <span className="mt-7 inline-flex items-center gap-2 rounded-full border border-kx-line bg-kx-surface px-3.5 py-1.5 text-[13px] font-semibold text-kx-navy kx-card-shadow">
+            <Tag className="h-3.5 w-3.5 text-kx-cobalt" aria-hidden="true" />
             {post.category}
           </span>
-          <span className="inline-flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400">
-            <Calendar className="w-3.5 h-3.5" />
-            {new Date(post.date).toLocaleDateString("en-US", {
-              year: "numeric",
-              month: "long",
-              day: "numeric",
-            })}
-          </span>
-          <span className="inline-flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400">
-            <Clock className="w-3.5 h-3.5" />
-            {post.readTime}
-          </span>
-          <span className="inline-flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400">
-            <User className="w-3.5 h-3.5" />
-            {post.author}
-          </span>
+
+          {/* Title */}
+          <h1 className="mt-5 text-balance font-kxd text-[2rem] font-semibold leading-[1.1] tracking-[-0.03em] text-kx-head sm:text-[2.6rem] lg:text-5xl">
+            {post.title}
+          </h1>
+
+          {/* Meta */}
+          <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-kx-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <Calendar className="h-4 w-4" aria-hidden="true" />
+              {new Date(post.date).toLocaleDateString("en-US", {
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+              })}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="h-4 w-4" aria-hidden="true" />
+              {post.readTime}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <User className="h-4 w-4" aria-hidden="true" />
+              {post.author}
+            </span>
+          </div>
         </div>
+      </div>
 
-        {/* Title */}
-        <h1 className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-8 leading-tight">
-          {post.title}
-        </h1>
+      {/* Cover: sits over the bottom edge of the band. Only when the post has one. */}
+      {post.image && (
+        <div className="relative z-10 mx-auto -mt-24 w-full max-w-4xl px-5 sm:-mt-40 sm:px-8">
+          <div className="overflow-hidden rounded-3xl border border-kx-line bg-kx-wash kx-float-shadow">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={post.image} alt="" decoding="async" className="aspect-[16/9] w-full object-cover" />
+          </div>
+        </div>
+      )}
 
+      {/* Article */}
+      <article className="mx-auto w-full max-w-[44rem] px-5 pb-16 pt-12 sm:px-8 sm:pt-14">
         {/* Content */}
         <div className="prose-custom">{renderMarkdown(post.content)}</div>
 
         {/* Keywords/Tags */}
-        <div className="mt-12 pt-8 border-t border-gray-200 dark:border-gray-800">
+        <div className="mt-14 border-t border-kx-line pt-8">
           <div className="flex flex-wrap gap-2">
             {post.keywords.map((kw) => (
               <span
                 key={kw}
-                className="text-xs bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400 px-3 py-1 rounded-full"
+                className="rounded-full border border-kx-line bg-kx-wash px-3.5 py-1.5 text-[13px] font-medium text-kx-muted"
               >
                 {kw}
               </span>
@@ -288,50 +295,68 @@ export default function BlogPostPage({ params }: Props) {
       </article>
 
       {/* CTA Banner */}
-      <section className="max-w-3xl mx-auto px-6 pb-12">
-        <div className="bg-gradient-to-br from-[#0A66C2] to-[#004182] rounded-2xl p-8 text-center">
-          <h2 className="text-xl md:text-2xl font-bold text-white mb-3">
-            Create Your LinkedIn Content with AI
-          </h2>
-          <p className="text-blue-100 mb-6 text-sm">
-            Stop struggling with what to post. Kruti.io generates a full month of personalized
-            LinkedIn content in minutes.
-          </p>
-          <SignInButton
-            className="inline-flex items-center gap-2 bg-white text-[#0A66C2] font-semibold px-6 py-2.5 rounded-full text-sm hover:bg-blue-50 transition-colors"
-          >
-            Start your 7-day free trial
-          </SignInButton>
+      <section className="mx-auto w-full max-w-4xl px-5 pb-20 sm:px-8 sm:pb-24">
+        <div className="kx-deep-bg relative overflow-hidden rounded-[32px] px-6 py-12 text-center text-kx-deep-ink kx-float-shadow sm:px-14 sm:py-16">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: "radial-gradient(rgb(255 255 255 / 0.1) 1px, transparent 1px)",
+              backgroundSize: "22px 22px",
+              maskImage: "radial-gradient(70% 70% at 50% 40%, #000 30%, transparent 100%)",
+              WebkitMaskImage: "radial-gradient(70% 70% at 50% 40%, #000 30%, transparent 100%)",
+            }}
+          />
+          <div className="relative mx-auto max-w-2xl">
+            <h2 className="text-balance font-kxd text-3xl font-semibold leading-[1.1] tracking-[-0.03em] sm:text-4xl">
+              Create Your LinkedIn Content with AI
+            </h2>
+            <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-kx-deep-muted sm:text-[17px]">
+              Stop struggling with what to post. Kruti.io generates a full month of personalized
+              LinkedIn content in minutes.
+            </p>
+            <div className="mt-8">
+              <SignInButton
+                className="inline-flex items-center justify-center gap-2.5 rounded-full bg-white px-7 py-3.5 text-[15px] font-semibold text-[#0B1226] shadow-[0_10px_30px_-10px_rgb(255_255_255/0.5)] transition-colors hover:bg-[#EAF1FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                Start your 7-day free trial
+              </SignInButton>
+            </div>
+          </div>
         </div>
       </section>
 
       {/* Related Posts */}
-      <section className="border-t border-gray-200 dark:border-gray-800 py-12 px-6">
-        <div className="max-w-6xl mx-auto">
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-8">
+      <section className="border-t border-kx-line bg-kx-wash py-16 sm:py-20">
+        <div className="mx-auto w-full max-w-[1200px] px-5 sm:px-8">
+          <h2 className="font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head sm:text-4xl">
             More from the Blog
           </h2>
-          <div className="grid md:grid-cols-3 gap-6">
+          <div className="mt-9 grid grid-cols-1 gap-5 md:grid-cols-3 md:gap-6">
             {relatedPosts.map((related) => (
               <Link
                 key={related.slug}
                 href={`/blog/${related.slug}`}
-                className="group block bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-5 hover:shadow-md hover:border-[#0A66C2]/30 transition-all"
+                className="group flex min-w-0 flex-col rounded-3xl border border-kx-line bg-kx-surface p-6 kx-card-shadow transition-all duration-200 hover:-translate-y-1 hover:border-kx-cobalt/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kx-cobalt sm:p-7"
               >
-                <span className="text-xs font-medium text-[#0A66C2] mb-2 block">
+                <span className="inline-flex self-start rounded-full bg-kx-cobalt-tint px-3 py-1 text-[13px] font-semibold text-kx-cobalt">
                   {related.category}
                 </span>
-                <h3 className="font-semibold text-gray-900 dark:text-white group-hover:text-[#0A66C2] transition-colors mb-2 line-clamp-2">
+                <h3 className="mt-4 line-clamp-2 font-kxd text-lg font-semibold leading-snug tracking-tight text-kx-head transition-colors group-hover:text-kx-cobalt">
                   {related.title}
                 </h3>
-                <p className="text-sm text-gray-500 dark:text-gray-400 line-clamp-2">
+                <p className="mt-2.5 line-clamp-2 text-[15px] leading-relaxed text-kx-muted">
                   {related.description}
                 </p>
+                <span className="mt-auto inline-flex items-center gap-1 pt-5 text-sm font-semibold text-kx-cobalt">
+                  Read article
+                  <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                </span>
               </Link>
             ))}
           </div>
         </div>
       </section>
-    </>
+    </div>
   );
 }

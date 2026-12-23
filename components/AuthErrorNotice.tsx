@@ -34,15 +34,17 @@ export default function AuthErrorNotice({ code, supportEmail }: { code: string; 
 
   return (
     // Below the landing header (z-50), so its phone menu opens over this.
-    <div role="alert" className="fixed inset-x-0 top-20 z-40 flex justify-center px-4">
-      <div className="flex w-full max-w-xl items-start gap-3 rounded-card border border-bad/30 bg-bad-tint p-4 text-sm text-text shadow-lift-lg">
-        <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-bad" />
-        <p className="min-w-0 flex-1 leading-relaxed">
+    <div role="alert" className="pointer-events-none fixed inset-x-0 top-20 z-40 flex justify-center px-4 font-kxb">
+      <div className="pointer-events-auto flex w-full max-w-xl items-start gap-3 rounded-2xl border border-kx-line bg-kx-surface p-4 text-[15px] text-kx-ink kx-float-shadow">
+        <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-kx-red/10 text-kx-red">
+          <AlertTriangle className="h-[18px] w-[18px]" />
+        </span>
+        <p className="min-w-0 flex-1 self-center leading-relaxed">
           {message}
           {needsSupport && (
             <>
               {" "}Write to{" "}
-              <a className="font-semibold underline" href={`mailto:${supportEmail}`}>
+              <a className="break-words font-semibold text-kx-cobalt underline underline-offset-4" href={`mailto:${supportEmail}`}>
                 {supportEmail}
               </a>{" "}
               and we will sort it out.
@@ -50,9 +52,10 @@ export default function AuthErrorNotice({ code, supportEmail }: { code: string; 
           )}
         </p>
         <button
+          type="button"
           onClick={() => setOpen(false)}
           aria-label="Dismiss"
-          className="rounded-control p-1 text-text-3 transition-colors hover:text-text"
+          className="flex-shrink-0 rounded-full p-1.5 text-kx-muted transition-colors hover:bg-kx-ink/5 hover:text-kx-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kx-cobalt"
         >
           <X className="h-4 w-4" />
         </button>

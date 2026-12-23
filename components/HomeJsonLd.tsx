@@ -9,11 +9,12 @@ import { COMPANY, companyPostalAddress } from "@/lib/company";
  * rather than injected after hydration - S-03 requires it to be server-rendered,
  * and a crawler that does not run JavaScript must still see it.
  *
- * The FAQPage block is NOT here. It lives in components/LandingPage.tsx, built
- * from the same `faqs` array the page renders, because S-03 requires the schema
- * to match the visible FAQ word for word. Generating it from S-09's 13 questions
- * while the page still shows its current six would be a mismatch, and replacing
- * the visible FAQ is D-09, which is blocked on F-03/F-04/F-05/F-07.
+ * The FAQPage block is NOT here. It is emitted by Faq() in
+ * components/home/Closing.tsx, built from the same `faqs` array
+ * (components/home/content.ts, five questions) the page renders, because S-03
+ * requires the schema to match the visible FAQ word for word. Generating it from
+ * S-09's 13 questions while the page shows these five would be a mismatch, and
+ * replacing the visible FAQ is D-09, which is blocked on F-03/F-04/F-05/F-07.
  *
  * The operating entity (legalName, registered address, email, telephone) comes
  * from lib/company.ts, so it matches the footer, /contact and the legal pages.
@@ -72,8 +73,9 @@ const softwareApplication = {
     "AI tool that plans, writes, schedules and publishes LinkedIn posts, images and newsletter drafts.",
   publisher: { "@type": "Organization", name: "Kruti.io", legalName: COMPANY.name },
   // The trial plus the one paid plan, in both currencies the homepage shows
-  // (₹999 and $19, from hooks/useCheckout.ts PRICE). Keep in step with the
-  // pricing section in components/LandingPage.tsx.
+  // (₹999 and $19, from hooks/useCheckout.ts PRICE). Keep in step with `trial`
+  // and `pro` in components/home/content.ts (rendered by Pricing() in
+  // components/home/Closing.tsx).
   offers: [
     {
       "@type": "Offer",

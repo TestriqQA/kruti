@@ -69,6 +69,10 @@ const PUBLIC_API_PREFIXES = [
   // D-19: a visitor hitting a dead link is usually signed out, and that is
   // precisely the 404 worth recording. Rate limited in the route itself.
   "/api/log-404",
+  // The public contact form: the people who most need it cannot sign in.
+  // Rate limited, size capped and validated in the route itself; it reads no
+  // session and stores nothing.
+  "/api/contact",
 ];
 
 function matchesPrefix(pathname: string, prefixes: string[]): boolean {

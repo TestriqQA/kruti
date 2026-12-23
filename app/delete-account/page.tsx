@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { AlertTriangle, Mail, Trash2 } from "lucide-react";
 import { COMPANY } from "@/lib/company";
 import { absoluteUrl } from "@/lib/site-url";
+import PublicHeader, { PageIntro } from "@/components/home/PublicHeader";
+import Footer from "@/components/Footer";
 
 /**
  * Public account-deletion page (Google Play data-safety requirement).
@@ -50,122 +52,136 @@ const KEPT = [
 
 export default function DeleteAccountPage() {
   return (
-    <main className="min-h-screen bg-white px-6 py-14 dark:bg-gray-950">
-      <div className="mx-auto w-full max-w-2xl">
-        <Link href="/" className="inline-flex items-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="Kruti.io" width={160} height={66} className="h-12 w-auto" />
-        </Link>
+    <div className="flex min-h-screen flex-col bg-kx-page font-kxb text-kx-ink antialiased">
+      <PublicHeader />
+      <PageIntro
+        title="Delete your account"
+        lead={
+          <>
+            You can permanently delete your Kruti.io account and the data we hold about you. This
+            page explains exactly what happens and how to do it, from the app or the website.
+          </>
+        }
+      />
 
-        <h1 className="mt-10 font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-gray-100">
-          Delete your account
-        </h1>
-        <p className="mt-3 text-base leading-relaxed text-slate-600 dark:text-slate-400">
-          You can permanently delete your Kruti.io account and the data we hold about you. This
-          page explains exactly what happens and how to do it, from the app or the website.
-        </p>
+      <main className="flex-1 px-5 py-12 sm:px-8 sm:py-16">
+        <div className="mx-auto w-full max-w-3xl space-y-6">
+          <div className="flex items-start gap-3.5 rounded-3xl border border-kx-red/30 bg-kx-red/[0.07] p-5 sm:px-8 sm:py-6">
+            <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-kx-red/10 text-kx-red">
+              <AlertTriangle className="h-[18px] w-[18px]" />
+            </span>
+            <p className="min-w-0 max-w-[68ch] self-center text-base leading-relaxed text-kx-ink">
+              Deletion is immediate and cannot be undone. We cannot recover anything afterwards, so
+              export anything you want to keep first.
+            </p>
+          </div>
 
-        <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900/40 dark:bg-amber-900/20">
-          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
-          <p className="text-sm leading-relaxed text-amber-900 dark:text-amber-200">
-            Deletion is immediate and cannot be undone. We cannot recover anything afterwards, so
-            export anything you want to keep first.
+          {/* ── How ──────────────────────────────────────────────── */}
+          <section className="rounded-3xl border border-kx-line bg-kx-surface p-6 kx-card-shadow sm:p-8">
+            <h2 className="font-kxd text-2xl font-semibold tracking-tight text-kx-head">
+              How to delete it
+            </h2>
+
+            <div className="mt-6 grid grid-cols-1 gap-4">
+              <div className="min-w-0 rounded-2xl border border-kx-line bg-kx-wash p-5 sm:p-6">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-kx-cobalt-tint text-kx-cobalt">
+                    <Trash2 className="h-[18px] w-[18px]" />
+                  </span>
+                  <h3 className="font-kxd text-lg font-semibold tracking-tight text-kx-head">
+                    Yourself, in Settings
+                  </h3>
+                </div>
+                <ol className="mt-4 max-w-[68ch] list-decimal space-y-2 pl-5 text-base leading-relaxed text-kx-ink marker:text-kx-muted">
+                  <li>Sign in to Kruti.io, in the mobile app or on the website.</li>
+                  <li>
+                    Open <strong>Settings</strong>.
+                  </li>
+                  <li>
+                    Scroll to <strong>Delete your account</strong>, type{" "}
+                    <code className="rounded-md border border-kx-line bg-kx-surface px-1.5 py-0.5 font-mono text-sm text-kx-ink">
+                      DELETE MY ACCOUNT
+                    </code>{" "}
+                    and confirm.
+                  </li>
+                </ol>
+                <p className="mt-4 text-[15px] leading-relaxed text-kx-muted">
+                  You do not need an active subscription to do this.
+                </p>
+                <Link
+                  href="/login?callbackUrl=%2Fsettings"
+                  className="mt-5 inline-flex items-center justify-center rounded-full bg-kx-btn px-6 py-3 text-[15px] font-semibold text-white shadow-[0_1px_0_0_rgb(255_255_255/0.25)_inset,0_12px_28px_-10px_rgb(37_99_235/0.65)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-kx-btn-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kx-cobalt"
+                >
+                  Sign in to Settings
+                </Link>
+              </div>
+
+              <div className="min-w-0 rounded-2xl border border-kx-line bg-kx-wash p-5 sm:p-6">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-kx-violet-tint text-kx-violet">
+                    <Mail className="h-[18px] w-[18px]" />
+                  </span>
+                  <h3 className="font-kxd text-lg font-semibold tracking-tight text-kx-head">
+                    Or ask us to do it
+                  </h3>
+                </div>
+                <p className="mt-4 max-w-[68ch] text-base leading-relaxed text-kx-ink">
+                  Email{" "}
+                  <a
+                    href={`mailto:${COMPANY.supportEmail}?subject=Account%20deletion%20request`}
+                    className="break-words font-medium text-kx-cobalt underline-offset-4 hover:underline"
+                  >
+                    {COMPANY.supportEmail}
+                  </a>{" "}
+                  from the address on your account, with the subject &ldquo;Account deletion
+                  request&rdquo;. We verify the request comes from the account holder before acting on
+                  it, and confirm in writing once it is done.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* ── What goes ────────────────────────────────────────── */}
+          <section className="rounded-3xl border border-kx-line bg-kx-surface p-6 kx-card-shadow sm:p-8">
+            <h2 className="font-kxd text-2xl font-semibold tracking-tight text-kx-head">
+              What is deleted
+            </h2>
+            <ul className="mt-5 max-w-[68ch] list-disc space-y-2 pl-5 text-base leading-relaxed text-kx-ink marker:text-kx-cobalt">
+              {REMOVED.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="rounded-3xl border border-kx-line bg-kx-surface p-6 kx-card-shadow sm:p-8">
+            <h2 className="font-kxd text-2xl font-semibold tracking-tight text-kx-head">
+              What is not deleted
+            </h2>
+            <dl className="mt-5 max-w-[68ch] space-y-5">
+              {KEPT.map((item) => (
+                <div key={item.what}>
+                  <dt className="text-base font-semibold text-kx-ink">
+                    {item.what}
+                  </dt>
+                  <dd className="mt-1 text-base leading-relaxed text-kx-muted">
+                    {item.why}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <p className="px-1 pt-2 text-[15px] leading-relaxed text-kx-muted">
+            For how we handle your data generally, see our{" "}
+            <Link href="/privacy" className="font-medium text-kx-cobalt underline-offset-4 hover:underline">
+              Privacy Policy
+            </Link>
+            .
           </p>
         </div>
+      </main>
 
-        {/* ── How ──────────────────────────────────────────────── */}
-        <h2 className="mt-10 font-display text-xl font-semibold text-slate-900 dark:text-gray-100">
-          How to delete it
-        </h2>
-
-        <div className="mt-4 space-y-4">
-          <div className="rounded-2xl border border-slate-200 p-5 dark:border-white/10">
-            <div className="flex items-center gap-2">
-              <Trash2 className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-gray-100">
-                Yourself, in Settings
-              </h3>
-            </div>
-            <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              <li>Sign in to Kruti.io, in the mobile app or on the website.</li>
-              <li>
-                Open <strong>Settings</strong>.
-              </li>
-              <li>
-                Scroll to <strong>Delete your account</strong>, type{" "}
-                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs dark:bg-white/[0.08]">
-                  DELETE MY ACCOUNT
-                </code>{" "}
-                and confirm.
-              </li>
-            </ol>
-            <p className="mt-3 text-sm text-slate-500 dark:text-slate-500">
-              You do not need an active subscription to do this.
-            </p>
-            <Link
-              href="/login?callbackUrl=%2Fsettings"
-              className="mt-4 inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-            >
-              Sign in to Settings
-            </Link>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 p-5 dark:border-white/10">
-            <div className="flex items-center gap-2">
-              <Mail className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-gray-100">
-                Or ask us to do it
-              </h3>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              Email{" "}
-              <a
-                href={`mailto:${COMPANY.supportEmail}?subject=Account%20deletion%20request`}
-                className="text-blue-600 hover:underline dark:text-blue-400"
-              >
-                {COMPANY.supportEmail}
-              </a>{" "}
-              from the address on your account, with the subject &ldquo;Account deletion
-              request&rdquo;. We verify the request comes from the account holder before acting on
-              it, and confirm in writing once it is done.
-            </p>
-          </div>
-        </div>
-
-        {/* ── What goes ────────────────────────────────────────── */}
-        <h2 className="mt-10 font-display text-xl font-semibold text-slate-900 dark:text-gray-100">
-          What is deleted
-        </h2>
-        <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-          {REMOVED.map((item) => (
-            <li key={item}>{item}</li>
-          ))}
-        </ul>
-
-        <h2 className="mt-8 font-display text-xl font-semibold text-slate-900 dark:text-gray-100">
-          What is not deleted
-        </h2>
-        <dl className="mt-3 space-y-3">
-          {KEPT.map((item) => (
-            <div key={item.what}>
-              <dt className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                {item.what}
-              </dt>
-              <dd className="mt-0.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                {item.why}
-              </dd>
-            </div>
-          ))}
-        </dl>
-
-        <p className="mt-10 border-t border-slate-200 pt-6 text-sm leading-relaxed text-slate-500 dark:border-white/10 dark:text-slate-500">
-          For how we handle your data generally, see our{" "}
-          <Link href="/privacy" className="text-blue-600 hover:underline dark:text-blue-400">
-            Privacy Policy
-          </Link>
-          .
-        </p>
-      </div>
-    </main>
+      <Footer />
+    </div>
   );
 }

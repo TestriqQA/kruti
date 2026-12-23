@@ -45,22 +45,18 @@ export default function ReviewLoginForm() {
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      aria-labelledby="review-login-title"
-      className="w-full rounded-xl border border-dashed border-slate-300 bg-white/70 p-5 dark:border-white/15 dark:bg-white/[0.03]"
-    >
+    <form onSubmit={handleSubmit} aria-labelledby="review-login-title" className="w-full">
       <div className="flex items-center gap-2">
-        <KeyRound className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-        <h2 id="review-login-title" className="text-sm font-semibold text-slate-900 dark:text-white">
+        <KeyRound className="h-4 w-4 flex-shrink-0 text-kx-muted" />
+        <h2 id="review-login-title" className="text-[15px] font-semibold text-kx-ink">
           Reviewer login
         </h2>
       </div>
-      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+      <p className="mt-1 text-sm leading-relaxed text-kx-muted">
         For payment-gateway verification only. Everyone else, continue with LinkedIn.
       </p>
 
-      <label htmlFor="review-email" className="mt-4 block text-xs font-medium text-slate-700 dark:text-slate-300">
+      <label htmlFor="review-email" className="mt-4 block text-sm font-medium text-kx-ink">
         Email
       </label>
       <input
@@ -70,10 +66,10 @@ export default function ReviewLoginForm() {
         required
         value={email}
         onChange={(e) => setEmail(e.target.value)}
-        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-white/15 dark:bg-white/5 dark:text-white"
+        className="mt-1.5 w-full rounded-xl border border-kx-line bg-kx-surface px-3.5 py-3 text-base text-kx-ink outline-none transition-colors placeholder:text-kx-muted focus:border-kx-cobalt focus:ring-2 focus:ring-kx-cobalt/25"
       />
 
-      <label htmlFor="review-password" className="mt-3 block text-xs font-medium text-slate-700 dark:text-slate-300">
+      <label htmlFor="review-password" className="mt-3 block text-sm font-medium text-kx-ink">
         Password
       </label>
       <input
@@ -83,11 +79,11 @@ export default function ReviewLoginForm() {
         required
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-white/15 dark:bg-white/5 dark:text-white"
+        className="mt-1.5 w-full rounded-xl border border-kx-line bg-kx-surface px-3.5 py-3 text-base text-kx-ink outline-none transition-colors placeholder:text-kx-muted focus:border-kx-cobalt focus:ring-2 focus:ring-kx-cobalt/25"
       />
 
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-3 text-sm font-medium text-kx-red">
           {error}
         </p>
       )}
@@ -95,7 +91,7 @@ export default function ReviewLoginForm() {
       <button
         type="submit"
         disabled={busy}
-        className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-700 disabled:opacity-60 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+        className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full border border-kx-line bg-kx-surface px-7 py-3 text-[15px] font-semibold text-kx-head transition-colors hover:border-kx-cobalt/50 hover:bg-kx-wash disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kx-cobalt"
       >
         {busy && <Loader2 className="h-4 w-4 animate-spin" />}
         {busy ? "Signing in..." : "Sign in as reviewer"}

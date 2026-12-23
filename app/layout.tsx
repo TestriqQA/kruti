@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter, Plus_Jakarta_Sans } from "next/font/google";
+import { Inter, Inter_Tight, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { AnalyticsConsent } from "@/components/AnalyticsConsent";
@@ -11,6 +11,16 @@ const display = Plus_Jakarta_Sans({
   subsets: ["latin"],
   weight: ["500", "600", "700", "800"],
   variable: "--font-display",
+  fallback: ["ui-sans-serif", "system-ui", "Segoe UI", "Helvetica", "Arial", "sans-serif"],
+  display: "swap",
+});
+
+// Public pages (Dec 2026 redesign): Inter Tight for headlines; text stays Inter.
+// The signed-in app keeps Plus Jakarta Sans (font-display).
+const kxDisplay = Inter_Tight({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-kx-display",
   fallback: ["ui-sans-serif", "system-ui", "Segoe UI", "Helvetica", "Arial", "sans-serif"],
   display: "swap",
 });
@@ -66,7 +76,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning className="scroll-smooth">
-      <body className={cn(inter.className, inter.variable, display.variable, "bg-white dark:bg-gray-950 text-gray-900 dark:text-gray-100")}>
+      <body className={cn(inter.className, inter.variable, display.variable, kxDisplay.variable, "bg-white dark:bg-gray-950 text-gray-900 dark:text-gray-100")}>
         <Providers>{children}</Providers>
         {/* Google Analytics loads only after the visitor allows it here. */}
         <AnalyticsConsent />

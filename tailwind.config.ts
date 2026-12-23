@@ -40,6 +40,25 @@ const config: Config = {
         bad: { DEFAULT: t("bad"), tint: t("bad-tint") },
         violet: { DEFAULT: t("violet"), tint: t("violet-tint") },
         pink: { DEFAULT: t("pink"), tint: t("pink-tint") },
+
+        // ── Kruti brand tokens for the public pages (app/globals.css) ──────
+        kx: {
+          page: t("kx-page"),
+          wash: t("kx-wash"),
+          surface: t("kx-surface"),
+          line: t("kx-line"),
+          ink: t("kx-ink"),
+          muted: t("kx-muted"),
+          head: t("kx-head"),
+          navy: t("kx-navy"),
+          cobalt: { DEFAULT: t("kx-cobalt"), tint: t("kx-cobalt-tint") },
+          btn: { DEFAULT: t("kx-btn"), hover: t("kx-btn-hover") },
+          deep: { DEFAULT: t("kx-deep"), 2: t("kx-deep-2"), line: t("kx-deep-line"), ink: t("kx-deep-ink"), muted: t("kx-deep-muted") },
+          violet: { DEFAULT: t("kx-violet"), tint: t("kx-violet-tint") },
+          leaf: { DEFAULT: t("kx-leaf"), tint: t("kx-leaf-tint") },
+          marigold: { DEFAULT: t("kx-marigold"), ink: t("kx-marigold-ink") },
+          red: t("kx-red"),
+        },
       },
       borderRadius: {
         card: "var(--radius-card)",
@@ -51,6 +70,9 @@ const config: Config = {
       },
       fontFamily: {
         display: ["var(--font-display)", "ui-sans-serif", "system-ui", "sans-serif"],
+        // Public pages: Inter Tight for headlines, Inter for text.
+        kxd: ["var(--font-kx-display)", "ui-sans-serif", "system-ui", "sans-serif"],
+        kxb: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
       },
       keyframes: {
         "fade-up": {
