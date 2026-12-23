@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import LandingPage from "@/components/LandingPage";
 import LoginChooser from "@/components/LoginChooser";
 import { isReviewLoginEnabled } from "@/lib/review-login";
+import AuthErrorNotice from "@/components/AuthErrorNotice";
+import { COMPANY } from "@/lib/company";
 
 /**
  * The callbackUrl as a path on this site, or undefined. A signed-in visitor is
@@ -20,7 +22,7 @@ function sameSitePath(raw: string | undefined): string | undefined {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: { callbackUrl?: string };
+  searchParams: { callbackUrl?: string; error?: string };
 }) {
   const callbackUrl = sameSitePath(searchParams.callbackUrl);
   const session = await getServerSession(authOptions);
@@ -30,8 +32,21 @@ export default async function LoginPage({
   // Decided on the server: only while the REVIEW_LOGIN_* env vars are set does
   // /login become a two-option sign-in page (LinkedIn + reviewer form). Otherwise
   // it is the landing page exactly as before, and the chooser's code is never sent.
+  // A failed sign-in lands here with ?error=<code> (pages.error): say why.
+  const error = typeof searchParams.error === "string" ? searchParams.error.slice(0, 40) : "";
+  const notice = error ? <AuthErrorNotice code={error} supportEmail={COMPANY.supportEmail} /> : null;
   if (isReviewLoginEnabled()) {
-    return <LoginChooser callbackUrl={callbackUrl} />;
+    return (
+      <>
+        {notice}
+        <LoginChooser callbackUrl={callbackUrl} />
+      </>
+    );
   }
-  return <LandingPage callbackUrl={callbackUrl} />;
+  return (
+    <>
+      {notice}
+      <LandingPage callbackUrl={callbackUrl} />
+    </>
+  );
 }
