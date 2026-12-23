@@ -21,6 +21,9 @@ interface TokenRefreshResult {
 /** Buffer: refresh token 7 days before expiry to avoid edge cases */
 const EXPIRY_BUFFER_SECS = 7 * 24 * 60 * 60;
 
+/** A token this close to expiry is not handed to a publish that may take minutes. */
+const LAST_USE_MARGIN_SECS = 5 * 60;
+
 /**
  * Check if a user's LinkedIn access token is still valid.
  * Returns the token if valid, or null if expired/missing.
@@ -53,8 +56,9 @@ export async function getValidAccessToken(userId: string): Promise<string | null
   // so a token inside the 7-day buffer used to be thrown away while still
   // valid: every publish, manual and scheduled, failed from day 53 after the
   // last sign-in. A token that has not expired is still used; only a truly
-  // expired one asks the user to sign in again.
-  if (account.expires_at > Math.floor(Date.now() / 1000)) {
+  // expired one asks the user to sign in again. The last 5 minutes do not
+  // count: a carousel publish can outlast them and fail as "revoked".
+  if (account.expires_at > Math.floor(Date.now() / 1000) + LAST_USE_MARGIN_SECS) {
     return account.access_token;
   }
 
