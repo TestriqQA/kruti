@@ -331,6 +331,18 @@ export default function PostEditorClient({
   const charLimit = 3000;
 
   async function handleSave() {
+    await savePost();
+  }
+
+  /**
+   * Saves the post. True only when the server took it.
+   *
+   * forPublish is the save "Post to LinkedIn" makes first: content only. The
+   * publish sets the status itself, and sending the status and date here let a
+   * refused schedule (a Ready post with a time already gone) block the save -
+   * after which the publish went out with the text as last saved.
+   */
+  async function savePost(forPublish = false): Promise<boolean> {
     cancelAutoSave(); // Prevent race with auto-save
     setSaving(true);
     try {
@@ -344,13 +356,12 @@ export default function PostEditorClient({
       const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          title, 
-          body, 
-          hashtags, 
-          status, 
-          humanModeOverride: humanMode, 
-          scheduledAt,
+        body: JSON.stringify({
+          title,
+          body,
+          hashtags,
+          ...(forPublish ? {} : { status, scheduledAt }),
+          humanModeOverride: humanMode,
           customSignature: signature === (postSignature || "") ? null : signature,
         }),
       });
@@ -364,7 +375,7 @@ export default function PostEditorClient({
           gaps: Array.isArray(data.gaps) ? data.gaps : [],
         });
         toast(data.error || "Could not save this post", "error");
-        return;
+        return false;
       }
 
       setSaveError(null);
@@ -373,6 +384,10 @@ export default function PostEditorClient({
       toast("Post saved successfully", "success");
       setTimeout(() => setSaved(false), 2000);
       router.refresh();
+      return true;
+    } catch {
+      toast("Could not reach the server. Nothing was saved.", "error");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -612,8 +627,9 @@ export default function PostEditorClient({
 
   async function handlePostToLinkedIn() {
     setShowPublishChecklist(false);
-    // Save first, then post
-    await handleSave();
+    // Save first, then post. A refused save stops here: publishing would send
+    // the text as last saved, without what is on screen.
+    if (!(await savePost(true))) return;
     setPosting(true);
     setPostResult(null);
     try {
