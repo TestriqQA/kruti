@@ -15,9 +15,11 @@ import { MOBILE_IMAGE_BUDGET_MS } from "@/lib/generation/image-pipeline";
  *   Accept: application/x-ndjson  -> streamed per-post progress
  *   anything else                 -> one JSON response when the run finishes
  *
- * A 401 is always an HTTP status, never a stream event. There is no 429 from
- * this pipeline: the cap of 10 posts per call plus bounded concurrency is what
- * bounds it, so the app limits its bulk action to 10 selected posts instead.
+ * A 401 is always an HTTP status, never a stream event. Runs are limited per
+ * user (lib/generation/bulk-images.ts): one at a time, and 3 per 10 minutes for
+ * non-admins. A refused run is an error event with rateLimited: true (and
+ * retryAfterSecs for the count limit), which a buffered caller gets as HTTP 429.
+ * The app still limits its bulk action to 10 selected posts.
  * Posts that cannot start before the deadline come back as skipped (reason
  * "time") and the done event carries `skipped`.
  *

@@ -8,6 +8,7 @@ import {
 } from "@/lib/generation/image-pipeline";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
+import { checkRateLimit } from "@/lib/rate-limit";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
 import { appendImageHistory } from "@/lib/image-history";
@@ -53,7 +54,48 @@ async function runPool<T>(items: T[], limit: number, fn: (item: T) => Promise<vo
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
 }
 
+/**
+ * Bulk runs per user: one at a time, and at most BULK_RUNS per window. The
+ * single-image, carousel and photo-frame routes were rate-limited, this one
+ * was not - with Duplicate minting fresh posts, one account could loop
+ * ten-post runs (two tabs at once) and burn the paid image budget unchecked.
+ * In-process, like every other limit here (lib/rate-limit.ts): one app
+ * container serves production.
+ */
+const BULK_RUNS = { maxRequests: 3, windowSecs: 600 };
+const runningBulk = new Set<string>();
+
 export async function runBulkImageGeneration(
+  userId: string,
+  postIds: string[] | undefined,
+  send: SendFn,
+  signal?: AbortSignal,
+  deadline?: number,
+): Promise<void> {
+  if (runningBulk.has(userId)) {
+    const message = "An image run is already going for your account. Wait for it to finish, then try again.";
+    send({ type: "preflight", key: "ratelimit", status: "error", message });
+    send({ type: "error", message, rateLimited: true });
+    return;
+  }
+  // Admins (testing, support) are not held to the run count; one at a time still applies.
+  const role = (await prisma.user.findUnique({ where: { id: userId }, select: { role: true } }))?.role;
+  const rl = role === "admin" ? { allowed: true, retryAfterSecs: 0 } : checkRateLimit(userId, "image-gen-bulk", BULK_RUNS);
+  if (!rl.allowed) {
+    const message = `Too many image runs. Try again in ${rl.retryAfterSecs}s.`;
+    send({ type: "preflight", key: "ratelimit", status: "error", message });
+    send({ type: "error", message, rateLimited: true, retryAfterSecs: rl.retryAfterSecs });
+    return;
+  }
+  runningBulk.add(userId);
+  try {
+    await runBulkImageGenerationOnce(userId, postIds, send, signal, deadline);
+  } finally {
+    runningBulk.delete(userId);
+  }
+}
+
+async function runBulkImageGenerationOnce(
   userId: string,
   postIds: string[] | undefined,
   send: SendFn,
