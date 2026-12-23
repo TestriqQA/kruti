@@ -337,7 +337,10 @@ export default function SettingsClient({ user }: { user: User | null }) {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setShowCancelConfirm(false);
-        const end = sub?.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : null;
+        // A date only when it is still ahead: in the grace days after a missed
+        // renewal it is already past, and a failed renewal is cancelled at once.
+        const endAt = sub?.currentPeriodEnd ? new Date(sub.currentPeriodEnd) : null;
+        const end = endAt && endAt > new Date() && sub?.status === "active" ? endAt.toLocaleDateString() : null;
         toast(
           end
             ? `Subscription cancelled. You keep access until ${end}, and you will not be charged again.`

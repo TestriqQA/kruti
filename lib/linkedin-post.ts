@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { getValidAccessToken } from "@/lib/linkedin-token";
 import { shouldShowWatermark } from "@/lib/subscription-check";
-import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage } from "@/lib/post-text";
+import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage, parseStoredHashtags } from "@/lib/post-text";
 import { cleanInline } from "@/lib/format";
 import { imagesToPdf } from "@/lib/images-to-pdf";
 import { readLinkedFile } from "@/lib/storage";
@@ -220,7 +220,7 @@ async function publishToLinkedIn(
 
   // Build full post text: hook → body → hashtags → signature → watermark
   // (lib/post-text.ts, the same assembly the editor counts).
-  const hashtags = post.hashtags ? (JSON.parse(post.hashtags) as string[]) : [];
+  const hashtags = parseStoredHashtags(post.hashtags);
   // User's post signature (appended to every post, overridden by customSignature if present)
   let signature = user?.postSignature?.trim();
   if (post.customSignature !== undefined && post.customSignature !== null) {

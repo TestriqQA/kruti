@@ -27,6 +27,9 @@ export function useAutoSave({
   const isDirtyRef = useRef(false);
   // The values on screen now, for the save on leaving (see the unmount effect).
   const latestRef = useRef({ title, body, customSignature, isPublished });
+  // The autosave request in flight, so the save on leaving goes after it and
+  // an older text cannot land last.
+  const pendingRef = useRef<Promise<unknown> | null>(null);
   latestRef.current = { title, body, customSignature, isPublished };
 
   const isDirty =
@@ -78,7 +81,7 @@ export function useAutoSave({
       savingRef.current = true;
       setStatus("saving");
       try {
-        const res = await fetch(`/api/content/${postId}`, {
+        const request = fetch(`/api/content/${postId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ 
@@ -87,6 +90,8 @@ export function useAutoSave({
             customSignature: currentSignature 
           }),
         });
+        pendingRef.current = request.catch(() => null);
+        const res = await request;
 
         if (res.ok) {
           lastSavedRef.current = { title: currentTitle, body: currentBody, customSignature: currentSignature };
@@ -154,12 +159,14 @@ export function useAutoSave({
       const saved = lastSavedRef.current;
       if (l.isPublished) return;
       if (l.title === saved.title && l.body === saved.body && l.customSignature === saved.customSignature) return;
-      fetch(`/api/content/${postId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: l.title, body: l.body, customSignature: l.customSignature }),
-        keepalive: true,
-      }).catch(() => {});
+      const send = () =>
+        fetch(`/api/content/${postId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: l.title, body: l.body, customSignature: l.customSignature }),
+          keepalive: true,
+        }).catch(() => {});
+      (pendingRef.current ?? Promise.resolve()).then(send, send);
     };
   }, [cancelAutoSave, postId]);
 

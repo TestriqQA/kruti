@@ -280,7 +280,10 @@ export default function PostEditorClient({
   const [posting, setPosting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [postResult, setPostResult] = useState<{ success: boolean; error?: string } | null>(null);
+  // unknown: the request may or may not have reached LinkedIn (dropped
+  // connection, a proxy error page). Shown as a warning, never as a failure:
+  // "Failed" invites a retry, and a retry could post it twice.
+  const [postResult, setPostResult] = useState<{ success: boolean; error?: string; unknown?: boolean } | null>(null);
   /**
    * Why the last save was refused, when it was.
    *
@@ -612,13 +615,8 @@ export default function PostEditorClient({
   }
 
   function handleCopy() {
-    let fullText = `${body}\n\n${hashtags.map((h) => `#${h}`).join(" ")}`;
-    if (signature.trim()) {
-      fullText += `\n\n${signature.trim()}`;
-    }
-    if (showWatermark) {
-      fullText += `\n\n${WATERMARK_TEXT}`;
-    }
+    // The same text a publish sends, and the counter counts (lib/post-text.ts).
+    const fullText = assemblePostText({ title, body, hashtags, signature, watermark: showWatermark });
     navigator.clipboard.writeText(fullText);
     setCopied(true);
     toast("Copied to clipboard", "success");
@@ -657,7 +655,7 @@ export default function PostEditorClient({
       if (!data) {
         // We cannot tell whether LinkedIn took the post. Never say it failed:
         // a retry could post it twice. Reload what the server recorded.
-        setPostResult({ success: false, error: "We could not confirm the result." });
+        setPostResult({ success: false, unknown: true });
         toast("We could not confirm whether the post went out. Check LinkedIn before trying again.", "error");
         router.refresh();
       } else if (data.success) {
@@ -681,7 +679,7 @@ export default function PostEditorClient({
       // The connection dropped after the request left: LinkedIn may have the
       // post. The spinner used to stop with no message at all, and the user
       // clicked again.
-      setPostResult({ success: false, error: "We could not confirm the result." });
+      setPostResult({ success: false, unknown: true });
       toast("Connection lost while posting. Check LinkedIn before trying again - the post may already be there.", "error");
       router.refresh();
     } finally {
@@ -1325,16 +1323,18 @@ export default function PostEditorClient({
       )}
 
       {postResult && (
-        <div className={cn("rounded-control p-4 flex items-start gap-3", postResult.success ? "bg-ok-tint border border-ok/30" : "bg-bad-tint border border-bad/30")}>
+        <div className={cn("rounded-control p-4 flex items-start gap-3", postResult.success ? "bg-ok-tint border border-ok/30" : postResult.unknown ? "bg-warn-tint border border-warn/30" : "bg-bad-tint border border-bad/30")}>
           {postResult.success ? (
             <CheckCircle className="w-5 h-5 text-ok flex-shrink-0" />
           ) : (
-            <AlertCircle className="w-5 h-5 text-bad flex-shrink-0" />
+            <AlertCircle className={cn("w-5 h-5 flex-shrink-0", postResult.unknown ? "text-warn" : "text-bad")} />
           )}
-          <p className={cn("min-w-0 break-words text-sm", postResult.success ? "text-ok" : "text-bad")}>
+          <p className={cn("min-w-0 break-words text-sm", postResult.success ? "text-ok" : postResult.unknown ? "text-warn" : "text-bad")}>
             {postResult.success
               ? "Successfully posted to LinkedIn!"
-              : `Failed to post: ${postResult.error}`}
+              : postResult.unknown
+                ? "We could not confirm whether this post went out. Check your LinkedIn profile before posting it again, then reload this page."
+                : `Failed to post: ${postResult.error}`}
           </p>
         </div>
       )}

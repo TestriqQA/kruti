@@ -8,7 +8,7 @@ import { isStorableImageStyle } from "@/lib/image-categories";
 import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
 import { armsInPast, PAST_TIME_MESSAGE, PUBLISHED_BY_HAND_MESSAGE } from "@/lib/post-schedule";
 import { mediaLinksAllowed } from "@/lib/post-media";
-import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage } from "@/lib/post-text";
+import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage, parseStoredHashtags } from "@/lib/post-text";
 import { shouldShowWatermark } from "@/lib/subscription-check";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
@@ -115,7 +115,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     });
     const pick = <T,>(key: string, current: T): T => (key in body ? (body[key] as T) : current);
     const customSignature = pick<string | null>("customSignature", existing.customSignature);
-    const hashtagsRaw = "hashtags" in body ? body.hashtags : existing.hashtags ? JSON.parse(existing.hashtags) : [];
+    const hashtagsRaw = "hashtags" in body ? body.hashtags : parseStoredHashtags(existing.hashtags);
     const length = assemblePostText({
       title: pick<string | null>("title", existing.title),
       body: pick<string | null>("body", existing.body),

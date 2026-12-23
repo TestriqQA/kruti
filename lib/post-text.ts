@@ -32,7 +32,11 @@ export function assemblePostText(input: {
     parts.push("");
   }
   parts.push(formatPostBody(input.body));
-  const tags = (input.hashtags ?? []).filter(Boolean);
+  // Strings only: a malformed stored value must not throw on a publish or a
+  // save. Empty tags are dropped (they used to publish as a bare "#").
+  const tags = Array.isArray(input.hashtags)
+    ? input.hashtags.filter((h): h is string => typeof h === "string" && h.length > 0)
+    : [];
   if (tags.length > 0) {
     parts.push("");
     parts.push(tags.map((h) => `#${h}`).join(" "));
@@ -50,6 +54,17 @@ export function assemblePostText(input: {
 }
 
 /** The message for a post whose assembled text is over LinkedIn's limit. */
+/** Stored hashtags (a JSON array in a text column), never throwing on a bad value. */
+export function parseStoredHashtags(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export function overLimitMessage(length: number): string {
   return `This post is ${length.toLocaleString("en-IN")} characters with its hook, hashtags and signature. LinkedIn allows ${LINKEDIN_TEXT_LIMIT.toLocaleString("en-IN")}. Shorten it by ${(length - LINKEDIN_TEXT_LIMIT).toLocaleString("en-IN")} characters.`;
 }
