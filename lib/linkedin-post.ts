@@ -144,7 +144,36 @@ function canFallBackFrom(result: LinkedInPostResult): boolean {
 
 const FALLBACK_SAFE_STATUSES = new Set([400, 403, 404, 413, 415]);
 
+/** Shown when LinkedIn refuses a post because another of the user's posts already has that text. */
+const SAME_AS_ANOTHER_MESSAGE =
+  "LinkedIn refused this post because another of your posts already on LinkedIn has the same text. Change the wording, then publish again.";
+
+/**
+ * Publishes a post. A duplicate refusal (result.duplicateOf) normally means
+ * this very post is already live - an earlier attempt was cut off after
+ * LinkedIn created it - and the callers reconcile the post to that share.
+ *
+ * That is wrong when the share belongs to ANOTHER post of the user: a copy made
+ * with Duplicate carries the same text, LinkedIn refuses it, and the copy was
+ * then marked Published and linked to the original's share, with no error
+ * anywhere. Such a refusal is reported as a failure the user can fix.
+ */
 export async function postToLinkedIn(
+  userId: string,
+  post: Parameters<typeof publishToLinkedIn>[1]
+): Promise<LinkedInPostResult> {
+  const result = await publishToLinkedIn(userId, post);
+  if (!result.duplicateOf) return result;
+  const other = await prisma.post.findFirst({
+    where: { linkedinPostId: result.duplicateOf, plan: { userId } },
+    select: { id: true },
+  });
+  if (!other) return result;
+  console.warn(`[publish] duplicate of ${result.duplicateOf}, which another post (${other.id}) already holds - reported as a failure`);
+  return { ...result, duplicateOf: undefined, error: SAME_AS_ANOTHER_MESSAGE };
+}
+
+async function publishToLinkedIn(
   userId: string,
   post: {
     title?: string | null;   // Hook / opening line - prepended with line breaks

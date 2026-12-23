@@ -836,7 +836,10 @@ export async function stopRecurringBilling(userId: string, logTag: string): Prom
     select: { razorpaySubscriptionId: true, status: true },
   });
   const refId = sub?.razorpaySubscriptionId;
-  if (!sub || !refId?.startsWith("sub_") || sub.status === "canceled") return;
+  // A row we show as "canceled" is still asked about: an admin cancel used to
+  // change only our row, so Razorpay can still be charging a canceled user.
+  // Razorpay reports an ended subscription as stopped, which counts as done.
+  if (!sub || !refId?.startsWith("sub_")) return;
 
   if (!razorpayConfigured()) {
     // Production: erasing now would leave a subscription charging a card with

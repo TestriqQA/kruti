@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { checkActiveSubscription } from "@/lib/subscription-check";
+import { claimPostAllowance } from "@/lib/post-allowance";
 
 export async function POST(
   req: NextRequest,
@@ -37,26 +38,40 @@ export async function POST(
   if (!original)
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
 
-  const duplicate = await prisma.post.create({
-    data: {
-      planId: original.planId,
-      title: `${original.title} (copy)`,
-      body: original.body,
-      postType: original.postType,
-      style: original.style,
-      // Copied like the web route, so the copy keeps the image category the
-      // posts model chose instead of falling back to a default.
-      imageStyle: original.imageStyle,
-      hashtags: original.hashtags,
-      status: "draft",
-      weekNumber: original.weekNumber,
-      imagePrompt: original.imagePrompt,
-      humanModeOverride: original.humanModeOverride,
-      // Deliberately NOT copied — a copy starts unscheduled and unpublished:
-      // scheduledAt, imageUrl, images, imageGenCount, imageHistory,
-      // postedToLinkedIn, linkedinPostId, postError.
-    },
-  });
+  // A copy is a new post, so it uses one from the allowance like any other
+  // (lib/post-allowance.ts). Free copies let a capped account keep making posts.
+  const claim = await claimPostAllowance(userId);
+  if (!claim.ok) {
+    return NextResponse.json({ error: claim.message, postLimitReached: claim.status === 429 }, { status: claim.status });
+  }
+
+  const duplicate = await prisma.post
+    .create({
+      data: {
+        planId: original.planId,
+        // Same title: it is the hook published at the top of the LinkedIn post,
+        // and " (copy)" went out with it.
+        title: original.title,
+        body: original.body,
+        postType: original.postType,
+        style: original.style,
+        // Copied like the web route, so the copy keeps the image category the
+        // posts model chose instead of falling back to a default.
+        imageStyle: original.imageStyle,
+        hashtags: original.hashtags,
+        status: "draft",
+        weekNumber: original.weekNumber,
+        imagePrompt: original.imagePrompt,
+        humanModeOverride: original.humanModeOverride,
+        // Deliberately NOT copied — a copy starts unscheduled and unpublished:
+        // scheduledAt, imageUrl, images, imageGenCount, imageHistory,
+        // postedToLinkedIn, linkedinPostId, postError.
+      },
+    })
+    .catch(async (err) => {
+      await claim.refund();
+      throw err;
+    });
 
   return NextResponse.json({ post: duplicate });
 }
