@@ -1,4 +1,8 @@
 import { PDFDocument } from "pdf-lib";
+import { readLinkedFile } from "@/lib/storage";
+
+/** Per slide; a 4K PNG is well under this. */
+const MAX_SLIDE_BYTES = 40 * 1024 * 1024;
 
 /**
  * Build a single PDF (one image per page) from a list of image URLs.
@@ -14,9 +18,8 @@ export async function imagesToPdf(imageUrls: string[]): Promise<Uint8Array | nul
 
   for (const url of imageUrls) {
     try {
-      const res = await fetch(url);
-      if (!res.ok) continue;
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      // Only our own stored files (readLinkedFile): slides come from a user-writable field.
+      const bytes = new Uint8Array(await readLinkedFile(url, MAX_SLIDE_BYTES));
 
       const isPng = bytes[0] === 0x89 && bytes[1] === 0x50; // \x89PNG
       const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8; // JPEG SOI

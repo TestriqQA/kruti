@@ -4,12 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { startOfCycle } from "@/lib/post-quota";
 import { checkCanStartWebCheckout } from "@/lib/billing";
+import { PAYMENTS_UNAVAILABLE_MESSAGE, paymentsBypassed, razorpayConfigured } from "@/lib/razorpay";
 
-// Auto-detect dev mode: bypasses payment only when Razorpay keys are missing
-const DEV_MODE =
-  !process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-  !process.env.RAZORPAY_KEY_SECRET ||
-  process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID === "rzp_test_REPLACE_ME";
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -26,10 +22,16 @@ export async function POST(req: NextRequest) {
     // no body → default INR
   }
 
+  // Production with no Razorpay keys: refuse. Never activate without payment.
+  if (!razorpayConfigured() && !paymentsBypassed()) {
+    console.error("[Checkout] Razorpay keys are not configured in production - checkout refused");
+    return NextResponse.json({ error: PAYMENTS_UNAVAILABLE_MESSAGE }, { status: 503 });
+  }
+
   // ── DEV BYPASS ─────────────────────────────────────────────────────────────
-  // When Razorpay keys are not configured, immediately activate the subscription
-  // so the full app flow can be tested without a real payment gateway.
-  if (DEV_MODE) {
+  // Local development only (paymentsBypassed): with no Razorpay keys, activate
+  // at once so the app flow can be tested without a payment gateway.
+  if (paymentsBypassed()) {
     const currentPeriodEnd = new Date();
     currentPeriodEnd.setFullYear(currentPeriodEnd.getFullYear() + 1);
 

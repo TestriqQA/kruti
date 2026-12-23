@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { isPostUpload, putFile } from "@/lib/storage";
+import { isPostUpload, putFile, readLinkedFile } from "@/lib/storage";
 import { cropOnePixelBorder } from "@/lib/image-edit";
 import { replaceImageHistoryGroup } from "@/lib/image-history";
 
@@ -10,11 +10,13 @@ import { replaceImageHistoryGroup } from "@/lib/image-history";
 // give it room beyond the default serverless limit.
 export const maxDuration = 60;
 
+/** A 4K PNG is well under this; anything larger is not one of our images. */
+const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
+
 /** Fetch a blob image, crop 1px off every side, re-upload, and return the new URL. */
 async function cropAndReupload(url: string, postId: string, idx: number): Promise<string> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch image (${res.status})`);
-  const input = Buffer.from(await res.arrayBuffer());
+  // Only our own stored files: the URL comes from a user-writable field.
+  const input = await readLinkedFile(url, MAX_IMAGE_BYTES);
   const { buffer, ext, contentType } = await cropOnePixelBorder(input);
   // A cropped upload is still the user's own photo: it keeps the upload name,
   // so "Frame this photo" still finds it and cost reports still leave it out
