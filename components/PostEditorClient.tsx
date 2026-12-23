@@ -1177,7 +1177,7 @@ export default function PostEditorClient({
           >
             <option value="draft">Draft</option>
             <option value="ready">Ready (auto-post)</option>
-            <option value="published">Published</option>
+            {status === "published" && <option value="published">Published</option>}
           </select>
         </div>
 
@@ -1927,7 +1927,7 @@ export default function PostEditorClient({
               >
                 <option value="draft">Draft</option>
                 <option value="ready">Ready (auto-post)</option>
-                <option value="published">Published</option>
+                {status === "published" && <option value="published">Published</option>}
               </select>
             </div>
             {/* Auto-Publish Schedule */}

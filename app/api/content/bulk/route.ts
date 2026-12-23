@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { notPublishingNow } from "@/lib/publish-lock";
+import { armsInPast } from "@/lib/post-schedule";
 import { localTimeToUTC, toZonedDayKey } from "@/lib/timezone";
 
 // POST /api/content/bulk
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
       id: { in: postIds },
       plan: { userId: session.user.id },
     },
-    select: { id: true, scheduledAt: true, postedToLinkedIn: true },
+    select: { id: true, scheduledAt: true, postedToLinkedIn: true, status: true },
   });
 
   if (posts.length !== postIds.length) {
@@ -119,19 +120,28 @@ export async function POST(req: NextRequest) {
     }
 
     case "status": {
-      const allowed = ["draft", "ready", "published"];
+      // "published" is set only by a publish (see the PATCH route).
+      const allowed = ["draft", "ready"];
       if (!status || !allowed.includes(status)) {
-        return NextResponse.json({ error: "status must be draft, ready, or published" }, { status: 400 });
+        return NextResponse.json({ error: "status must be draft or ready" }, { status: 400 });
       }
+      // Marking Ready must not arm a post whose time has already passed: the
+      // cron would publish it within a minute (armsInPast).
+      const now = new Date();
+      const past = new Set(
+        posts
+          .filter((p) => !p.postedToLinkedIn && armsInPast(p, { status, scheduledAt: p.scheduledAt }, now))
+          .map((p) => p.id)
+      );
       const result = await prisma.post.updateMany({
         where: {
-          id: { in: validIds },
+          id: { in: validIds.filter((id) => !past.has(id)) },
           postedToLinkedIn: false,
           ...notPublishingNow(),
         },
         data: { status, postError: null },
       });
-      return NextResponse.json({ updated: result.count });
+      return NextResponse.json({ updated: result.count, skippedPast: past.size });
     }
 
     case "delete": {
