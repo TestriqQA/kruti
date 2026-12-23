@@ -653,9 +653,19 @@ export function buildModelImagePrompt(
   for (const c of spec.chips ?? []) add("one small pill reads", c);
   // The spec already capped labels to the style's text load; labelsFor() is
   // only the safety net for a spec that came without `labels`.
+  const beforeLabels = pieces.length;
   for (const l of spec.labels ?? labelsFor(style.textLoad, spec.nodes)) {
     add("one element in the artwork is labelled", l);
   }
+  const labelCount = pieces.length - beforeLabels;
+  // A label that starts with a number was drawn as that many boxes, each
+  // lettered with it, and a spare sheet got a word of its own (22 Dec 2026).
+  const labelRule =
+    labelCount > 0
+      ? [
+          `The artwork has exactly ${labelCount} labelled element${labelCount === 1 ? "" : "s"}, one for each label above. A label is a name, never a count: a label that begins with a number still names one single element. Draw no second copy of a labelled element. Apart from the pieces of text listed above, nothing in the scene carries wording: any other box, note, card or sheet stays blank.`,
+        ]
+      : [];
 
   const textBlock =
     pieces.length === 0
@@ -668,6 +678,7 @@ export function buildModelImagePrompt(
           ...pieces.map((p) => `  ${p.role} "${p.text}"`),
           `That is ${pieces.length} piece${pieces.length === 1 ? "" : "s"} of text in the entire image, and there must be no others. Count them as you compose. Each appears once and only once - never repeat a string, never shorten or paraphrase one, never invent an extra caption to fill a gap.`,
           `Letter the words inside the quote marks and not the quote marks themselves, and do not letter any wording from these instructions.`,
+          ...labelRule,
           ...SURFACE_TEXT_RULES,
         ].join("\n");
 
