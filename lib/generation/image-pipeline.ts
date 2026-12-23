@@ -85,7 +85,11 @@ export const CODE_RENDER_EXPECTED_MS = 1_500;
 const BROWSER_RENDER_EXPECTED_MS = 3_000;
 /** The most one browser attempt may take before the stand-in takes over. */
 const BROWSER_RENDER_TIMEOUT_MS = 12_000;
-/** sharp checks + OCR (8s budget, up to three passes, inside verifyModelImage) on a warm worker. */
+/**
+ * sharp checks + OCR (8s budget, up to three passes, inside verifyModelImage) on a warm worker.
+ * The scene-label read (1.7-3.3s measured, LABEL_CHECK_MS at most) is not reserved here: it runs
+ * only in the time OCR leaves, and is skipped when that is too little.
+ */
 const MODEL_VERIFY_EXPECTED_MS = 8_500;
 /** OCR budget passed to verifyModelImage - same as its own default. Most images use one ~0.7s pass. */
 const OCR_BUDGET_MS = 8_000;

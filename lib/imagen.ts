@@ -663,7 +663,7 @@ export function buildModelImagePrompt(
   const labelRule =
     labelCount > 0
       ? [
-          `The artwork has exactly ${labelCount} labelled element${labelCount === 1 ? "" : "s"}, one for each label above. A label is a name, never a count: a label that begins with a number still names one single element. Draw no second copy of a labelled element, and no other box, note, card or sheet that would want wording of its own.`,
+          `The artwork has exactly ${labelCount} labelled element${labelCount === 1 ? "" : "s"}, one for each label above. A label is a name, never a count: a label that begins with a number still names one single element. Draw no second copy of a labelled element. Apart from the pieces of text listed above, nothing in the scene carries wording: any other box, note, card or sheet stays blank.`,
         ]
       : [];
 

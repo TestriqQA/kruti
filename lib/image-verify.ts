@@ -729,11 +729,17 @@ async function repeatedSceneText(buffer: Buffer, spec: ImageSpec, budgetMs: numb
       const key = normalizeText(r.text);
       seen.set(key, (seen.get(key) ?? 0) + r.count);
     }
+    // A named brand is drawn once as its mark and may be the label too, the
+    // same allowance extraTextIssues() gives it.
+    const brandKeys = new Set((spec.brands ?? []).map(normalizeText));
+    const allowed = (t: string) => (brandKeys.has(normalizeText(t)) ? 2 : 1);
     const issues = targets
-      .filter((t) => (seen.get(normalizeText(t)) ?? 0) > 1)
+      .filter((t) => (seen.get(normalizeText(t)) ?? 0) > allowed(t))
       // No count in the note: the reading is sure of "more than once", not of how many.
       .map((t) => `"${t}" is written more than once - it names ONE element: draw that element once and letter it once`);
     console.log(`[ImageVerify] label read: ${Date.now() - started}ms, ${readings.length} strings, ${issues.length} repeated`);
+    // The reading that cost a redraw, so a wrong count can be audited.
+    if (issues.length > 0) console.warn(`[ImageVerify] label read saw: ${readings.map((r) => `${r.text} x${r.count}`).join(" | ").slice(0, 600)}`);
     return issues;
   } catch (err) {
     console.warn(`[ImageVerify] label read skipped after ${Date.now() - started}ms: ${(err as Error).message}`);
