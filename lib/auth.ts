@@ -87,6 +87,7 @@ export const authOptions: NextAuthOptions = {
       }
       // Always fetch fresh data from DB so role/subscription changes take effect immediately
       const uid = (token.uid as string) ?? user?.id;
+      let deleted = false;
       if (uid) {
         try {
           const dbUser = await prisma.user.findUnique({
@@ -94,59 +95,67 @@ export const authOptions: NextAuthOptions = {
             include: { subscription: true },
           });
 
-          // If user doesn't exist in DB anymore (deleted), invalidate token
+          // The account is gone (deleted here, on another device, or by an admin).
           if (!dbUser) {
-            // This will cause getServerSession to return null or invalid session
-            return { ...token, uid: undefined, exp: 0, error: "UserNotFound" };
+            deleted = true;
           }
 
-          // ── Lifetime free subscription for qualifying email domains ──
-          // @testriq.com and @cinutedigital.com users get permanent free access.
-          // This runs on every JWT refresh, so even existing users are auto-upgraded.
-          if (isLifetimeFreeEmail(dbUser.email)) {
-            const wasUpgraded = await ensureLifetimeSubscription(uid);
-            if (wasUpgraded) {
-              // Re-fetch subscription after upgrade
-              dbUser.subscription = await prisma.subscription.findUnique({
-                where: { userId: uid },
-              });
+          if (dbUser) {
+            // ── Lifetime free subscription for qualifying email domains ──
+            // @testriq.com and @cinutedigital.com users get permanent free access.
+            // This runs on every JWT refresh, so even existing users are auto-upgraded.
+            if (isLifetimeFreeEmail(dbUser.email)) {
+              const wasUpgraded = await ensureLifetimeSubscription(uid);
+              if (wasUpgraded) {
+                // Re-fetch subscription after upgrade
+                dbUser.subscription = await prisma.subscription.findUnique({
+                  where: { userId: uid },
+                });
+              }
             }
-          }
-          // ── End lifetime free check ──
+            // ── End lifetime free check ──
 
-          // Auto-create 7-day trial subscription if missing (normal users only)
-          if (dbUser && !dbUser.subscription) {
-            const trialEnd = new Date();
-            trialEnd.setDate(trialEnd.getDate() + 7);
-            try {
-              dbUser.subscription = await prisma.subscription.upsert({
-                where: { userId: uid },
-                create: {
-                  userId: uid,
-                  status: "trialing",
-                  trialEnd,
-                  currency: "INR",
-                },
-                update: {},
-              });
-              console.log(`Created 7-day trial for user ${uid} in JWT callback`);
-            } catch (err) {
-              console.error("Failed to upsert trial in JWT:", err);
+            // Auto-create 7-day trial subscription if missing (normal users only)
+            if (dbUser && !dbUser.subscription) {
+              const trialEnd = new Date();
+              trialEnd.setDate(trialEnd.getDate() + 7);
+              try {
+                dbUser.subscription = await prisma.subscription.upsert({
+                  where: { userId: uid },
+                  create: {
+                    userId: uid,
+                    status: "trialing",
+                    trialEnd,
+                    currency: "INR",
+                  },
+                  update: {},
+                });
+                console.log(`Created 7-day trial for user ${uid} in JWT callback`);
+              } catch (err) {
+                console.error("Failed to upsert trial in JWT:", err);
+              }
             }
-          }
 
-          token.uid = uid;
-          token.role = dbUser?.role ?? "user";
-          token.onboardingCompleted = dbUser?.onboardingCompleted ?? false;
-          token.subscriptionStatus = dbUser?.subscription?.status ?? "none";
-          token.trialEnd = dbUser?.subscription?.trialEnd?.toISOString() ?? null;
-          // Lets middleware apply the same period-end rule as the DB guards
-          // (lib/entitlement.ts) instead of trusting "active" forever.
-          token.currentPeriodEnd = dbUser?.subscription?.currentPeriodEnd?.toISOString() ?? null;
+            token.uid = uid;
+            token.role = dbUser?.role ?? "user";
+            token.onboardingCompleted = dbUser?.onboardingCompleted ?? false;
+            token.subscriptionStatus = dbUser?.subscription?.status ?? "none";
+            token.trialEnd = dbUser?.subscription?.trialEnd?.toISOString() ?? null;
+            // Lets middleware apply the same period-end rule as the DB guards
+            // (lib/entitlement.ts) instead of trusting "active" forever.
+            token.currentPeriodEnd = dbUser?.subscription?.currentPeriodEnd?.toISOString() ?? null;
+          }
         } catch (err) {
           console.error("JWT callback DB fetch error:", err);
         }
       }
+      // A deleted account's cookie used to keep a session with no user id
+      // (encode() overwrites the exp: 0 that was meant to end it). Pages read
+      // that as signed in, the dashboard threw, and the browser was stuck
+      // between the 500 page and redirects until its cookies were cleared.
+      // Throwing here makes NextAuth drop the session and clear its cookie
+      // (core/routes/session.js), so the browser is simply signed out.
+      if (deleted) throw new Error("UserNotFound: this account no longer exists");
       return token;
     },
     async session({ session, token }) {

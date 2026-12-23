@@ -3,6 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import OnboardingWizard from "@/components/OnboardingWizard";
+import SessionRefreshRedirect from "@/components/SessionRefreshRedirect";
 import { assessProfile, resolveToneKey, isTemplateAudience } from "@/lib/profile-completeness";
 
 export default async function OnboardingPage() {
@@ -41,7 +42,12 @@ export default async function OnboardingPage() {
   // with whatever is already saved, so it is a top-up rather than a redo. A
   // complete profile still goes straight to the dashboard, so nobody is stuck
   // in a loop.
-  if (user?.onboardingCompleted && assessment.complete) redirect("/dashboard");
+  //
+  // Not a server redirect: middleware routes by the session cookie, which can
+  // still say "not onboarded" (onboarding finished on another device, or the
+  // session update after the wizard failed). Middleware would send /dashboard
+  // straight back here - an endless loop. The cookie is refreshed first.
+  if (user?.onboardingCompleted && assessment.complete) return <SessionRefreshRedirect to="/dashboard" />;
 
   return (
     <OnboardingWizard
