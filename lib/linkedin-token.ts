@@ -43,10 +43,19 @@ export async function getValidAccessToken(userId: string): Promise<string | null
     return account.access_token;
   }
 
-  // Token is expired or about to expire - try to refresh
+  // Inside the buffer (or expired): try to refresh.
   const result = await refreshAccessToken(userId);
   if (result.success && result.accessToken) {
     return result.accessToken;
+  }
+
+  // Refresh is not possible for this app (LinkedIn gives it no refresh token),
+  // so a token inside the 7-day buffer used to be thrown away while still
+  // valid: every publish, manual and scheduled, failed from day 53 after the
+  // last sign-in. A token that has not expired is still used; only a truly
+  // expired one asks the user to sign in again.
+  if (account.expires_at > Math.floor(Date.now() / 1000)) {
+    return account.access_token;
   }
 
   return null;

@@ -199,6 +199,8 @@ export interface CarouselSpecResult {
   slides: ImageSpec[];
   theme: ImageTheme;
   degraded: boolean;
+  /** Set only when degraded: the planner ran out of time, or was unavailable. */
+  degradedReason?: SpecDegradedReason;
 }
 
 export interface SpecCallOptions {
@@ -1488,7 +1490,7 @@ export async function getCarouselSpecPlan(
   const heads = [headlineFromTitle(post.title), "Point 1", "Point 2", "The Takeaway"];
   const roles: SlideRole[] = ["cover", "point", "point", "close"];
   const slides = heads.map((headline, i) => ({ ...toSlide({ headline, slideRole: roles[i] }, theme.id), degraded: true }));
-  return { slides, theme, degraded: true };
+  return { slides, theme, degraded: true, degradedReason: result.reason };
 }
 
 /**
