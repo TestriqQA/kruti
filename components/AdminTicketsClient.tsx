@@ -6,6 +6,8 @@ import { LifeBuoy, Loader2, MessageSquare, ImageIcon, Check, Copy } from "lucide
 import Avatar from "@/components/Avatar";
 import PostImage from "@/components/PostImage";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/hooks/useHydrated";
+import { formatInTimeZone } from "date-fns-tz";
 import { useToast } from "@/components/Toast";
 import {
   parseAttachments,
@@ -27,11 +29,17 @@ const STATUS_STYLE: Record<string, string> = {
 /** Compact two-line stamp: a table row cannot afford a full date string. */
 function Stamp({ iso }: { iso: string }) {
   const d = new Date(iso);
+  // Browser timezone after load; UTC on both sides for the hydration render.
+  const hydrated = useHydrated();
   return (
     <span className="whitespace-nowrap text-xs text-gray-600 dark:text-gray-400">
-      {d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "2-digit" })}
+      {hydrated
+        ? d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "2-digit" })
+        : formatInTimeZone(d, "UTC", "dd MMM yy")}
       <span className="block text-[11px] tabular-nums text-gray-400 dark:text-gray-500">
-        {d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+        {hydrated
+          ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+          : formatInTimeZone(d, "UTC", "HH:mm")}
       </span>
     </span>
   );

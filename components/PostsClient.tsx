@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
+import { useHydrated } from "@/hooks/useHydrated";
+import { formatInTimeZone } from "date-fns-tz";
 import {
   FileText, Search, Linkedin, Calendar, CheckSquare, Square,
   Trash2, Clock, CheckCircle, Loader2, X, AlertCircle,
@@ -46,11 +48,18 @@ function InlineSchedule({ post, onUpdate }: { post: Post; onUpdate: (id: string,
     return d.getDay() === 0 || d.getDay() === 6;
   })();
 
+  // Shown in the browser's timezone. The hydration render uses UTC on both
+  // sides so it matches the server HTML.
+  const hydrated = useHydrated();
   const displayDate = initDate
-    ? initDate.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+    ? hydrated
+      ? initDate.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+      : formatInTimeZone(initDate, "UTC", "d MMM yyyy")
     : "No date";
   const displayTime = initDate
-    ? initDate.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })
+    ? hydrated
+      ? initDate.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })
+      : formatInTimeZone(initDate, "UTC", "hh:mm aaa")
     : "";
 
   async function handleSave() {
@@ -165,6 +174,7 @@ export default function PostsClient({
   postsRemaining: number;
 }) {
   const router = useRouter();
+  const hydrated = useHydrated();
   // Image generation runs in GenerationProvider (above every page), so it keeps
   // going if the user navigates away mid-batch.
   const {
@@ -459,7 +469,7 @@ export default function PostsClient({
     .sort((a, b) => new Date(a.scheduledAt!).getTime() - new Date(b.scheduledAt!).getTime())[0];
   const weeksHeld = new Set(posts.map((p) => p.weekLabel)).size;
   const shortDate = (d: Date | string) =>
-    new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: hydrated ? undefined : "UTC" });
 
   // One rule, shared with the cron - see lib/post-schedule.ts. This was three
   // byte-identical copies that could only say scheduled/draft/published, so a

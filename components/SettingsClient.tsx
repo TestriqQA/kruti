@@ -3,6 +3,7 @@
 import DeleteAccountSection from "@/components/DeleteAccountSection";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { useHydrated } from "@/hooks/useHydrated";
 import { Save, Loader2, CheckCircle, Plus, X, CreditCard, AlertCircle, AlertTriangle, RefreshCw, ChevronDown, Circle } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { cn, safeJsonParse } from "@/lib/utils";
@@ -148,6 +149,13 @@ function FieldNote({
 export default function SettingsClient({ user }: { user: User | null }) {
   const { toast } = useToast();
   const router = useRouter();
+  // Billing dates print in the browser's own locale and timezone. The server
+  // has neither, so the hydration render uses a fixed format on both sides.
+  const hydrated = useHydrated();
+  const localDate = (d: Date | string) =>
+    hydrated
+      ? new Date(d).toLocaleDateString()
+      : new Date(d).toLocaleDateString("en-US", { timeZone: "UTC" });
 
   // Basic profile
   const [headline, setHeadline] = useState(user?.headline ?? "");
@@ -785,17 +793,17 @@ export default function SettingsClient({ user }: { user: User | null }) {
                 </div>
                 {sub.currentPeriodEnd && subStatus === "active" && (
                   <p className="text-xs text-text-2">
-                    Renews {new Date(sub.currentPeriodEnd).toLocaleDateString()}
+                    Renews {localDate(sub.currentPeriodEnd)}
                   </p>
                 )}
                 {sub.trialEnd && subStatus === "trialing" && (
                   <p className="text-xs text-text-2">
-                    Trial ends {new Date(sub.trialEnd).toLocaleDateString()}
+                    Trial ends {localDate(sub.trialEnd)}
                   </p>
                 )}
                 {subStatus === "expired" && sub.status !== "trialing" && sub.currentPeriodEnd && (
                   <p className="text-xs text-text-2">
-                    Ended {new Date(sub.currentPeriodEnd).toLocaleDateString()} - renew to keep creating posts
+                    Ended {localDate(sub.currentPeriodEnd)} - renew to keep creating posts
                   </p>
                 )}
               </div>

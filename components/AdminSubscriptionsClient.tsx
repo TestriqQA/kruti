@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import { CreditCard, Clock, AlertTriangle, XCircle, Filter, Plus } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/hooks/useHydrated";
 import { displaySubscriptionStatus } from "@/lib/entitlement";
 import { useToast } from "@/components/Toast";
 
@@ -60,6 +61,8 @@ export default function AdminSubscriptionsClient({
   initialSubscriptions: SubscriptionRow[];
   statusCounts: Record<string, number>;
 }) {
+  // Browser timezone after load; UTC on both sides for the hydration render.
+  const hydrated = useHydrated();
   const [subs, setSubs] = useState<SubscriptionRow[]>(initialSubscriptions);
   const [activeTab, setActiveTab] = useState("all");
   const [loading, setLoading] = useState(false);
@@ -143,7 +146,7 @@ export default function AdminSubscriptionsClient({
 
   const formatDate = (d: string | Date | null) => {
     if (!d) return "-";
-    return new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    return new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: hydrated ? undefined : "UTC" });
   };
 
   const isExpired = (d: string | Date | null) => {
