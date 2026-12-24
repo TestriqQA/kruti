@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import { startGlobalLoading, stopGlobalLoading } from "@/lib/loading-indicator";
 import {
   ChevronRight,
@@ -140,6 +140,8 @@ function Recommended() {
 }
 
 interface OnboardingWizardProps {
+  /** Whose draft this is: the browser keeps one, whoever is signed in. */
+  userId: string;
   user: {
     name?: string | null;
     headline?: string | null;
@@ -179,7 +181,7 @@ function Counter({ value, min, max }: { value: number; min?: number; max?: numbe
   );
 }
 
-export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWizardProps) {
+export default function OnboardingWizard({ userId, user, isTopUp = false }: OnboardingWizardProps) {
   const { update } = useSession();
   const { toast } = useToast();
 
@@ -387,6 +389,8 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
       const saved = localStorage.getItem(STORAGE_KEY);
       if (!saved) return;
       const draft = JSON.parse(saved);
+      // Someone else's, left after they signed out here. Replaced by the save below.
+      if (draft.owner && draft.owner !== userId) return;
       if (draft.step) setStep(draft.step);
       if (draft.headline) setHeadline(draft.headline);
       if (draft.industry) setIndustry(draft.industry);
@@ -406,7 +410,7 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
     } catch {
       /* ignore corrupt localStorage */
     }
-  }, []);
+  }, [userId]);
 
   // Auto-save draft to localStorage whenever form changes
   const saveDraft = useCallback(() => {
@@ -414,6 +418,7 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
+          owner: userId,
           step, headline, industry, summary, skills, positioning, tone,
           contentGoals, contentStyles,
           audienceWho, audiencePain, audienceOutcome, audienceText, audienceTouched,
@@ -423,7 +428,7 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
       /* storage full - ignore */
     }
   }, [
-    step, headline, industry, summary, skills, positioning, tone,
+    userId, step, headline, industry, summary, skills, positioning, tone,
     contentGoals, contentStyles,
     audienceWho, audiencePain, audienceOutcome, audienceText, audienceTouched,
   ]);
@@ -553,8 +558,20 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
       <div className="bg-card rounded-3xl shadow-lift-lg w-full max-w-2xl overflow-hidden">
         {/* Header */}
         <div className="px-8 pt-7 pb-6 border-b border-edge-soft">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto mb-5" />
+          <div className="flex items-start justify-between gap-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto mb-5" />
+            {/* The only way out for someone who came in with the wrong account:
+                every other page sends them back here. */}
+            <button
+              type="button"
+              onClick={() => signOut({ callbackUrl: "/" })}
+              disabled={submitting}
+              className="ring-focus mt-1 rounded-control text-sm font-medium text-text-2 transition-colors hover:text-text disabled:opacity-50"
+            >
+              Sign out
+            </button>
+          </div>
           <h1 className="text-2xl font-bold font-display text-text">
             {isTopUp ? "Finish your profile" : "Welcome to Kruti.io"}
           </h1>
