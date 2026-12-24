@@ -1071,6 +1071,13 @@ export default function PostEditorClient({
         body: JSON.stringify({ action: "delete", postIds: [post.id] }),
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.deleted === 0) {
+          // Published from another tab or by auto-publish since this page loaded.
+          toast("This post is already on LinkedIn, so it was not deleted.", "error");
+          router.refresh();
+          return;
+        }
         toast("Post deleted", "info");
         router.push("/posts");
       } else {

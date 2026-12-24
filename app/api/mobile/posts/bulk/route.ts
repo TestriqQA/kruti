@@ -95,10 +95,10 @@ export async function POST(req: NextRequest) {
     }
 
     case "delete": {
-      await prisma.post.deleteMany({
+      const { count } = await prisma.post.deleteMany({
         where: { id: { in: validIds }, postedToLinkedIn: false },
       });
-      return NextResponse.json({ deleted: validIds.length });
+      return NextResponse.json({ deleted: count, skippedPublished: validIds.length - count });
     }
 
     default:

@@ -407,8 +407,12 @@ export default function PostsClient({
       if (!res.ok) throw new Error(data.error || "Action failed");
 
       if (action === "delete") {
-        setPosts((prev) => prev.filter((p) => !selected.has(p.id)));
-        showFeedback(`${data.deleted} post${data.deleted !== 1 ? "s" : ""} deleted`);
+        // Published posts are never deleted here, so they stay in the list.
+        setPosts((prev) => prev.filter((p) => !selected.has(p.id) || p.postedToLinkedIn));
+        showFeedback(
+          `${data.deleted} post${data.deleted !== 1 ? "s" : ""} deleted` +
+            (data.skippedPublished > 0 ? ` - ${data.skippedPublished} skipped (already on LinkedIn)` : "")
+        );
       } else if (action === "schedule-time") {
         // Update status to ready; actual date+time refreshed via router.refresh()
         setPosts((prev) =>
