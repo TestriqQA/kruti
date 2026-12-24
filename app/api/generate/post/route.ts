@@ -10,7 +10,20 @@ import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { formatPostBody, cleanGeneratedTitle } from "@/lib/format";
+import { rewriteRefusal } from "@/lib/publish-lock";
 
+/**
+ * Writes a new version of one post and returns it WITHOUT saving it.
+ *
+ * It used to save the result itself. The model takes many seconds, so a user
+ * who left the editor (or lost the connection) in the meantime had their own
+ * text replaced with no Undo. The editor now saves the new text once it is on
+ * screen (PATCH /api/content/[id] with rewrite: true). If nobody is there to
+ * receive it, the post stays as it was.
+ *
+ * Body: { postId, humanMode? }. humanMode is the mode the user is switching to.
+ * It is not saved here either: the editor saves it together with the text.
+ */
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
@@ -48,6 +61,9 @@ export async function POST(req: NextRequest) {
   });
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
 
+  const refusal = rewriteRefusal(post);
+  if (refusal) return NextResponse.json(refusal, { status: 409 });
+
   const user = await prisma.user.findUnique({ where: { id: session.user.id } });
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
@@ -61,9 +77,12 @@ export async function POST(req: NextRequest) {
     strategy.weeks?.find((w) => w.weekNumber === post.weekNumber)?.theme ??
     "Professional Insights";
 
-  // Determine effective human mode: per-post override, else Human Mode by default
+  // Determine effective human mode: the mode being switched to, else the
+  // per-post override, else Human Mode by default
   const effectiveHumanMode =
-    post.humanModeOverride !== null && post.humanModeOverride !== undefined
+    typeof body.humanMode === "boolean"
+      ? body.humanMode
+      : post.humanModeOverride !== null && post.humanModeOverride !== undefined
       ? post.humanModeOverride
       : true;
 
@@ -84,17 +103,12 @@ export async function POST(req: NextRequest) {
       imagePrompt: string;
     }>(prompt, SINGLE_POST_SCHEMA);
 
-    const updated = await prisma.post.update({
-      where: { id: postId },
-      data: {
-        title: cleanGeneratedTitle(generated.title),
-        body: formatPostBody(generated.body),
-        hashtags: JSON.stringify(generated.hashtags),
-        imagePrompt: generated.imagePrompt,
-      },
+    return NextResponse.json({
+      title: cleanGeneratedTitle(generated.title),
+      body: formatPostBody(generated.body),
+      hashtags: generated.hashtags,
+      imagePrompt: generated.imagePrompt,
     });
-
-    return NextResponse.json(updated);
   } catch (err) {
     console.error("Single post regeneration error:", err);
     return NextResponse.json({ error: "Failed to regenerate post" }, { status: 500 });

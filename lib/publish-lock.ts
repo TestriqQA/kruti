@@ -40,3 +40,27 @@ export function notPublishingNow(now: Date = new Date()) {
 
 export const PUBLISH_IN_FLIGHT_MESSAGE =
   "This post is being published to LinkedIn right now. Wait a moment, then refresh to see the result.";
+
+export const REWRITE_LIVE_MESSAGE = "This post is already on LinkedIn, so its text was not changed.";
+
+/**
+ * The 409 body when an AI rewrite may not replace this post's text, or null when
+ * it may. The flags are the ones the publish and edit routes already send.
+ *
+ * A rewrite of a post that is live, or on its way out, leaves Kruti showing
+ * text LinkedIn does not have. A rewrite takes many seconds, so this check alone
+ * is not enough: the write itself also carries rewritableNow() in its WHERE.
+ */
+export function rewriteRefusal(post: {
+  status: string;
+  updatedAt: Date;
+  postedToLinkedIn: boolean;
+}): { error: string; inFlight?: true; alreadyPublished?: true } | null {
+  if (post.postedToLinkedIn) return { error: REWRITE_LIVE_MESSAGE, alreadyPublished: true };
+  return isPublishInFlight(post) ? { error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true } : null;
+}
+
+/** Prisma WHERE fragment for saving a rewrite: not live, and not being published. */
+export function rewritableNow() {
+  return { postedToLinkedIn: false, ...notPublishingNow() };
+}
