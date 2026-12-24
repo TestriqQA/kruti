@@ -1,5 +1,6 @@
 import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
+import { absoluteUrl } from "@/lib/site-url";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
 import LegalSection from "@/components/LegalSection";
@@ -8,16 +9,17 @@ export const metadata: Metadata = {
   title: "Refund Policy | Kruti.io",
   description:
     "Refund and cancellation policy for Kruti.io subscriptions processed via Razorpay.",
+  alternates: { canonical: absoluteUrl("/refund") },
 };
 
 export default function RefundPolicyPage() {
   return (
     <article>
-      <div className="mb-10">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+      <div className="mb-8">
+        <h1 className="mb-3 font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head sm:text-4xl">
           Refund Policy
         </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-kx-muted">
           Last Updated: December 11, 2026 &middot; Effective Date: December 11, 2026
         </p>
       </div>
@@ -81,7 +83,7 @@ export default function RefundPolicyPage() {
           </li>
           <li>
             <strong>Via email:</strong> Send a cancellation request to{" "}
-            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>.
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">{COMPANY.supportEmail}</a>.
           </li>
         </ul>
         <p>When you cancel:</p>
@@ -105,7 +107,7 @@ export default function RefundPolicyPage() {
       <LegalSection id="refund-eligibility" title="4. Refund Eligibility">
         <p>Refunds may be issued in the following circumstances:</p>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           a) Within 48 Hours of First Payment
         </h3>
         <p>
@@ -114,7 +116,7 @@ export default function RefundPolicyPage() {
           refund</strong>.
         </p>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           b) Service Disruption
         </h3>
         <p>
@@ -124,7 +126,7 @@ export default function RefundPolicyPage() {
           period.
         </p>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           c) Billing Errors
         </h3>
         <p>
@@ -132,7 +134,7 @@ export default function RefundPolicyPage() {
           entitled to a <strong>full refund</strong> of the erroneous charge.
         </p>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           d) Not Eligible for Refund
         </h3>
         <ul className="list-disc pl-5 space-y-1">
@@ -157,7 +159,7 @@ export default function RefundPolicyPage() {
         <ol className="list-decimal pl-5 space-y-1.5">
           <li>
             Email{" "}
-            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>{" "}
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">{COMPANY.supportEmail}</a>{" "}
             with the subject line <strong>&ldquo;Refund Request&rdquo;</strong>.
           </li>
           <li>
@@ -194,7 +196,7 @@ export default function RefundPolicyPage() {
           </li>
           <li>
             Razorpay&rsquo;s own policies and terms may also apply. Please review{" "}
-            <a href="https://razorpay.com/terms/" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://razorpay.com/terms/" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Razorpay&rsquo;s Terms of Service
             </a>{" "}
             for additional details.
@@ -205,7 +207,7 @@ export default function RefundPolicyPage() {
       <LegalSection id="chargebacks" title="7. Chargebacks and Disputes">
         <p>
           If you have a billing concern, we strongly encourage you to contact us at{" "}
-          <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>{" "}
+          <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">{COMPANY.supportEmail}</a>{" "}
           <strong>before</strong> filing a chargeback with your bank or payment provider.
         </p>
         <ul className="list-disc pl-5 space-y-1">
@@ -227,11 +229,11 @@ export default function RefundPolicyPage() {
         <p>
           For any questions about refunds, cancellations, or billing, please contact us:
         </p>
-        <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-4 mt-2 space-y-1.5">
+        <div className="mt-3 space-y-2 rounded-2xl border border-kx-line bg-kx-wash p-5">
           <LegalContact />
           <p>Website: kruti.io</p>
         </div>
-        <p className="mt-3 text-xs text-gray-500 dark:text-gray-500">
+        <p className="mt-3 text-sm text-kx-muted">
           Please include your registered email address and subscription details in all
           refund-related communications for faster resolution.
         </p>

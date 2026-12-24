@@ -1,5 +1,6 @@
 import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
+import { absoluteUrl } from "@/lib/site-url";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
 import LegalSection from "@/components/LegalSection";
@@ -8,16 +9,17 @@ export const metadata: Metadata = {
   title: "Disclaimer | Kruti.io",
   description:
     "Important disclaimers regarding AI-generated content, LinkedIn integration, and use of Kruti.io.",
+  alternates: { canonical: absoluteUrl("/disclaimer") },
 };
 
 export default function DisclaimerPage() {
   return (
     <article>
-      <div className="mb-10">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+      <div className="mb-8">
+        <h1 className="mb-3 font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head sm:text-4xl">
           Disclaimer
         </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-kx-muted">
           Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
@@ -79,7 +81,7 @@ export default function DisclaimerPage() {
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
             Kruti.io relies on LinkedIn&rsquo;s OAuth API for authentication and the{" "}
-            <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">w_member_social</code>{" "}
+            <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">w_member_social</code>{" "}
             scope for posting content. Our Service may be affected by LinkedIn API changes,
             rate limits, outages, or policy updates at any time.
           </li>
@@ -182,7 +184,7 @@ export default function DisclaimerPage() {
           </li>
           <li>
             Please refer to our{" "}
-            <Link href="/refund" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <Link href="/refund" className="text-kx-cobalt underline-offset-4 hover:underline">
               Refund Policy
             </Link>{" "}
             for details on cancellations and refunds.
@@ -235,7 +237,7 @@ export default function DisclaimerPage() {
         <p>
           If you have questions about this Disclaimer, please contact us:
         </p>
-        <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-4 mt-2 space-y-1.5">
+        <div className="mt-3 space-y-2 rounded-2xl border border-kx-line bg-kx-wash p-5">
           <LegalContact />
           <p>Website: kruti.io</p>
         </div>

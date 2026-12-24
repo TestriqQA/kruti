@@ -1,25 +1,19 @@
-import Link from "next/link";
 import LegalSidebar from "@/components/LegalSidebar";
 import Footer from "@/components/Footer";
+import PublicHeader from "@/components/home/PublicHeader";
 
 export default function LegalLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-white/80 dark:bg-gray-900/80 backdrop-blur border-b border-gray-200 dark:border-gray-800">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <Link href="/" className="flex items-center">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto" />
-          </Link>
-          <Link
-            href="/"
-            className="text-sm text-gray-500 dark:text-gray-400 hover:text-[#0A66C2] dark:hover:text-blue-400 transition-colors"
-          >
-            &larr; Back to Home
-          </Link>
-        </div>
-      </header>
+    <div className="flex min-h-screen flex-col bg-kx-page font-kxb text-kx-ink antialiased">
+      <PublicHeader />
+
+      {/* A slim strip of the home page aurora, pulled up under the sticky glass
+          header (80px tall) so the header has something behind it. Decoration only. */}
+      <div className="relative -mt-[80px] h-44 overflow-hidden" aria-hidden="true">
+        <div className="kx-aurora pointer-events-none absolute inset-0" />
+        <div className="kx-grid-lines pointer-events-none absolute inset-0" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-b from-transparent to-kx-page" />
+      </div>
 
       {/* Content.
           flex-col until md, then a row. LegalSidebar renders TWO navs - a
@@ -31,9 +25,11 @@ export default function LegalLayout({ children }: { children: React.ReactNode })
           was designed to go and lets the article take the full width.
           min-w-0 on the row stops a long unbroken token in the prose doing the
           same thing at desktop width. */}
-      <div className="flex-1 max-w-6xl mx-auto w-full min-w-0 px-6 py-10 flex flex-col md:flex-row md:gap-10">
+      <div className="relative mx-auto -mt-16 flex w-full min-w-0 max-w-[1200px] flex-1 flex-col px-5 pb-20 sm:px-8 sm:pb-28 md:flex-row md:gap-8 lg:gap-10">
         <LegalSidebar />
-        <main className="flex-1 min-w-0">{children}</main>
+        <main className="min-w-0 flex-1 rounded-3xl border border-kx-line bg-kx-surface p-6 kx-card-shadow sm:p-10">
+          {children}
+        </main>
       </div>
 
       <Footer />

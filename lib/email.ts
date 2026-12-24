@@ -1,4 +1,6 @@
 import { Resend } from "resend";
+import { COMPANY } from "@/lib/company";
+import { isContactEmail } from "@/lib/contact";
 
 let _resend: Resend | null = null;
 function getResend(): Resend {
@@ -371,5 +373,99 @@ export async function sendNewsletterEmail({
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message ?? "Email send failed" };
+  }
+}
+
+// ── Contact form ──
+
+/**
+ * Forwards a message from the public contact form to the support mailbox.
+ *
+ * Reply-To is the visitor's address, so support answers from their own mail
+ * client and the reply goes straight to the person who wrote. Every value is
+ * escaped: the form is public, so its contents are untrusted.
+ *
+ * Unlike the reminder emails, a missing mail key is reported as a failure
+ * (`not_configured`) rather than a silent success: telling a visitor "sent"
+ * when nothing was sent would lose their message.
+ */
+/** One header-safe line: control characters, line separators and bidi overrides become a space. */
+function headerLine(value: string, max: number): string {
+  const line = value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  // Cut by code point, so the limit never leaves half an emoji behind.
+  return Array.from(line).slice(0, max).join("");
+}
+
+/** A failure reason that is safe to log: no addresses, one short line. */
+function safeReason(value: unknown): string {
+  const text = typeof value === "string" && value ? value : "Email send failed";
+  return headerLine(text.replace(/[^\s<>"']+@[^\s<>"']+/g, "[address]"), 200);
+}
+
+export async function sendContactEmail({
+  name,
+  email,
+  topic,
+  message,
+}: {
+  name: string;
+  email: string;
+  topic: string;
+  message: string;
+}): Promise<{ success: boolean; error?: string }> {
+  if (!process.env.RESEND_API_KEY || process.env.RESEND_API_KEY === "re_REPLACE_ME") {
+    console.log("[Email] Contact form message not sent - RESEND_API_KEY not configured");
+    return { success: false, error: "not_configured" };
+  }
+
+  // The route validates with lib/contact.ts; this is the same check again at
+  // the point where the values become mail headers, so no other caller can
+  // skip it. The Reply-To is the visitor's address by design, and must be
+  // exactly one plain address.
+  if (!isContactEmail(email)) return { success: false, error: "invalid_reply_to" };
+  const subjectName = headerLine(name, 80);
+  const subjectTopic = headerLine(topic, 60);
+
+  const from = process.env.FROM_EMAIL || "onboarding@resend.dev";
+  const to = process.env.CONTACT_TO_EMAIL || COMPANY.supportEmail;
+  const body = escapeHtml(message).replace(/\n/g, "<br/>");
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Contact form message</title></head>
+<body style="margin:0;padding:0;background:#F3F4F6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <div style="max-width:600px;margin:32px auto;background:#FFFFFF;border-radius:12px;overflow:hidden;">
+    <div style="background:#2563EB;padding:22px 32px;">
+      <p style="margin:0;font-size:18px;font-weight:700;color:#FFFFFF;">Kruti.io contact form</p>
+    </div>
+    <div style="padding:28px 32px;">
+      <table style="width:100%;border-collapse:collapse;font-size:14px;color:#374151;">
+        <tr><td style="padding:6px 0;width:90px;color:#6B7280;">From</td><td style="padding:6px 0;font-weight:600;color:#111827;">${escapeHtml(name)}</td></tr>
+        <tr><td style="padding:6px 0;color:#6B7280;">Email</td><td style="padding:6px 0;">${escapeHtml(email)}</td></tr>
+        <tr><td style="padding:6px 0;color:#6B7280;">About</td><td style="padding:6px 0;">${escapeHtml(topic)}</td></tr>
+      </table>
+      <div style="margin-top:18px;padding:18px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:10px;font-size:15px;color:#111827;line-height:1.7;">${body}</div>
+      <p style="margin:18px 0 0 0;font-size:13px;color:#6B7280;line-height:1.6;">Reply to this email to answer ${escapeHtml(name)} directly.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  try {
+    const { error } = await getResend().emails.send({
+      from,
+      to,
+      replyTo: [email],
+      subject: `Contact form: ${subjectTopic} - ${subjectName}`,
+      html,
+      text: `From: ${name}\nEmail: ${email}\nAbout: ${topic}\n\n${message}`,
+    });
+    if (error) return { success: false, error: safeReason(error.message) };
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: safeReason(err instanceof Error ? err.message : undefined) };
   }
 }
