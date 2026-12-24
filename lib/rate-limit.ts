@@ -90,6 +90,15 @@ export function isRateLimited(
   return entry.timestamps.filter((t) => t > windowStart).length >= config.maxRequests;
 }
 
+/**
+ * Gives back the newest hit recorded for `key:action`. For work that turned out
+ * not to use the thing the limit protects. Reserving first and giving back
+ * afterwards means requests running at the same time can never exceed the limit.
+ */
+export function refundRateLimit(userId: string, action: string): void {
+  store.get(`${userId}:${action}`)?.timestamps.pop();
+}
+
 // Preset configs for different endpoint types
 export const RATE_LIMITS = {
   /** AI generation endpoints (Gemini calls) - 10 requests per 5 minutes */

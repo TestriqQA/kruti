@@ -50,6 +50,8 @@ export interface LinkedInPostResult {
    * content is live and our record of it is simply out of date.
    */
   duplicateOf?: string;
+  /** Kruti refused before anything was sent to LinkedIn. For the publish limit; never sent to clients. */
+  notSent?: true;
 }
 
 /**
@@ -208,6 +210,7 @@ async function publishToLinkedIn(
       success: false,
       error: "LinkedIn access token expired. Please sign out and sign in again to reconnect.",
       requiresReauth: true,
+      notSent: true,
     };
   }
 
@@ -221,7 +224,7 @@ async function publishToLinkedIn(
   });
   const linkedinId = user?.linkedinId || account?.providerAccountId;
   if (!linkedinId) {
-    return { success: false, error: "No LinkedIn ID found. Please sign out and sign in again." };
+    return { success: false, error: "No LinkedIn ID found. Please sign out and sign in again.", notSent: true };
   }
 
   // Backfill linkedinId silently if it was missing
@@ -256,7 +259,7 @@ async function publishToLinkedIn(
   // Refused here, before any upload: LinkedIn would refuse it anyway, after
   // the image or PDF had been sent, with a message nobody could act on.
   if (fullText.length > LINKEDIN_TEXT_LIMIT) {
-    return { success: false, error: overLimitMessage(fullText.length) };
+    return { success: false, error: overLimitMessage(fullText.length), notSent: true };
   }
 
   // Build UGC post payload (text only initially)

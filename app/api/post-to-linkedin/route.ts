@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { postToLinkedIn } from "@/lib/linkedin-post";
-import { checkPublishGate } from "@/lib/publish-gate";
+import { checkPublishGate, refundPublishAttempt } from "@/lib/publish-gate";
 import { notPublishingNow } from "@/lib/publish-lock";
 
 // Publishing fetches the image from Blob and uploads it to LinkedIn, so it is
@@ -29,6 +29,7 @@ export async function POST(req: NextRequest) {
   const { postId } = body;
 
   if (!postId) {
+    refundPublishAttempt(session.user.id);
     return NextResponse.json({ error: "postId is required" }, { status: 400 });
   }
 
@@ -38,10 +39,12 @@ export async function POST(req: NextRequest) {
   });
 
   if (!post) {
+    refundPublishAttempt(session.user.id);
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
   }
 
   if (post.postedToLinkedIn) {
+    refundPublishAttempt(session.user.id);
     // Flagged, not just worded. The editor used to print every rejection as
     // "Failed to post: <message>", so a post that is sitting live on LinkedIn
     // showed the user a red failure - which is most of what "publishing is
@@ -65,6 +68,7 @@ export async function POST(req: NextRequest) {
     data: { status: "publishing" },
   });
   if (claim.count === 0) {
+    refundPublishAttempt(session.user.id);
     return NextResponse.json(
       { error: "This post is already being published.", inFlight: true },
       { status: 409 }
@@ -121,6 +125,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (result.notSent) refundPublishAttempt(session.user.id);
   if (!result.success) {
     console.error(
       `[publish] post ${post.id} user ${session.user.id} failed` +
