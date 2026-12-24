@@ -2,6 +2,8 @@
 
 import { Database, Server, AlertTriangle, HardDrive, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/hooks/useHydrated";
+import { formatInTimeZone } from "date-fns-tz";
 
 interface Counts {
   users: number;
@@ -37,6 +39,9 @@ export default function AdminSystemClient({
   recentErrors: RecentError[];
   environment: Environment;
 }) {
+  // Browser locale and timezone after load; a fixed format on both sides for
+  // the hydration render.
+  const hydrated = useHydrated();
   const dbRecords = [
     { model: "Users", count: counts.users, icon: "👤" },
     { model: "Accounts (OAuth)", count: counts.accounts, icon: "🔑" },
@@ -142,7 +147,9 @@ export default function AdminSystemClient({
                 <div className="flex items-center justify-between mb-1">
                   <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate flex-1">{err.title}</p>
                   <span className="text-xs text-gray-400 ml-2 flex-shrink-0">
-                    {new Date(err.updatedAt).toLocaleString()}
+                    {hydrated
+                      ? new Date(err.updatedAt).toLocaleString()
+                      : formatInTimeZone(new Date(err.updatedAt), "UTC", "M/d/yyyy, h:mm:ss a")}
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mb-1">

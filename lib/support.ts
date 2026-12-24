@@ -1,3 +1,5 @@
+import { formatInTimeZone } from "date-fns-tz";
+
 /**
  * Shared rules for the support-ticket form, so the browser and the server
  * enforce the same numbers instead of drifting apart.
@@ -187,20 +189,26 @@ export interface DayGroup {
   groups: MessageGroup[];
 }
 
-/** Local calendar day, not UTC - a 1am message must sit under its own date. */
-function dayKeyOf(iso: string): string {
+/**
+ * Local calendar day, not UTC - a 1am message must sit under its own date.
+ * `timeZone` is only for a render the server and the browser must agree on.
+ */
+function dayKeyOf(iso: string, timeZone?: string): string {
   const d = new Date(iso);
+  if (timeZone) return formatInTimeZone(d, timeZone, "yyyy-MM-dd");
   const m = `${d.getMonth() + 1}`.padStart(2, "0");
   const day = `${d.getDate()}`.padStart(2, "0");
   return `${d.getFullYear()}-${m}-${day}`;
 }
 
-function dayLabel(iso: string, now: Date): string {
-  const key = dayKeyOf(iso);
-  if (key === dayKeyOf(now.toISOString())) return "Today";
+function dayLabel(iso: string, now: Date, timeZone?: string): string {
+  const key = dayKeyOf(iso, timeZone);
+  if (key === dayKeyOf(now.toISOString(), timeZone)) return "Today";
 
   const yesterday = new Date(now.getTime() - 86400000);
-  if (key === dayKeyOf(yesterday.toISOString())) return "Yesterday";
+  if (key === dayKeyOf(yesterday.toISOString(), timeZone)) return "Yesterday";
+
+  if (timeZone) return formatInTimeZone(new Date(iso), timeZone, "d MMM yyyy");
 
   return new Date(iso).toLocaleDateString("en-GB", {
     day: "numeric",
@@ -225,16 +233,17 @@ function dayLabel(iso: string, now: Date): string {
  */
 export function groupConversation(
   replies: ConversationMessage[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  timeZone?: string
 ): DayGroup[] {
   const days: DayGroup[] = [];
 
   for (const reply of replies) {
-    const key = dayKeyOf(reply.createdAt);
+    const key = dayKeyOf(reply.createdAt, timeZone);
     let day = days[days.length - 1];
 
     if (!day || day.dayKey !== key) {
-      day = { dayKey: key, label: dayLabel(reply.createdAt, now), groups: [] };
+      day = { dayKey: key, label: dayLabel(reply.createdAt, now, timeZone), groups: [] };
       days.push(day);
     }
 

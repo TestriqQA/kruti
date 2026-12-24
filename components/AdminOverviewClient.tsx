@@ -2,6 +2,8 @@
 
 import { Users, CreditCard, FileText, Mail, TrendingUp, Clock } from "lucide-react";
 import Avatar from "@/components/Avatar";
+import { useHydrated } from "@/hooks/useHydrated";
+import { formatInTimeZone } from "date-fns-tz";
 
 interface Stats {
   totalUsers: number;
@@ -32,6 +34,9 @@ export default function AdminOverviewClient({
   stats: Stats;
   recentSignups: RecentSignup[];
 }) {
+  // Browser locale and timezone after load; a fixed format on both sides for
+  // the hydration render.
+  const hydrated = useHydrated();
   const statCards = [
     { label: "Total Users", value: stats.totalUsers, icon: Users, color: "text-blue-600", bg: "bg-blue-50" },
     { label: "Active Subs", value: stats.activeSubs, icon: CreditCard, color: "text-green-600", bg: "bg-green-50" },
@@ -118,7 +123,9 @@ export default function AdminOverviewClient({
                 <span className="text-xs bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400 px-2 py-0.5 rounded-full">admin</span>
               )}
               <span className="text-xs text-gray-400">
-                {new Date(user.createdAt).toLocaleDateString()}
+                {hydrated
+                  ? new Date(user.createdAt).toLocaleDateString()
+                  : formatInTimeZone(new Date(user.createdAt), "UTC", "M/d/yyyy")}
               </span>
             </div>
           ))}

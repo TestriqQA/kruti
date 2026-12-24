@@ -4,6 +4,8 @@ import { useState, useCallback } from "react";
 import { Search, Shield, ShieldOff, Trash2, Database, UserX, MoreVertical } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/hooks/useHydrated";
+import { formatInTimeZone } from "date-fns-tz";
 import { displaySubscriptionStatus } from "@/lib/entitlement";
 
 // Admin sees the stored status (it is what the webhook wrote and what the
@@ -37,6 +39,9 @@ export default function AdminUsersClient({
   initialUsers: UserRow[];
   initialTotal: number;
 }) {
+  // Browser locale and timezone after load; a fixed format on both sides for
+  // the hydration render.
+  const hydrated = useHydrated();
   const [users, setUsers] = useState<UserRow[]>(initialUsers);
   const [total, setTotal] = useState(initialTotal);
   const [search, setSearch] = useState("");
@@ -163,7 +168,7 @@ export default function AdminUsersClient({
                   </td>
                   <td className="px-4 py-3">{statusBadge(user.subscription?.status)}{lapsedTag(user.subscription)}</td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{user._count.contentPlans}</td>
-                  <td className="px-4 py-3 text-gray-500 dark:text-gray-400 text-xs">{new Date(user.createdAt).toLocaleDateString()}</td>
+                  <td className="px-4 py-3 text-gray-500 dark:text-gray-400 text-xs">{hydrated ? new Date(user.createdAt).toLocaleDateString() : formatInTimeZone(new Date(user.createdAt), "UTC", "M/d/yyyy")}</td>
                   <td className="px-4 py-3 text-right relative">
                     <button
                       onClick={() => setActiveMenu(activeMenu === user.id ? null : user.id)}
