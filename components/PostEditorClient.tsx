@@ -212,6 +212,10 @@ export default function PostEditorClient({
   const [uploadingDoc, setUploadingDoc] = useState(false);
   // true = Human Mode (default), false = AI Mode
   const [humanMode, setHumanMode] = useState<boolean>(post.humanModeOverride ?? true);
+  // The mode being switched to while its rewrite runs. It becomes the post's
+  // mode only together with the new text.
+  const [pendingMode, setPendingMode] = useState<boolean | null>(null);
+  const shownMode = pendingMode ?? humanMode;
   const [signature, setSignature] = useState(
     post.customSignature !== null ? (post.customSignature || "") : (postSignature || "")
   );
@@ -321,6 +325,32 @@ export default function PostEditorClient({
   // restores is read when the new text arrives, not when the request started.
   const latestTextRef = useRef({ title, body, hashtags });
   latestTextRef.current = { title, body, hashtags };
+  // False once the user has left this post. A rewrite that arrives after that
+  // is dropped: there would be no Undo for it. Leaving counts from the click,
+  // because this page stays up for a second or two while the next one loads.
+  const editorOpenRef = useRef(true);
+  // The last Save request, so a rewrite can wait for one still in flight.
+  const manualSaveRef = useRef<Promise<unknown> | null>(null);
+  useEffect(() => {
+    editorOpenRef.current = true;
+    function handleLinkClick(e: MouseEvent) {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const link = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
+      if (link.origin === window.location.origin && link.pathname !== window.location.pathname) {
+        editorOpenRef.current = false;
+      }
+    }
+    document.addEventListener("click", handleLinkClick);
+    return () => {
+      document.removeEventListener("click", handleLinkClick);
+      editorOpenRef.current = false;
+    };
+  }, []);
+  function leaveTo(href: string) {
+    editorOpenRef.current = false;
+    router.push(href);
+  }
 
   // Variant state
   const [variants, setVariants] = useState<Variant[]>([]);
@@ -372,7 +402,7 @@ export default function PostEditorClient({
         scheduledAt = fromZonedTime(localDate, userTimezone).toISOString();
       }
 
-      const res = await fetch(`/api/content/${post.id}`, {
+      const request = fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -384,6 +414,8 @@ export default function PostEditorClient({
           customSignature: signature === (postSignature || "") ? null : signature,
         }),
       });
+      manualSaveRef.current = request.catch(() => null);
+      const res = await request;
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -412,15 +444,19 @@ export default function PostEditorClient({
     }
   }
 
-  /** Regenerates the post's text. True only when a new version arrived and is on screen. */
-  async function handleRegenerate(): Promise<boolean> {
+  /**
+   * Regenerates the post's text, in newMode when the user is switching modes.
+   * True only when a new version arrived and is on screen.
+   */
+  async function handleRegenerate(newMode?: boolean): Promise<boolean> {
     if (rewriteLocked) return false;
+    editorOpenRef.current = true; // a click that led nowhere does not count as leaving
     setRegenerating(true);
     try {
       const res = await fetch("/api/generate/post", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ postId: post.id }),
+        body: JSON.stringify({ postId: post.id, ...(newMode !== undefined && { humanMode: newMode }) }),
       });
       // A proxy error page during a deploy is HTML, not JSON.
       const updated = await res.json().catch(() => ({}));
@@ -432,17 +468,86 @@ export default function PostEditorClient({
         toast(updated.error || "Couldn't regenerate this post. Please try again.", "error");
         return false;
       }
-      setPreviousVersion({ ...latestTextRef.current });
-      setTitle(updated.title);
-      setBody(updated.body);
-      // The server saved new hashtags with the new text. Leaving the old ones on
-      // screen meant the next Save or Publish wrote them back over the new set.
-      try {
-        const tags = typeof updated.hashtags === "string" ? JSON.parse(updated.hashtags) : updated.hashtags;
-        if (Array.isArray(tags)) setHashtags(tags.filter((t: unknown): t is string => typeof t === "string"));
-      } catch {
-        // Unreadable hashtags: keep the current ones rather than clearing them.
+      const leftMessage = "You left the post before its new text was ready, so the post was not changed.";
+      if (!editorOpenRef.current) {
+        toast(leftMessage, "info");
+        return false;
       }
+      // The route only writes the text; saving it is up to the editor, so a
+      // rewrite nobody is there to see can never replace the user's own text.
+      const newText = { title: updated.title as string, body: updated.body as string };
+      const tags: string[] | null = Array.isArray(updated.hashtags)
+        ? updated.hashtags.filter((t: unknown): t is string => typeof t === "string")
+        : null;
+      // One retry on no answer or a proxy error, which a deploy can cause.
+      const patchPost = async (fields: Record<string, unknown>) => {
+        const send = () =>
+          fetch(`/api/content/${post.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...fields, rewrite: true }),
+          }).catch(() => null);
+        const first = await send();
+        return first && first.status < 500 ? first : send();
+      };
+      // An edit still being saved goes first, so it cannot land on top of the
+      // new text. The Save button is off while the new text is being saved.
+      await flushAutoSave();
+      await manualSaveRef.current;
+      if (!editorOpenRef.current) {
+        toast(leftMessage, "info");
+        return false;
+      }
+      setSaving(true);
+      try {
+        const save = await patchPost({
+          ...newText,
+          ...(tags && { hashtags: tags }),
+          ...(typeof updated.imagePrompt === "string" && { imagePrompt: updated.imagePrompt }),
+          ...(newMode !== undefined && { humanModeOverride: newMode }),
+        });
+        if (save?.status === 409) {
+          // Published, or being published, while the text was being written.
+          const refused = await save.json().catch(() => ({}));
+          toast(refused.error || "This post is being published, so its text was not changed.", "error");
+          router.refresh();
+          return false;
+        }
+        const left = !editorOpenRef.current;
+        if (left || !save?.ok) {
+          // Left during the save, or the save failed. The post keeps the user's
+          // own version, so put that back wherever the new one may be stored.
+          const maybeStored = !save || save.ok || save.status >= 500;
+          const restored =
+            !maybeStored ||
+            (await patchPost({
+              ...latestTextRef.current,
+              imagePrompt: post.imagePrompt,
+              ...(newMode !== undefined && { humanModeOverride: humanMode }),
+            }))?.ok;
+          if (!restored) {
+            // An empty saved baseline makes the next autosave, or leaving the
+            // page, send the user's text again.
+            markSaved({ title: "", body: "" });
+            toast("We could not confirm which version of this post was saved. Reload the post and check its text.", "error");
+          } else if (left) {
+            toast(leftMessage, "info");
+          } else {
+            toast("The new text could not be saved, so your post was left as it was. Please try again.", "error");
+          }
+          return false;
+        }
+      } finally {
+        setSaving(false);
+      }
+      setPreviousVersion({ ...latestTextRef.current });
+      markSaved(newText);
+      if (newMode !== undefined) setHumanMode(newMode);
+      setTitle(newText.title);
+      setBody(newText.body);
+      // With the text: leaving the old ones on screen meant the next Save or
+      // Publish wrote them back over the new set.
+      if (tags) setHashtags(tags);
       toast("Post regenerated - click Undo to restore previous version", "success");
       router.refresh();
       return true;
@@ -742,36 +847,12 @@ export default function PostEditorClient({
   async function handleToggleHumanMode() {
     setShowModeConfirm(false);
     if (isPublished || regenerating || rewriteLocked) return;
+    // The mode is saved together with the new text, so a rewrite that fails or
+    // is abandoned leaves both as they were.
     const next = !humanMode;
-    setHumanMode(next);
-    // Busy from here, not only once the rewrite starts: a second regenerate
-    // begun while the mode is being saved would replace the Undo version.
-    setRegenerating(true);
-    cancelAutoSave();
-    // Persist the per-post mode so the regenerate endpoint uses it,
-    // then regenerate the post content in the selected (Human / AI) mode.
-    const saved = await fetch(`/api/content/${post.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ humanModeOverride: next }),
-    }).then((r) => r.ok, () => false);
-    if (!saved) {
-      setRegenerating(false);
-      setHumanMode(!next);
-      toast("Couldn't change the writing mode. Please try again.", "error");
-      return;
-    }
-    if (!(await handleRegenerate())) {
-      // The text was not rewritten in the new mode, so the switch would claim
-      // something untrue: put the mode back the way it was.
-      const restored = await fetch(`/api/content/${post.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ humanModeOverride: !next }),
-      }).then((r) => r.ok, () => false);
-      // Show what the post really holds: the new mode stays if it could not be put back.
-      if (restored) setHumanMode(!next);
-    }
+    setPendingMode(next);
+    await handleRegenerate(next);
+    setPendingMode(null);
   }
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1009,7 +1090,7 @@ export default function PostEditorClient({
   const isPublished = post.postedToLinkedIn;
 
   // Auto-save hook - only for unpublished posts
-  const { status: autoSaveStatus, cancelAutoSave, markSaved } = useAutoSave({
+  const { status: autoSaveStatus, cancelAutoSave, markSaved, flushAutoSave } = useAutoSave({
     postId: post.id,
     title,
     body,
@@ -1017,7 +1098,7 @@ export default function PostEditorClient({
     isPublished,
   });
 
-  const humanModeBg = humanMode ? "bg-brand" : "bg-edge";
+  const humanModeBg = shownMode ? "bg-brand" : "bg-edge";
 
   /**
    * The one thing worth saying at the top of this page: will this post go out,
@@ -1049,7 +1130,7 @@ export default function PostEditorClient({
           the title rather than in the bar of things you do to a post. */}
       <div ref={headerRef} className="pt-1">
         <button
-          onClick={() => router.push("/posts")}
+          onClick={() => leaveTo("/posts")}
           className="ring-focus group flex h-9 items-center gap-2 rounded-control border border-edge bg-card px-3.5 text-[13.5px] font-semibold text-text shadow-lift transition-colors hover:border-brand-edge hover:bg-brand-tint hover:text-brand"
           title="Back to the list of all your posts"
         >
@@ -1082,7 +1163,7 @@ export default function PostEditorClient({
                 what they moved between. */}
             <div className="flex items-stretch overflow-hidden rounded-control border border-edge bg-card shadow-lift [&>button]:px-2.5 sm:[&>button]:px-3.5">
               <button
-                onClick={() => prevPostId && router.push(`/posts/${prevPostId}`)}
+                onClick={() => prevPostId && leaveTo(`/posts/${prevPostId}`)}
                 disabled={!prevPostId}
                 className="ring-focus flex h-9 items-center gap-1.5 px-3.5 text-[13.5px] font-semibold text-text transition-colors hover:bg-brand-tint hover:text-brand disabled:cursor-not-allowed disabled:bg-transparent disabled:text-text-3"
                 title={prevPostId ? "Open the previous post" : "This is the first post"}
@@ -1099,7 +1180,7 @@ export default function PostEditorClient({
                 </span>
               ) : null}
               <button
-                onClick={() => nextPostId && router.push(`/posts/${nextPostId}`)}
+                onClick={() => nextPostId && leaveTo(`/posts/${nextPostId}`)}
                 disabled={!nextPostId}
                 className="ring-focus flex h-9 items-center gap-1.5 px-3.5 text-[13.5px] font-semibold text-text transition-colors hover:bg-brand-tint hover:text-brand disabled:cursor-not-allowed disabled:bg-transparent disabled:text-text-3"
                 title={nextPostId ? "Open the next post" : "This is the last post"}
@@ -1169,7 +1250,7 @@ export default function PostEditorClient({
         {navStuck && (
           <>
             <button
-              onClick={() => router.push("/posts")}
+              onClick={() => leaveTo("/posts")}
               className="ring-focus group flex h-9 items-center gap-1.5 rounded-control border border-edge px-3 text-sm font-medium text-text transition-colors hover:border-brand-edge hover:bg-brand-tint hover:text-brand"
               title="Back to the list of all your posts"
             >
@@ -1179,7 +1260,7 @@ export default function PostEditorClient({
 
             <div className="flex items-stretch overflow-hidden rounded-control border border-edge">
               <button
-                onClick={() => prevPostId && router.push(`/posts/${prevPostId}`)}
+                onClick={() => prevPostId && leaveTo(`/posts/${prevPostId}`)}
                 disabled={!prevPostId}
                 aria-label="Open the previous post"
                 className="ring-focus flex h-9 items-center px-2.5 text-text transition-colors hover:bg-brand-tint hover:text-brand disabled:cursor-not-allowed disabled:bg-transparent disabled:text-text-3"
@@ -1194,7 +1275,7 @@ export default function PostEditorClient({
                 {postIndex && postTotal ? `${postIndex} of ${postTotal}` : "Posts"}
               </span>
               <button
-                onClick={() => nextPostId && router.push(`/posts/${nextPostId}`)}
+                onClick={() => nextPostId && leaveTo(`/posts/${nextPostId}`)}
                 disabled={!nextPostId}
                 aria-label="Open the next post"
                 className="ring-focus flex h-9 items-center px-2.5 text-text transition-colors hover:bg-brand-tint hover:text-brand disabled:cursor-not-allowed disabled:bg-transparent disabled:text-text-3"
@@ -1534,7 +1615,7 @@ export default function PostEditorClient({
             ) : (
             <div className="flex items-center gap-3 flex-wrap">
               <button
-                onClick={handleRegenerate}
+                onClick={() => handleRegenerate()}
                 disabled={regenerating || rewriteLocked}
                 className="flex items-center gap-2 text-sm px-4 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
               >
@@ -2111,10 +2192,10 @@ export default function PostEditorClient({
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-semibold text-text">
-                  {humanMode ? "Human Mode" : "AI Mode"}
+                  {shownMode ? "Human Mode" : "AI Mode"}
                 </p>
                 <p className="text-xs text-text-2 mt-0.5">
-                  {humanMode ? "Natural, human-written style" : "Standard AI-generated style"}
+                  {shownMode ? "Natural, human-written style" : "Standard AI-generated style"}
                 </p>
               </div>
               <button
@@ -2130,14 +2211,14 @@ export default function PostEditorClient({
                 <span
                   className={cn(
                     "w-4 h-4 bg-white rounded-full shadow transition-transform mx-1",
-                    humanMode ? "translate-x-6" : "translate-x-0"
+                    shownMode ? "translate-x-6" : "translate-x-0"
                   )}
                 />
               </button>
             </div>
             <p className="text-xs text-text-3 mt-2">
               {regenerating
-                ? `Regenerating in ${humanMode ? "Human" : "AI"} mode...`
+                ? `Regenerating in ${shownMode ? "Human" : "AI"} mode...`
                 : "Toggling regenerates this post in the selected mode."}
             </p>
           </div>

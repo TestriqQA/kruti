@@ -52,11 +52,14 @@ export function useAutoSave({
    * Mark content as saved (called after a manual save succeeds), with the
    * values that save SENT. Marking the values on screen instead counted
    * keystrokes typed while the save was in flight as saved, and cancelled the
-   * autosave that would have sent them.
+   * autosave that would have sent them. A field the save did not send is left
+   * out of `sent`, and keeps its last saved value.
    */
   const markSaved = useCallback(
-    (sent?: { title: string; body: string; customSignature: string | null }) => {
-      lastSavedRef.current = sent ?? { title, body, customSignature };
+    (sent?: { title: string; body: string; customSignature?: string | null }) => {
+      lastSavedRef.current = sent
+        ? { ...lastSavedRef.current, ...sent }
+        : { title, body, customSignature };
       const l = latestRef.current;
       const changedSince =
         l.title !== lastSavedRef.current.title ||
@@ -108,6 +111,18 @@ export function useAutoSave({
     },
     [postId]
   );
+
+  /**
+   * Finishes all autosaving now: waits for a request in flight, then sends any
+   * edit still waiting for its timer. A caller about to save other text calls
+   * this first, so an older autosave cannot land on top of it.
+   */
+  const flushAutoSave = useCallback(async () => {
+    cancelAutoSave();
+    while (savingRef.current) await new Promise((r) => setTimeout(r, 50));
+    const l = latestRef.current;
+    if (!l.isPublished) await doAutoSave(l.title, l.body, l.customSignature);
+  }, [cancelAutoSave, doAutoSave]);
 
   // Watch for content changes and schedule auto-save
   useEffect(() => {
@@ -170,5 +185,5 @@ export function useAutoSave({
     };
   }, [cancelAutoSave, postId]);
 
-  return { status, isDirty, cancelAutoSave, markSaved };
+  return { status, isDirty, cancelAutoSave, markSaved, flushAutoSave };
 }
