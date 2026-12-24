@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { checkProAccess, proFeatureMessage, proRequiredBody } from "@/lib/subscription-check";
 
 function escapeCSV(value: string): string {
   if (value.includes(",") || value.includes('"') || value.includes("\n")) {
@@ -14,6 +15,15 @@ export async function GET() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  // Content Pro feature: the Free plan is refused here.
+  const sub = await checkProAccess(session.user.id, "Export");
+  if (!sub.allowed) {
+    return NextResponse.json(
+      proRequiredBody(sub.reason ?? proFeatureMessage("Export")),
+      { status: 403 }
+    );
   }
 
   const posts = await prisma.post.findMany({

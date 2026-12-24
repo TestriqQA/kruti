@@ -15,7 +15,7 @@ const RAZORPAY_SRC = "https://checkout.razorpay.com/v1/checkout.js";
 
 /**
  * The Razorpay subscribe flow, shared by every surface that can sell a plan:
- * the /subscribe page and the in-dashboard paywall. Keeping one copy means the
+ * the /subscribe page and the in-dashboard upgrade dialog. Keeping one copy means the
  * dev bypass, the error handling and the post-payment session refresh can't
  * drift apart between them.
  */
@@ -105,7 +105,7 @@ export function useCheckout(defaultCurrency: Currency = "INR") {
             const verifyData = await verifyRes.json();
             if (verifyRes.ok && verifyData.success) {
               // Refresh the session so the new status reaches the cookie claims,
-              // then hard-navigate so the locked layout re-renders unlocked.
+              // then hard-navigate so the layout re-renders on Content Pro.
               await update();
               window.location.href = "/dashboard?subscribed=true";
             } else {

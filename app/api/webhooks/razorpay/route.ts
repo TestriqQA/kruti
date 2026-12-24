@@ -120,8 +120,8 @@ export async function POST(req: NextRequest) {
           : null;
 
         // A paid cycle begins with its full allowance, so the counter resets
-        // here - otherwise a trial user who spent all 7 posts and then paid
-        // started their first paid month at 7/30.
+        // here - otherwise a Free-plan user who had already written posts and
+        // then paid started their first paid month part-way through the count.
         //
         // The guard matters as much as the reset. subscription.charged fires
         // on every renewal and Razorpay RETRIES deliveries, so a redelivered
@@ -132,7 +132,7 @@ export async function POST(req: NextRequest) {
         //
         // Each branch is written as a positive condition on purpose: NOT(...)
         // over a nullable column is SQL-unknown rather than true, and a
-        // trialing row - the case this exists for - has no currentPeriodEnd.
+        // Free-plan row - the case this exists for - has no currentPeriodEnd.
         // A cancel-at-period-end subscription is still "active" at Razorpay,
         // so a late event must not turn the user's cancel_pending back into
         // active. A fresh activated/charged event is applied as before.
@@ -219,7 +219,7 @@ export async function POST(req: NextRequest) {
 
 /**
  * The webhook event a subscription's live Razorpay status corresponds to.
- * "created" / "authenticated" (trial mandate set up, not yet charged) and
+ * "created" / "authenticated" (mandate set up, not yet charged) and
  * "paused" have no handler here, so a late event for them changes nothing.
  */
 function eventForLiveStatus(status: string | undefined): string | null {

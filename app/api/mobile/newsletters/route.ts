@@ -8,11 +8,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 
 export async function GET(req: NextRequest) {
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Newsletters are a Content Pro feature. The Free plan gets the same refusal
+  // here as on generate / edit / send, so the app's Newsletter screen shows
+  // the upgrade prompt instead of an empty list.
+  const sub = await checkProAccess(userId, "Newsletters");
+  if (!sub.allowed) {
+    return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
+  }
 
   const rows = await prisma.newsletter.findMany({
     where: { userId },

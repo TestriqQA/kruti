@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
  * Deliberately high-friction: collapsed by default, and the confirm button stays
  * disabled until the exact phrase is typed. This is irreversible and there is no
  * undo, so a mis-click must not be able to trigger it. It is NOT gated on an
- * active subscription - a lapsed trial cannot be a reason to withhold erasure.
+ * active subscription - the plan an account is on cannot be a reason to withhold erasure.
  */
 
 const CONFIRMATION = "DELETE MY ACCOUNT";

@@ -1,7 +1,14 @@
 import type { Prisma } from "@prisma/client";
 
 /**
- * "May this subscription use the paid product right now" - the one rule.
+ * "Is this subscription on the paid plan (Content Pro) right now" - the one rule.
+ *
+ * There is no trial any more. Every account that is not paid is on the Free
+ * plan: it may write post text, schedule it and publish it to LinkedIn, and
+ * nothing else. "Free" is therefore not a status this file has to recognise -
+ * it is simply every row this rule says no to, whatever the row's status word
+ * is ("free" on new rows; "trialing", "none", "canceled", "past_due", "unpaid"
+ * on older ones, and a paid row whose period ran out).
  *
  * Kept in its own module, with no prisma import, because middleware runs on the
  * edge and has to ask the same question from cookie claims. Everything else
@@ -34,6 +41,7 @@ export const PAID_STATUSES = ["active", "cancel_pending"] as const;
 
 export interface EntitlementFields {
   status: string | null | undefined;
+  /** No longer read. Kept so callers that still pass it type-check. */
   trialEnd?: Date | string | null;
   currentPeriodEnd?: Date | string | null;
 }
@@ -50,9 +58,9 @@ function toMs(d: Date | string | null | undefined): number | null {
  *   active / cancel_pending - until currentPeriodEnd + PERIOD_GRACE_MS. A NULL
  *     period end is treated as live: legacy rows were written without one, and
  *     lifetime rows carry 2099 anyway, so neither is touched by this.
- *   trialing - until trialEnd. A NULL trialEnd is treated as running, which is
- *     what checkActiveSubscription has always done (and middleware too).
- *   anything else (none, past_due, unpaid, canceled, unknown) - no.
+ *   anything else (free, trialing, none, past_due, unpaid, canceled, unknown)
+ *     - no: that account is on the Free plan. "trialing" is a status only old
+ *     rows carry; the 7-day trial was removed, and trialEnd is no longer read.
  *
  * Admin and lifetime-domain bypasses are NOT here: they are about the user, not
  * the row, and stay where they were.
@@ -69,28 +77,37 @@ export function isEntitledNow(
     return end === null || end + PERIOD_GRACE_MS > nowMs;
   }
 
-  if (sub.status === "trialing") {
-    const end = toMs(sub.trialEnd);
-    return end === null || end > nowMs;
-  }
-
   return false;
+}
+
+/** The two plans an account can be on. */
+export type Plan = "free" | "pro";
+
+/**
+ * The plan this ROW is on at `now`. Admins and lifetime-free domains are Pro
+ * whatever their row says - that is about the user, and lives in
+ * lib/subscription-check.ts (planOfUser).
+ */
+export function planOf(sub: EntitlementFields | null | undefined, now: Date = new Date()): Plan {
+  return isEntitledNow(sub, now) ? "pro" : "free";
 }
 
 /**
  * The status a user should SEE for this row at `now`.
  *
  * The stored status alone lies once a period is over: a one-time mobile order
- * stays "active" forever (nothing flips it), and a trial row stays "trialing"
- * after trialEnd. Gates already ask isEntitledNow(), so the screens showed
- * "Active - Renews <past date>" to a user every API call was refusing. This
- * returns the stored status unchanged while the row is entitled, and
- * "expired" when it is a paid or trial row that isEntitledNow() says is over -
+ * stays "active" forever (nothing flips it). Gates already ask isEntitledNow(),
+ * so the screens showed "Active - Renews <past date>" to a user every paid
+ * feature was refusing. This returns the stored status unchanged while a paid
+ * row is running, and "expired" when isEntitledNow() says its period is over -
  * the same rule, so a screen can never disagree with the gate.
  *
- * Statuses the webhook already moved (past_due, unpaid, canceled, none) pass
- * through: they are already honest. Admin/lifetime bypasses are about the user,
- * not the row, and stay with the callers - same as isEntitledNow().
+ * Statuses the webhook already moved (past_due, unpaid, canceled) pass
+ * through: they say WHY the account is on the Free plan now, which Settings
+ * shows. Everything else - "free", a missing row, "none", and "trialing" rows
+ * left from the removed 7-day trial - reads as "free".
+ * Admin/lifetime bypasses are about the user, not the row, and stay with the
+ * callers - same as isEntitledNow().
  *
  * Display only. Never gate on this; gate on isEntitledNow().
  */
@@ -98,10 +115,12 @@ export function displaySubscriptionStatus(
   sub: EntitlementFields | null | undefined,
   now: Date = new Date()
 ): string {
-  const status = sub?.status || "none";
-  const timed = status === "trialing" || (PAID_STATUSES as readonly string[]).includes(status);
-  if (timed && !isEntitledNow(sub, now)) return "expired";
-  return status;
+  const status = sub?.status || "free";
+  if ((PAID_STATUSES as readonly string[]).includes(status)) {
+    return isEntitledNow(sub, now) ? status : "expired";
+  }
+  if (status === "past_due" || status === "unpaid" || status === "canceled") return status;
+  return "free";
 }
 
 /**
@@ -120,23 +139,15 @@ export function isPaidPeriodRunning(
 
 /**
  * isEntitledNow() as a Prisma `subscription` filter, for queries that select
- * many users at once (the crons). Written next to the function so the two
- * cannot drift: same statuses, same NULL handling, same grace.
+ * many PAID users at once (the newsletter cron). Written next to the function
+ * so the two cannot drift: same statuses, same NULL handling, same grace.
  */
 export function entitledSubscriptionWhere(now: Date = new Date()): Prisma.SubscriptionWhereInput {
   return {
+    status: { in: [...PAID_STATUSES] },
     OR: [
-      {
-        status: { in: [...PAID_STATUSES] },
-        OR: [
-          { currentPeriodEnd: null },
-          { currentPeriodEnd: { gt: new Date(now.getTime() - PERIOD_GRACE_MS) } },
-        ],
-      },
-      {
-        status: "trialing",
-        OR: [{ trialEnd: null }, { trialEnd: { gt: now } }],
-      },
+      { currentPeriodEnd: null },
+      { currentPeriodEnd: { gt: new Date(now.getTime() - PERIOD_GRACE_MS) } },
     ],
   };
 }

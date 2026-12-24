@@ -20,8 +20,8 @@ export const maxDuration = 60;
  * ceiling; the 5 MB TOTAL is enforced when the ticket is created, by reading
  * the real blob sizes back (see app/api/support/route.ts).
  *
- * Deliberately no subscription check: a user whose trial lapsed is exactly the
- * user who needs to raise a ticket.
+ * Deliberately no plan check: a user whose payment failed or whose plan ended
+ * is exactly the user who needs to raise a ticket.
  */
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);

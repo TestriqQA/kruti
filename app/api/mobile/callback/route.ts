@@ -1,13 +1,12 @@
 /**
  * Mobile OAuth Callback — FIXED v3.4
  *
- * v3.4 change (mandatory plan-selection):
- *   Removed the automatic 7-day trial creation block. Previously every
- *   first-time sign-in created a trialing Subscription row, which made
- *   the SubscriptionGate think the user had access — so it skipped the
- *   plan-selection screen. Now NO Subscription row is created here;
- *   the user must explicitly choose "Activate Trial" or "Subscribe"
- *   on the plan-selection screen, which then creates the row.
+ * v3.4 change (no Subscription row at sign-in):
+ *   NO Subscription row is created here. There is no trial: an account
+ *   without a row is on the Free plan, and the row (status "free") is
+ *   created by checkActiveSubscription() the first time the account does
+ *   anything that needs it. Paying creates or updates it through
+ *   /create-order + /verify.
  *
  * v3.3 change (transit page redesign):
  *   The HTML "Returning to Kruti..." page is now Kruti-branded, light
@@ -412,10 +411,9 @@ export async function GET(req: NextRequest) {
       console.error("[mobile/callback] syncLinkedInProfile failed:", err);
     }
 
-    // -- NO automatic trial creation --
-    // The user must explicitly choose "Activate Trial" or "Subscribe"
-    // on the plan-selection screen. The subscription row is created
-    // there (by /activate-trial or /create-order), not here.
+    // -- NO subscription row is created here --
+    // An account without one is on the Free plan. The row is created on
+    // first use (checkActiveSubscription) or by a payment (/verify).
 
     const fullUser = await prisma.user.findUnique({
       where: { id: user.id },
@@ -428,6 +426,7 @@ export async function GET(req: NextRequest) {
         role: (fullUser as any)?.role ?? "user",
         onboardingCompleted: (fullUser as any)?.onboardingCompleted ?? false,
         subscriptionStatus: fullUser?.subscription?.status ?? "none",
+        // Claim key kept for readers of this token; nothing gates on it now.
         trialEnd: fullUser?.subscription?.trialEnd?.toISOString() ?? null,
         email: profile.email,
         name: userData.name,

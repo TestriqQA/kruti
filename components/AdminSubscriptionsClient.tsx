@@ -1,17 +1,12 @@
 "use client";
 
 import { useState, useCallback } from "react";
-import { CreditCard, Clock, AlertTriangle, XCircle, Filter, Plus } from "lucide-react";
+import { CreditCard, Clock, AlertTriangle, XCircle, Filter } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { cn } from "@/lib/utils";
 import { useHydrated } from "@/hooks/useHydrated";
 import { displaySubscriptionStatus } from "@/lib/entitlement";
 import { useToast } from "@/components/Toast";
-
-/** Same rule as the API (by status: a trial row gets a sub_ id at checkout, before paying). */
-function isPaidRow(sub: { status: string }): boolean {
-  return ["active", "cancel_pending", "past_due", "unpaid"].includes(sub.status);
-}
 
 // Admin sees the stored status (it is what the webhook wrote and what the
 // status actions change) plus an "expired" tag when the gate's rule says the
@@ -49,7 +44,9 @@ interface SubscriptionRow {
 const STATUS_TABS = [
   { key: "all", label: "All" },
   { key: "active", label: "Active", color: "text-green-600" },
-  { key: "trialing", label: "Trialing", color: "text-amber-600" },
+  // Not one status word: every row that is not paid right now (the API's
+  // ?status=free). It overlaps Past Due and Canceled - those are Free too.
+  { key: "free", label: "Free", color: "text-amber-600" },
   { key: "past_due", label: "Past Due", color: "text-red-600" },
   { key: "canceled", label: "Canceled", color: "text-gray-500" },
 ];
@@ -57,9 +54,12 @@ const STATUS_TABS = [
 export default function AdminSubscriptionsClient({
   initialSubscriptions,
   statusCounts,
+  freeCount,
 }: {
   initialSubscriptions: SubscriptionRow[];
   statusCounts: Record<string, number>;
+  /** Rows that are not paid right now, whatever their status word. */
+  freeCount: number;
 }) {
   // Browser timezone after load; UTC on both sides for the hydration render.
   const hydrated = useHydrated();
@@ -115,24 +115,24 @@ export default function AdminSubscriptionsClient({
     const who = sub.user.email || sub.user.name || "this user";
     const message =
       newStatus === "canceled"
-        ? `Cancel the subscription of ${who}?\n\nThey lose access at once.${sub.razorpaySubscriptionId?.startsWith("sub_") && sub.status !== "cancel_pending" ? " Their Razorpay subscription is cancelled first, so the card is not charged again." : ""}`
+        ? `Cancel the subscription of ${who}?\n\nThey move to the Free plan at once.${sub.razorpaySubscriptionId?.startsWith("sub_") && sub.status !== "cancel_pending" ? " Their Razorpay subscription is cancelled first, so the card is not charged again." : ""}`
         : `Set the subscription of ${who} to "${newStatus}"?`;
     if (!window.confirm(message)) return;
     await patchSubscription(sub.id, { status: newStatus }, `Subscription set to ${newStatus}`);
   }
 
-  async function handleExtendTrial(sub: SubscriptionRow, days: number) {
-    const who = sub.user.email || sub.user.name || "this user";
-    if (!window.confirm(`Give ${who} ${days} more trial days?`)) return;
-    await patchSubscription(sub.id, { extendTrial: days }, `Trial extended by ${days} days`);
-  }
-
   const totalSubs = Object.values(statusCounts).reduce((a, b) => a + b, 0);
+  // statusCounts is keyed by the stored status word; the Free tab is not one.
+  const tabCount = (key: string) => (key === "free" ? freeCount : statusCounts[key]);
 
-  const statusBadge = (status: string) => {
+  const statusBadge = (stored: string) => {
+    // Rows that only ever meant "not paid" (free, none, and "trialing" left
+    // from the removed 7-day trial) all read "free". Every other row keeps its
+    // stored word, as before.
+    const status = displaySubscriptionStatus({ status: stored }) === "free" ? "free" : stored;
     const colors: Record<string, string> = {
       active: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400",
-      trialing: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400",
+      free: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400",
       past_due: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400",
       canceled: "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400",
       unpaid: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400",
@@ -171,8 +171,8 @@ export default function AdminSubscriptionsClient({
         </div>
         <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm p-4">
           <Clock className="w-5 h-5 text-amber-600 mb-2" />
-          <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{statusCounts["trialing"] ?? 0}</p>
-          <p className="text-xs text-gray-500 dark:text-gray-400">Trialing</p>
+          <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{freeCount}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Free</p>
         </div>
         <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm p-4">
           <AlertTriangle className="w-5 h-5 text-red-600 mb-2" />
@@ -200,8 +200,8 @@ export default function AdminSubscriptionsClient({
             )}
           >
             {tab.label}
-            {tab.key !== "all" && statusCounts[tab.key] ? (
-              <span className="ml-1.5 text-xs text-gray-400">({statusCounts[tab.key]})</span>
+            {tab.key !== "all" && tabCount(tab.key) ? (
+              <span className="ml-1.5 text-xs text-gray-400">({tabCount(tab.key)})</span>
             ) : null}
           </button>
         ))}
@@ -215,7 +215,6 @@ export default function AdminSubscriptionsClient({
               <tr>
                 <th className="text-left px-4 py-3 font-medium text-gray-500 dark:text-gray-400">User</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-500 dark:text-gray-400">Status</th>
-                <th className="text-left px-4 py-3 font-medium text-gray-500 dark:text-gray-400">Trial End</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-500 dark:text-gray-400">Period End</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-500 dark:text-gray-400">Razorpay</th>
                 <th className="text-right px-4 py-3 font-medium text-gray-500 dark:text-gray-400">Actions</th>
@@ -224,7 +223,7 @@ export default function AdminSubscriptionsClient({
             <tbody className={cn("divide-y divide-gray-50 dark:divide-gray-800", loading && "opacity-50")}>
               {subs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-8 text-gray-400">
+                  <td colSpan={5} className="text-center py-8 text-gray-400">
                     No subscriptions found
                   </td>
                 </tr>
@@ -241,11 +240,6 @@ export default function AdminSubscriptionsClient({
                       </div>
                     </td>
                     <td className="px-4 py-3">{statusBadge(sub.status)}{lapsedTag(sub)}</td>
-                    <td className="px-4 py-3">
-                      <span className={cn("text-xs", isExpired(sub.trialEnd) ? "text-red-500" : "text-gray-500")}>
-                        {formatDate(sub.trialEnd)}
-                      </span>
-                    </td>
                     <td className="px-4 py-3">
                       <span className={cn("text-xs", isExpired(sub.currentPeriodEnd) ? "text-red-500" : "text-gray-500")}>
                         {formatDate(sub.currentPeriodEnd)}
@@ -279,28 +273,6 @@ export default function AdminSubscriptionsClient({
                           >
                             Cancel
                           </button>
-                        )}
-                        {/* Extend trial dropdown: not on a paying row (see isPaidRow) */}
-                        {!isPaidRow(sub) && (
-                        <div className="relative group">
-                          <button
-                            disabled={actionLoading === sub.id}
-                            className="px-2 py-1 text-xs bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors disabled:opacity-50 flex items-center gap-1"
-                          >
-                            <Plus className="w-3 h-3" /> Trial
-                          </button>
-                          <div className="absolute right-0 top-full mt-1 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-lg z-20 py-1 w-36 hidden group-hover:block">
-                            {[7, 14, 30].map((days) => (
-                              <button
-                                key={days}
-                                onClick={() => handleExtendTrial(sub, days)}
-                                className="block w-full px-4 py-2 text-xs text-left hover:bg-gray-50 dark:hover:bg-gray-800 dark:text-gray-300"
-                              >
-                                +{days} days
-                              </button>
-                            ))}
-                          </div>
-                        </div>
                         )}
                       </div>
                     </td>

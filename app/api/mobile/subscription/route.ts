@@ -9,9 +9,19 @@
  * straight to the checkout flow without a second round trip.
  *
  * PRIVILEGED DOMAINS: users on @testriq.com / @cinutedigital.com get
- * unlimited access automatically (internal team accounts) — no payment,
- * no trial gating. They still see the "Post by Kruti.io" badge (the app
- * decides that from the email, not from this status).
+ * unlimited access automatically (internal team accounts) — no payment.
+ * They still see the "Post by Kruti.io" badge (the app decides that from
+ * the email, not from this status).
+ *
+ * THE TWO PLANS: there is no trial any more. Every account is either on the
+ * Free plan or on Content Pro, reported as `plan` ("free" | "pro") and
+ * `isPro`. Admins and the privileged domains are always "pro".
+ *
+ * The trial-era keys are still sent, with fixed values, because older app
+ * builds read them: hasAccess is true for everyone (the Free plan uses the
+ * app, so the app must not show its paywall), canActivateTrial and
+ * trialActive are false, daysRemaining is 0 and trialEnd is null. `status`
+ * is still the stored status word ("none" when there is no row).
  *
  * Place at: app/api/mobile/subscription/route.ts
  */
@@ -19,7 +29,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
-import { canActivateTrial, isEntitledNow } from "@/lib/subscription-check";
+import { planOfUser } from "@/lib/subscription-check";
 
 // Internal team domains that get unlimited access.
 const PRIVILEGED_DOMAINS = ["testriq.com", "cinutedigital.com"];
@@ -39,11 +49,11 @@ export async function GET(req: NextRequest) {
   const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ?? null;
 
   // ── Privileged (internal) accounts → unlimited access ──
-  // Checked BEFORE the subscription row so it works even if they never
-  // started a trial or paid.
+  // Checked BEFORE the subscription row so it works even if they never paid.
+  // role is read for `plan`: an admin is on Content Pro whatever the row says.
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { email: true },
+    select: { email: true, role: true },
   });
 
   if (isPrivilegedEmail(user?.email)) {
@@ -58,12 +68,20 @@ export async function GET(req: NextRequest) {
       trialActive: false,
       hasAccess: true,
       canActivateTrial: false,
+      plan: "pro",
+      isPro: true,
     });
   }
 
   const sub = await prisma.subscription.findUnique({
     where: { userId },
   });
+
+  // Same rule the server gates apply (planOfUser -> lib/entitlement.ts),
+  // including the admin bypass and the grace after a paid period ends, so the
+  // app never offers a Content Pro feature the API then refuses - or the
+  // reverse. A missing row is the Free plan (or Content Pro for an admin).
+  const plan = planOfUser({ role: user?.role, email: user?.email, subscription: sub });
 
   if (!sub) {
     return NextResponse.json({
@@ -74,48 +92,33 @@ export async function GET(req: NextRequest) {
       currency: "INR",
       razorpayKeyId: keyId,
       trialActive: false,
-      hasAccess: false,
-      // Trial never started yet — user CAN activate it (one-time).
-      canActivateTrial: true,
+      // No row yet is simply the Free plan: the account may use the app, and
+      // the first thing it does creates the row (checkActiveSubscription).
+      hasAccess: true,
+      canActivateTrial: false,
+      plan,
+      isPro: plan === "pro",
     });
   }
 
-  const now = new Date();
-
-  // Trial day count (web parity).
-  let daysRemaining = 0;
-  if (sub.status === "trialing" && sub.trialEnd) {
-    daysRemaining = Math.max(
-      0,
-      Math.ceil((sub.trialEnd.getTime() - now.getTime()) / 86400000),
-    );
-  }
-
-  const trialActive =
-    sub.status === "trialing" &&
-    !!sub.trialEnd &&
-    sub.trialEnd.getTime() > now.getTime();
-
-  // Same rule the server gates apply (lib/entitlement.ts), including the
-  // grace after a paid period ends, so the app never shows access the API
-  // then refuses - or the reverse.
-  const hasAccess = isEntitledNow(sub, now);
-
-  // Same rule activate-trial enforces. It used to be "trialEnd is null",
-  // which every paid activation resets, so past payers were offered a trial.
-  const canActivate = canActivateTrial(sub);
-
   return NextResponse.json({
+    // The stored status word, unchanged ("trialing" on rows left from the
+    // removed trial reads as the Free plan - `plan` is what to branch on).
     status: sub.status,
-    trialEnd: sub.trialEnd?.toISOString() ?? null,
+    // Trial-era keys, kept with fixed values for older app builds.
+    trialEnd: null,
     currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
-    daysRemaining,
+    daysRemaining: 0,
     razorpayCustomerId: sub.razorpayCustomerId ?? null,
     razorpaySubscriptionId: sub.razorpaySubscriptionId ?? null,
     currency: sub.currency ?? "INR",
     razorpayKeyId: keyId,
-    trialActive,
-    hasAccess,
-    canActivateTrial: canActivate,
+    trialActive: false,
+    // True for everyone: the Free plan uses the app. What a screen needs in
+    // order to hide a Content Pro feature is `plan` / `isPro`.
+    hasAccess: true,
+    canActivateTrial: false,
+    plan,
+    isPro: plan === "pro",
   });
 }

@@ -82,7 +82,7 @@ export const TICKET_CATEGORIES = [
     value: "billing",
     short: "Billing",
     label: "Billing & subscription",
-    hint: "Payments, trial, invoices, cancelling, refunds",
+    hint: "Payments, plans, invoices, cancelling, refunds",
   },
   {
     value: "other",

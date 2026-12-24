@@ -72,18 +72,18 @@ const softwareApplication = {
   description:
     "AI tool that plans, writes, schedules and publishes LinkedIn posts, images and newsletter drafts.",
   publisher: { "@type": "Organization", name: "Kruti.io", legalName: COMPANY.name },
-  // The trial plus the one paid plan, in both currencies the homepage shows
-  // (₹999 and $19, from hooks/useCheckout.ts PRICE). Keep in step with `trial`
+  // The Free plan plus the one paid plan, in both currencies the homepage shows
+  // (₹999 and $19, from hooks/useCheckout.ts PRICE). Keep in step with `free`
   // and `pro` in components/home/content.ts (rendered by Pricing() in
   // components/home/Closing.tsx).
   offers: [
     {
       "@type": "Offer",
-      name: "7-day free trial",
+      name: "Free plan",
       price: "0",
       priceCurrency: "INR",
       description:
-        "7-day free trial with no credit card: personalized content strategy, up to 7 AI-generated posts, images and carousels, and automatic publishing to LinkedIn.",
+        "Free plan with no credit card: personalized content strategy, 30 AI-written text posts every 30 days, scheduling and automatic publishing to LinkedIn.",
     },
     {
       "@type": "Offer",

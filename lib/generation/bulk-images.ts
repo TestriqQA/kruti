@@ -6,7 +6,7 @@ import {
   WEB_IMAGE_BUDGET_MS,
   IMAGE_PIPELINE_MIN_START_MS,
 } from "@/lib/generation/image-pipeline";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { MAX_BULK_IMAGE_POSTS } from "@/lib/post-quota";
@@ -79,6 +79,18 @@ export async function runBulkImageGeneration(
     send({ type: "error", message, rateLimited: true });
     return;
   }
+  // Content Pro feature, asked BEFORE the run count below: a refused Free
+  // account must not use up one of its runs (it would then be told "too many
+  // image runs" on the day it upgrades). `error` is left out of the event -
+  // on the stream the text travels as `message`, and a buffered caller gets it
+  // back as `error` from respondByAccept (403).
+  const { allowed, reason } = await checkProAccess(userId, "Image generation");
+  if (!allowed) {
+    const { error: _error, ...proFlags } = proRequiredBody(reason ?? "");
+    send({ type: "preflight", key: "subscription", status: "error", message: reason });
+    send({ type: "error", message: reason, ...proFlags });
+    return;
+  }
   // Admins (testing, support) are not held to the run count; one at a time still applies.
   const role = (await prisma.user.findUnique({ where: { id: userId }, select: { role: true } }))?.role;
   const rl = role === "admin" ? { allowed: true, retryAfterSecs: 0 } : checkRateLimit(userId, "image-gen-bulk", BULK_RUNS);
@@ -121,12 +133,8 @@ async function runBulkImageGenerationOnce(
   }
   send({ type: "preflight", key: "input", status: "done", requested: postIds.length });
 
-  const { allowed, reason } = await checkActiveSubscription(userId);
-  if (!allowed) {
-    send({ type: "preflight", key: "subscription", status: "error", message: reason });
-    send({ type: "error", message: reason, subscriptionRequired: true });
-    return;
-  }
+  // The plan was checked in runBulkImageGeneration, before the run count.
+  // Reported here so the pipeline steps complete in the order they always did.
   send({ type: "preflight", key: "subscription", status: "done" });
 
   // Content-quality gate, same contract as the single-image route. This one

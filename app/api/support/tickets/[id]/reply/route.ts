@@ -13,7 +13,7 @@ import { MAX_REPLY_CHARS, isTicketClosed } from "@/lib/support";
  *  1. Ownership is scoped to the session user, so one user cannot post on
  *     another's ticket. A bare findUnique by id would not do that.
  *  2. No subscription check. A lapsed user is exactly the person who needs to
- *     talk to support, and /support is already exempt from the paywall.
+ *     talk to support, and /support is open to every plan.
  *  3. A user reply does NOT change the ticket status. Only an admin reply moves
  *     open -> in_progress; letting a user flip the queue state would let them
  *     mark their own ticket as being worked on.

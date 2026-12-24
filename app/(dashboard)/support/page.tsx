@@ -20,7 +20,7 @@ export default async function SupportPage() {
         email: true,
         image: true,
         timezone: true,
-        subscription: { select: { status: true, trialEnd: true, currentPeriodEnd: true } },
+        subscription: { select: { status: true, currentPeriodEnd: true } },
       },
     }),
     prisma.supportTicket.findMany({
@@ -52,8 +52,12 @@ export default async function SupportPage() {
         image: user?.image ?? null,
         timezone: user?.timezone ?? null,
         // What the gates see, not the stored word - a lapsed paid row is still
-        // stored "active" and would tell support the user is paying.
-        plan: subscriptionView({ ...user, role: session.user.role }).effectiveStatus,
+        // stored "active" and would tell support the user is paying. Shown as
+        // the plan's name, as written here.
+        plan:
+          subscriptionView({ ...user, role: session.user.role }).plan === "pro"
+            ? "Content Pro"
+            : "Free plan",
       }}
       tickets={tickets.map((t) => ({
         ...t,

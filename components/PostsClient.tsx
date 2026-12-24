@@ -19,6 +19,8 @@ import GeneratePostsButton from "@/components/GeneratePostsButton";
 import { useGeneration } from "@/components/GenerationProvider";
 import { MAX_BULK_IMAGE_POSTS } from "@/lib/post-quota";
 import { PREVIEW_TOOLS_ENABLED } from "@/lib/preview-tools";
+import { usePlan } from "@/components/PlanProvider";
+import { openUpgradeDialog, raiseProGate } from "@/lib/pro-gate";
 
 interface Post {
   id: string;
@@ -185,6 +187,10 @@ export default function PostsClient({
   const router = useRouter();
   const { toast } = useToast();
   const hydrated = useHydrated();
+  // On the Free plan the Content Pro controls on this page (bulk images,
+  // duplicate, export) stay where they are, carry a "Pro" tag, and open the
+  // upgrade dialog instead of calling a route that would only refuse.
+  const { isFree } = usePlan();
   // Image generation runs in GenerationProvider (above every page), so it keeps
   // going if the user navigates away mid-batch.
   const {
@@ -480,6 +486,10 @@ export default function PostsClient({
   }
 
   function handleBulkImageGen() {
+    if (isFree) {
+      openUpgradeDialog("Image generation");
+      return;
+    }
     let ids = Array.from(selected);
     if (ids.length > MAX_BULK_IMAGE_POSTS) {
       // Posts that already have an image are skipped by the run anyway, so they
@@ -506,9 +516,16 @@ export default function PostsClient({
   async function handleDuplicate(postId: string, e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
+    if (isFree) {
+      openUpgradeDialog("Duplicating posts");
+      return;
+    }
     try {
       const res = await fetch(`/api/content/${postId}/duplicate`, { method: "POST" });
       const data = await res.json();
+      // A plan refusal (the page was open when the plan ended) gets the
+      // upgrade dialog, not a red message that reads as "try again".
+      if (!res.ok && raiseProGate(data, "Duplicating posts")) return;
       if (!res.ok) throw new Error(data.error || "Duplicate failed");
       showFeedback("Post duplicated");
       router.refresh();
@@ -553,8 +570,8 @@ export default function PostsClient({
             All Posts
           </h1>
           <p className="mt-2 text-[15px] leading-relaxed text-text-2">
-            Everything you have written, newest week first. Open any post to edit it, add an image
-            or mark it ready to publish.
+            Everything you have written, newest week first. Open any post to edit it{isFree ? "" : ", add an image"}
+            {" "}or mark it ready to publish.
           </p>
         </div>
         {/* Generate without going back to the dashboard. Once the toolbar is
@@ -720,16 +737,31 @@ export default function PostsClient({
               </select>
             </label>
 
-            <a
-              href="/api/content/export"
-              download
-              title="Export every post as CSV"
-              className="ring-focus flex h-10 items-center gap-1.5 rounded-control border border-edge bg-card px-3 text-[13px] font-semibold text-text-2 transition-colors hover:bg-card-muted hover:text-text"
-            >
-              <Download className="h-4 w-4" />
-              {/* Collapses to its icon when pinned, so the bar stays one row. */}
-              <span className={cn(stuck && "hidden xl:inline")}>Export CSV</span>
-            </a>
+            {isFree ? (
+              // A button, never the link: on the Free plan the route answers
+              // with a JSON refusal, and a download link would save that as a file.
+              <button
+                type="button"
+                onClick={() => openUpgradeDialog("Export")}
+                title="Export every post as CSV - part of Content Pro"
+                className="ring-focus flex h-10 items-center gap-1.5 rounded-control border border-edge bg-card px-3 text-[13px] font-semibold text-text-2 transition-colors hover:bg-card-muted hover:text-text"
+              >
+                <Download className="h-4 w-4" />
+                <span className={cn(stuck && "hidden xl:inline")}>Export CSV</span>
+                <span className="inline-flex items-center rounded-full bg-brand-tint px-2 py-0.5 text-[10.5px] font-semibold leading-none text-brand">Pro</span>
+              </button>
+            ) : (
+              <a
+                href="/api/content/export"
+                download
+                title="Export every post as CSV"
+                className="ring-focus flex h-10 items-center gap-1.5 rounded-control border border-edge bg-card px-3 text-[13px] font-semibold text-text-2 transition-colors hover:bg-card-muted hover:text-text"
+              >
+                <Download className="h-4 w-4" />
+                {/* Collapses to its icon when pinned, so the bar stays one row. */}
+                <span className={cn(stuck && "hidden xl:inline")}>Export CSV</span>
+              </a>
+            )}
           </div>
 
           {stuck && (
@@ -765,6 +797,9 @@ export default function PostsClient({
             >
               {imageGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
               {imageGenerating ? "Generating…" : "Generate images"}
+              {isFree && (
+                <span className="inline-flex items-center rounded-full bg-brand-tint px-2 py-0.5 text-[10.5px] font-semibold leading-none text-brand">Pro</span>
+              )}
             </button>
 
             {/* Mark as Ready */}
@@ -929,7 +964,7 @@ export default function PostsClient({
                     <button
                       onClick={(e) => handleDuplicate(post.id, e)}
                       className="ring-focus mt-0.5 flex-shrink-0 rounded-control p-1.5 text-text-3 opacity-100 transition-all hover:bg-card-muted hover:text-brand lg:opacity-0 lg:group-hover:opacity-100"
-                      title="Duplicate post"
+                      title={isFree ? "Duplicate post - part of Content Pro" : "Duplicate post"}
                     >
                       <Copy className="w-4 h-4" />
                     </button>

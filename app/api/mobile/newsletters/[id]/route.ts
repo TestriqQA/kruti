@@ -1,6 +1,8 @@
 /**
  * PATCH  /api/mobile/newsletters/[id]  — schedule / status / edit content
- * DELETE /api/mobile/newsletters/[id]  — delete a newsletter
+ *        (Content Pro only)
+ * DELETE /api/mobile/newsletters/[id]  — delete a newsletter (open to the
+ *        Free plan too: removing your own content is never a paid feature)
  *
  * Mobile (Bearer-auth) version of app/api/newsletter/[id]/route.ts.
  * Content is stored in Newsletter.body as a JSON string — identical to web,
@@ -18,7 +20,7 @@ import {
   isSendInFlight,
   newsletterScheduleTime,
 } from "@/lib/newsletter-send";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 
 export async function PATCH(
@@ -29,14 +31,11 @@ export async function PATCH(
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  // Same entitlement gate as the website route. Without it a lapsed account
-  // could keep using the app to do what the web paywall already refuses.
-  const sub = await checkActiveSubscription(userId);
+  // Same gate as the website route: newsletters are a Content Pro feature, so
+  // the Free plan cannot edit or schedule one from the app either.
+  const sub = await checkProAccess(userId, "Newsletters");
   if (!sub.allowed) {
-    return NextResponse.json(
-      { error: sub.reason, subscriptionRequired: true },
-      { status: 403 },
-    );
+    return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
   }
 
   const newsletter = await prisma.newsletter.findUnique({

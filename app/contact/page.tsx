@@ -60,7 +60,7 @@ const HELP_LINKS: readonly { href: string; title: string; line: string; icon: Lu
   {
     href: "/#pricing",
     title: "Pricing",
-    line: "What the free trial and the paid plan include.",
+    line: "What the Free plan and Content Pro include.",
     icon: Tag,
     chip: "bg-kx-violet-tint text-kx-violet",
   },

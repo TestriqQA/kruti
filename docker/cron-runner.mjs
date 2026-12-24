@@ -19,7 +19,7 @@
 // turn this on only when Vercel's crons are turned off (DEPLOY.md, "Cutover").
 //
 // Every non-2xx is logged as FAILED. A 401 from the staging gate once made all
-// seven crons fail silently for days (see lib/staging-gate.ts); here it is the
+// crons fail silently for days (see lib/staging-gate.ts); here it is the
 // loudest line in `docker compose logs cron`.
 //
 //   node docker/cron-runner.mjs                run the scheduler
@@ -231,8 +231,8 @@ function runScheduler() {
 
 // Exact arguments only. A typo such as `next` or `--help` must not fall through
 // to runScheduler(): inside `docker compose exec cron` after cutover, that is a
-// second live scheduler, and the email jobs (trial reminders, newsletters) have
-// no claim step - two schedulers send every one of them twice.
+// second live scheduler, and a job without a claim step (profile alert emails,
+// token refresh) then runs twice - two schedulers, every alert sent twice.
 const [arg, ...rest] = process.argv.slice(2);
 if (arg === undefined) runScheduler();
 else if (arg === "--healthcheck" && rest.length === 0) healthcheck();

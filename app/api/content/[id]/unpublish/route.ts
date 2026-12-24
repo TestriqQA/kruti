@@ -16,6 +16,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  // Unpublishing is part of the Free plan: this passes for every plan.
   const sub = await checkActiveSubscription(session.user.id);
   if (!sub.allowed) {
     return NextResponse.json(

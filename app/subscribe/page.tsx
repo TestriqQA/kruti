@@ -13,35 +13,26 @@ export default async function SubscribePage() {
     where: { userId: session.user.id },
   });
 
+  // No row yet: the account starts on the Free plan (no trial, no end date).
   if (!sub) {
-    const trialEnd = new Date();
-    trialEnd.setDate(trialEnd.getDate() + 7);
     try {
       sub = await prisma.subscription.create({
         data: {
           userId: session.user.id,
-          status: "trialing",
-          trialEnd,
+          status: "free",
           currency: "INR",
         },
       });
     } catch (err) {
-      console.error("Failed to auto-create trial subscription on subscribe page:", err);
+      console.error("Failed to auto-create the Free plan row on subscribe page:", err);
     }
   }
 
   // If already entitled on a paid plan, redirect to dashboard. Status alone is
   // not enough any more: a one-time mobile order keeps status "active" after its
-  // period runs out (lib/entitlement.ts), and sending that user to the locked
+  // period runs out (lib/entitlement.ts), and sending that user to the
   // dashboard would leave them no page to renew from.
   if (sub?.status === "active" && isEntitledNow(sub)) redirect("/dashboard");
 
-  const now = new Date();
-  const trialExpired =
-    !sub || !sub.trialEnd || sub.trialEnd < now || sub.status === "canceled";
-  const daysLeft = sub?.trialEnd
-    ? Math.max(0, Math.ceil((sub.trialEnd.getTime() - now.getTime()) / 86400000))
-    : 0;
-
-  return <SubscriptionGate daysLeft={daysLeft} trialExpired={trialExpired} />;
+  return <SubscriptionGate />;
 }

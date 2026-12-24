@@ -39,9 +39,6 @@ export const razorpay = new Proxy({} as InstanceType<typeof Razorpay>, {
   },
 });
 
-// ── Constants ───────────────────────────────────────────────────────────────────
-export const TRIAL_DAYS = 7;
-
 /** Return the correct Razorpay Plan ID based on currency */
 export function getPlanId(currency: "INR" | "USD"): string {
   return currency === "USD"

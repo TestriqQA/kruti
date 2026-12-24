@@ -127,11 +127,14 @@ export default function AdminUsersClient({
 
   const totalPages = Math.ceil(total / 20);
 
-  const statusBadge = (status: string | undefined) => {
-    if (!status) return <span className="text-xs text-gray-400">None</span>;
+  const statusBadge = (stored: string | undefined) => {
+    // No row, "free", "none" and "trialing" (left from the removed 7-day trial)
+    // all mean the Free plan and read "free". Every other row keeps its stored
+    // word, as before.
+    const status = !stored || displaySubscriptionStatus({ status: stored }) === "free" ? "free" : stored;
     const colors: Record<string, string> = {
       active: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400",
-      trialing: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400",
+      free: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400",
       past_due: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400",
       canceled: "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400",
     };

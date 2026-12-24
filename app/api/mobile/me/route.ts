@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
         targetAudience: true,
         timezone: true,
         onboardingCompleted: true,
-        subscription: { select: { status: true, trialEnd: true, currentPeriodEnd: true } },
+        subscription: { select: { status: true, currentPeriodEnd: true } },
       },
     });
 
@@ -79,11 +79,14 @@ export async function GET(req: NextRequest) {
       role: user.role,
       // Raw stored status, unchanged for app builds that switch on it. It can
       // read "active" after a paid period has ended (one-time orders never get
-      // a webhook), so new code should read the two fields below instead -
-      // both follow the API gates, admin/lifetime bypass included.
+      // a webhook), so new code should read the fields spread below instead
+      // (effectiveStatus, hasAccess, plan) - they follow the API gates,
+      // admin/lifetime bypass included. hasAccess is true for everyone now
+      // (the Free plan uses the app); `plan` is "free" or "pro".
       subscriptionStatus: user.subscription?.status ?? "none",
       ...subscriptionView(user),
-      trialEnd: user.subscription?.trialEnd?.toISOString() ?? null,
+      // The trial was removed. Key kept for older app builds, always null.
+      trialEnd: null,
       currentPeriodEnd: user.subscription?.currentPeriodEnd?.toISOString() ?? null,
     });
   } catch (err) {
