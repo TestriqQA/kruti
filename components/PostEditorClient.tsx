@@ -1103,7 +1103,7 @@ export default function PostEditorClient({
       if (data.variants) {
         setVariants(data.variants);
       } else {
-        toast("Failed to generate variants", "error");
+        toast(data.error || "Failed to generate variants", "error");
         setShowVariants(false);
       }
     } catch {
@@ -1141,7 +1141,7 @@ export default function PostEditorClient({
       if (data.results) {
         setRepurposeResults(data.results);
       } else {
-        toast("Failed to repurpose content", "error");
+        toast(data.error || "Failed to repurpose content", "error");
         setShowRepurpose(false);
       }
     } catch {

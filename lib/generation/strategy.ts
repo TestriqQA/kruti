@@ -5,7 +5,7 @@ import { buildStrategyPrompt, PreviousWeekSummary, deriveAllowedPostTypes } from
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { assessProfile, profileGapMessage } from "@/lib/profile-completeness";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, grantPostsRun, RATE_LIMITS } from "@/lib/rate-limit";
 import { getNextScheduledSlots, toZonedDayKey } from "@/lib/timezone";
 import { parsePostingSchedule } from "@/lib/posting-schedule";
 import type { SendFn } from "@/lib/ndjson";
@@ -282,5 +282,7 @@ export async function runStrategyGeneration(
       });
   send({ type: "save", status: "done", reusedPlan: !!existing });
 
+  // Before the event: the client asks for the posts as soon as it arrives.
+  grantPostsRun(userId);
   send({ type: "done", plan, strategy, reused: canReuse });
 }
