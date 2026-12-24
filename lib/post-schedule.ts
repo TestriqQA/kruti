@@ -35,6 +35,8 @@ export type PostScheduleKind =
   | "missed"
   /** Its time has passed but the cron still has it. Goes out on the next run. */
   | "due"
+  /** Its time has passed and the last attempt failed. The cron keeps trying until it is "missed". */
+  | "failed"
   /** Armed, with a time still ahead of it. */
   | "scheduled"
   /** Marked ready but with no date at all, so nothing will ever pick it up. */
@@ -47,6 +49,8 @@ export type SchedulablePost = {
   status: string;
   postedToLinkedIn?: boolean | null;
   scheduledAt?: Date | string | null;
+  /** Why the last attempt failed. Leave it out and a failed post reads as "due". */
+  postError?: string | null;
 };
 
 export function postScheduleKind(
@@ -66,7 +70,8 @@ export function postScheduleKind(
 
   const t = now.getTime();
   if (at > t) return "scheduled";
-  return at < t - AUTO_POST_STALE_MS ? "missed" : "due";
+  if (at < t - AUTO_POST_STALE_MS) return "missed";
+  return post.postError ? "failed" : "due";
 }
 
 /** Shown when a write would arm a post at a time that has already passed. */
@@ -104,9 +109,13 @@ export function armsInPast(
   return !armed(before.status) || minute(was) !== minute(at);
 }
 
-/** True when the post will not go out unless the user does something. */
+/**
+ * True when the user should look at the post: it will not go out by itself, or
+ * its last attempt failed - most failures (expired access, a refused file) keep
+ * failing until the user acts.
+ */
 export function needsAttention(kind: PostScheduleKind): boolean {
-  return kind === "missed" || kind === "unscheduled";
+  return kind === "missed" || kind === "unscheduled" || kind === "failed";
 }
 
 /**
@@ -128,6 +137,8 @@ export function scheduleNote(post: SchedulablePost, now: Date = new Date()): str
       return "This post is marked Ready but has no date, so nothing will publish it. Set a date and time to put it in the queue.";
     case "due":
       return "This post's time has passed. Auto-publish runs every minute, so it goes out shortly.";
+    case "failed":
+      return `The last try to publish this post did not work. Auto-publish keeps trying until ${AUTO_POST_STALE_HOURS} hours after its time. The reason is at the top of this page.`;
     case "draft":
       return post.scheduledAt
         ? "This has a date, but it is still a Draft - auto-publish only takes posts marked Ready. Change the status to Ready to arm it."

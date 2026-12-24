@@ -36,6 +36,7 @@ export default async function PostsPage() {
             imageUrl: true,
             postedToLinkedIn: true,
             linkedinPostId: true,
+            postError: true,
             createdAt: true,
           },
         },

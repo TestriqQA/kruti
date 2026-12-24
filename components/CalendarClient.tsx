@@ -26,6 +26,7 @@ interface Post {
   imageUrl?: string | null;
   postedToLinkedIn?: boolean;
   linkedinPostId?: string | null;
+  postError?: string | null;
   weekStart: Date | string;
 }
 
@@ -218,6 +219,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
     due: "bg-violet",
     draft: "bg-violet",
     published: "bg-ok",
+    failed: "bg-bad",
     missed: "bg-bad",
     unscheduled: "bg-bad",
   };

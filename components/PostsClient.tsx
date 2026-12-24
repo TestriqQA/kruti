@@ -31,6 +31,7 @@ interface Post {
   imageUrl?: string | null;
   postedToLinkedIn?: boolean;
   linkedinPostId?: string | null;
+  postError?: string | null;
   weekLabel: string;
 }
 
@@ -500,8 +501,11 @@ export default function PostsClient({
   // Posts the cron will never take by itself: either their time ran out or they
   // have no time at all. Both are status "ready", which is exactly why the
   // reading below counted them as queued and could name a date in the PAST as
-  // the next one going out.
-  const strandedPosts = posts.filter((p) => needsAttention(postScheduleKind(p)));
+  // the next one going out. Posts whose last attempt failed are counted apart:
+  // they need a look, not a new date.
+  const attentionPosts = posts.filter((p) => needsAttention(postScheduleKind(p)));
+  const strandedPosts = attentionPosts.filter((p) => postScheduleKind(p) !== "failed");
+  const failedCount = attentionPosts.length - strandedPosts.length;
   const nextOut = [...readyPosts]
     .filter((p) => p.scheduledAt && !needsAttention(postScheduleKind(p)))
     .sort((a, b) => new Date(a.scheduledAt!).getTime() - new Date(b.scheduledAt!).getTime())[0];
@@ -550,12 +554,14 @@ export default function PostsClient({
           note={
             strandedPosts.length > 0
               ? `${strandedPosts.length} need${strandedPosts.length === 1 ? "s" : ""} a new date`
-              : nextOut?.scheduledAt
+              : failedCount > 0
+                ? `${failedCount} could not be published`
+                : nextOut?.scheduledAt
                 ? `next goes out ${shortDate(nextOut.scheduledAt)}`
                 : "nothing queued"
           }
           icon={CheckCircle}
-          tone={strandedPosts.length > 0 ? "warn" : "ok"}
+          tone={attentionPosts.length > 0 ? "warn" : "ok"}
           href="/posts"
         />
         <StatCard
