@@ -17,6 +17,7 @@ import { postScheduleKind, needsAttention, type PostScheduleKind } from "@/lib/p
 import PostImage from "@/components/PostImage";
 import GeneratePostsButton from "@/components/GeneratePostsButton";
 import { useGeneration } from "@/components/GenerationProvider";
+import { MAX_BULK_IMAGE_POSTS } from "@/lib/post-quota";
 import { PREVIEW_TOOLS_ENABLED } from "@/lib/preview-tools";
 
 interface Post {
@@ -472,7 +473,25 @@ export default function PostsClient({
   }
 
   function handleBulkImageGen() {
-    startImageGeneration(Array.from(selected));
+    let ids = Array.from(selected);
+    if (ids.length > MAX_BULK_IMAGE_POSTS) {
+      // Posts that already have an image are skipped by the run anyway, so they
+      // must not use up its places.
+      const withImage = new Set(posts.filter((p) => p.imageUrl).map((p) => p.id));
+      ids = ids.filter((id) => !withImage.has(id));
+      if (ids.length === 0) {
+        toast("All the selected posts already have images.", "info");
+        return;
+      }
+      if (ids.length > MAX_BULK_IMAGE_POSTS) {
+        toast(
+          `You can generate images for up to ${MAX_BULK_IMAGE_POSTS} posts at a time. ${ids.length} of the selected posts have no image yet, so please select fewer.`,
+          "info"
+        );
+        return;
+      }
+    }
+    startImageGeneration(ids);
     // The run is detached now, so it can no longer clear this for us.
     clearSelection();
   }
