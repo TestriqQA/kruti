@@ -26,12 +26,16 @@ interface Post {
   style?: string | null;
   scheduledAt: Date | string | null;
   status: string;
-  body: string;
+  /** Missing on older posts until the first search - see olderText below. */
+  body?: string;
   imageUrl?: string | null;
   postedToLinkedIn?: boolean;
   linkedinPostId?: string | null;
   weekLabel: string;
 }
+
+/** Rows drawn at first, and added by each "Show more". */
+const ROWS_PER_PAGE = 40;
 
 // Schedule picker for individual posts - click to open picker popover
 function InlineSchedule({ post, onUpdate }: { post: Post; onUpdate: (id: string, scheduledAt: string) => void }) {
@@ -174,6 +178,7 @@ export default function PostsClient({
   postsRemaining: number;
 }) {
   const router = useRouter();
+  const { toast } = useToast();
   const hydrated = useHydrated();
   // Image generation runs in GenerationProvider (above every page), so it keeps
   // going if the user navigates away mid-batch.
@@ -203,6 +208,35 @@ export default function PostsClient({
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
+  // Rows drawn: never fewer than the posts that came with text, which is what
+  // this page always showed, plus what "Show more" has added.
+  const [extraRows, setExtraRows] = useState(0);
+  const visibleRows =
+    Math.max(ROWS_PER_PAGE, initialPosts.filter((p) => p.body !== undefined).length) + extraRows;
+
+  // Text of the posts that arrived without it, fetched when a search needs it.
+  // Fetched again after the list is refreshed, so an edited post is searched as
+  // it is now; until then the earlier text stays in use and no row flickers.
+  const [olderText, setOlderText] = useState<{ list: Post[]; byId: Map<string, string> } | null>(null);
+  const searching = search.trim() !== "";
+  const needsOlderText =
+    searching && olderText?.list !== initialPosts && initialPosts.some((p) => p.body === undefined);
+  useEffect(() => {
+    if (!needsOlderText) return;
+    const controller = new AbortController();
+    fetch("/api/content?fields=text", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((rows: { id: string; body: string }[]) =>
+        setOlderText({ list: initialPosts, byId: new Map(rows.map((r) => [r.id, r.body])) })
+      )
+      .catch(() => {
+        // Older posts are still found by title; say so rather than hide it.
+        if (controller.signal.aborted) return;
+        setOlderText((prev) => ({ list: initialPosts, byId: prev?.byId ?? new Map() }));
+        toast("Could not search the text of older posts. Showing matches from their titles.", "error");
+      });
+    return () => controller.abort();
+  }, [needsOlderText, initialPosts, toast]);
 
   // Bulk selection
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -277,7 +311,7 @@ export default function PostsClient({
   const filtered = posts.filter((p) => {
     const matchSearch =
       p.title.toLowerCase().includes(search.toLowerCase()) ||
-      p.body.toLowerCase().includes(search.toLowerCase());
+      (p.body ?? olderText?.byId.get(p.id) ?? "").toLowerCase().includes(search.toLowerCase());
     const matchType = filterType === "all" || p.postType === filterType;
     const matchStatus =
       filterStatus === "all"
@@ -303,7 +337,11 @@ export default function PostsClient({
     return 0;
   });
 
-  const filteredIds = sorted.map((p) => p.id);
+  // Selecting all covers the rows on screen only: a bulk delete must never
+  // reach posts the user has not been shown.
+  const shown = sorted.slice(0, visibleRows);
+  const hiddenRows = sorted.length - shown.length;
+  const filteredIds = shown.map((p) => p.id);
   const allFilteredSelected =
     filteredIds.length > 0 && filteredIds.every((id) => selected.has(id));
 
@@ -755,7 +793,7 @@ export default function PostsClient({
               )}
             </button>
             <span className="text-[12.5px] font-semibold text-text-2">
-              {allFilteredSelected ? "Deselect all" : `Select all ${sorted.length}`}
+              {allFilteredSelected ? "Deselect all" : `Select all ${shown.length}`}
             </span>
           </div>
         )}
@@ -763,11 +801,11 @@ export default function PostsClient({
         {sorted.length === 0 ? (
           <div className="py-16 text-center">
             <FileText className="mx-auto mb-3 h-10 w-10 text-text-3" />
-            <p className="text-text-2">No posts found.</p>
+            <p className="text-text-2">{needsOlderText ? "Searching older posts…" : "No posts found."}</p>
           </div>
         ) : (
           <div className="divide-y divide-edge-soft">
-            {sorted.map((post) => {
+            {shown.map((post) => {
               const isSelected = selected.has(post.id);
               return (
                 <div
@@ -867,6 +905,20 @@ export default function PostsClient({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {hiddenRows > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-3 border-t border-edge-soft px-5 py-4">
+            <span className="text-[12.5px] text-text-2">
+              Showing {shown.length} of {sorted.length} posts
+            </span>
+            <button
+              onClick={() => setExtraRows((n) => n + ROWS_PER_PAGE)}
+              className="ring-focus flex h-9 items-center rounded-control border border-edge bg-card px-4 text-[13px] font-semibold text-text transition-colors hover:bg-card-muted"
+            >
+              Show {Math.min(hiddenRows, ROWS_PER_PAGE)} more
+            </button>
           </div>
         )}
       </div>
