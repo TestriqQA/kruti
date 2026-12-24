@@ -9,6 +9,7 @@ import {
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { MAX_BULK_IMAGE_POSTS } from "@/lib/post-quota";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
 import { appendImageHistory } from "@/lib/image-history";
@@ -112,8 +113,8 @@ async function runBulkImageGenerationOnce(
   send({ type: "preflight", key: "auth", status: "done" });
 
 
-  if (!Array.isArray(postIds) || postIds.length === 0 || postIds.length > 10) {
-    const message = "Provide 1-10 post IDs";
+  if (!Array.isArray(postIds) || postIds.length === 0 || postIds.length > MAX_BULK_IMAGE_POSTS) {
+    const message = `Provide 1-${MAX_BULK_IMAGE_POSTS} post IDs`;
     send({ type: "preflight", key: "input", status: "error", message });
     send({ type: "error", message });
     return;

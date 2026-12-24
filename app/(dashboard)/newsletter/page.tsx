@@ -18,6 +18,7 @@ export default async function NewsletterPage() {
       newsletters={newsletters}
       currentMonth={now.getMonth() + 1}
       currentYear={now.getFullYear()}
+      loadedAt={now.toISOString()}
     />
   );
 }

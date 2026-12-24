@@ -3,7 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import SupportClient from "@/components/SupportClient";
-import { replyCutoff } from "@/lib/support";
+import { replyCutoff, USER_TICKETS_LIMIT } from "@/lib/support";
 import { subscriptionView } from "@/lib/subscription-check";
 
 export default async function SupportPage() {
@@ -26,7 +26,7 @@ export default async function SupportPage() {
     prisma.supportTicket.findMany({
       where: { userId: session.user.id },
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: USER_TICKETS_LIMIT,
       select: {
         id: true,
         description: true,

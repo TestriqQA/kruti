@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import { startGlobalLoading, stopGlobalLoading } from "@/lib/loading-indicator";
 import {
   ChevronRight,
@@ -140,6 +140,8 @@ function Recommended() {
 }
 
 interface OnboardingWizardProps {
+  /** Whose draft this is: the browser keeps one, whoever is signed in. */
+  userId: string;
   user: {
     name?: string | null;
     headline?: string | null;
@@ -179,7 +181,7 @@ function Counter({ value, min, max }: { value: number; min?: number; max?: numbe
   );
 }
 
-export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWizardProps) {
+export default function OnboardingWizard({ userId, user, isTopUp = false }: OnboardingWizardProps) {
   const { update } = useSession();
   const { toast } = useToast();
 
@@ -378,13 +380,18 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
   // restored into this wizard would silently drop the user's audience text and
   // leave them staring at an empty required field they thought they had filled.
   // Bumping the key discards those drafts instead.
-  const STORAGE_KEY = "kruti_onboarding_draft_v2";
+  //
+  // One draft per account: a second person signing in on this browser neither
+  // sees nor overwrites the first one's.
+  const SHARED_KEY = "kruti_onboarding_draft_v2"; // before drafts had an owner
+  const STORAGE_KEY = `${SHARED_KEY}:${userId}`;
   const [draftRestored, setDraftRestored] = useState(false);
 
   // Restore draft from localStorage on mount
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(SHARED_KEY);
+      localStorage.removeItem(SHARED_KEY);
       if (!saved) return;
       const draft = JSON.parse(saved);
       if (draft.step) setStep(draft.step);
@@ -406,7 +413,7 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
     } catch {
       /* ignore corrupt localStorage */
     }
-  }, []);
+  }, [STORAGE_KEY]);
 
   // Auto-save draft to localStorage whenever form changes
   const saveDraft = useCallback(() => {
@@ -423,7 +430,7 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
       /* storage full - ignore */
     }
   }, [
-    step, headline, industry, summary, skills, positioning, tone,
+    STORAGE_KEY, step, headline, industry, summary, skills, positioning, tone,
     contentGoals, contentStyles,
     audienceWho, audiencePain, audienceOutcome, audienceText, audienceTouched,
   ]);
@@ -553,8 +560,20 @@ export default function OnboardingWizard({ user, isTopUp = false }: OnboardingWi
       <div className="bg-card rounded-3xl shadow-lift-lg w-full max-w-2xl overflow-hidden">
         {/* Header */}
         <div className="px-8 pt-7 pb-6 border-b border-edge-soft">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto mb-5" />
+          <div className="flex items-start justify-between gap-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto mb-5" />
+            {/* The only way out for someone who came in with the wrong account:
+                every other page sends them back here. */}
+            <button
+              type="button"
+              onClick={() => signOut({ callbackUrl: "/" })}
+              disabled={submitting}
+              className="ring-focus mt-1 rounded-control text-sm font-medium text-text-2 transition-colors hover:text-text disabled:opacity-50"
+            >
+              Sign out
+            </button>
+          </div>
           <h1 className="text-2xl font-bold font-display text-text">
             {isTopUp ? "Finish your profile" : "Welcome to Kruti.io"}
           </h1>

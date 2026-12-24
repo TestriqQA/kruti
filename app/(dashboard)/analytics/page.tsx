@@ -3,6 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import AnalyticsClient from "@/components/AnalyticsClient";
+import { buildActivity } from "@/lib/activity-stats";
 
 export default async function AnalyticsPage() {
   const session = await getServerSession(authOptions);
@@ -23,6 +24,7 @@ export default async function AnalyticsPage() {
     weeklyPosts,
     heatmapPosts,
     engagementPosts,
+    user,
   ] = await Promise.all([
     prisma.post.groupBy({
       by: ["status"],
@@ -62,15 +64,16 @@ export default async function AnalyticsPage() {
       orderBy: { createdAt: "desc" },
       take: 20,
     }),
+    prisma.user.findUnique({ where: { id: session.user.id }, select: { timezone: true } }),
   ]);
 
-  // Posts created this week (Mon-Sun)
-  const startOfWeek = new Date(now);
-  startOfWeek.setDate(now.getDate() - now.getDay() + 1);
-  startOfWeek.setHours(0, 0, 0, 0);
-  const postsThisWeek = await prisma.post.count({
-    where: { ...userFilter, createdAt: { gte: startOfWeek } },
-  });
+  // Weeks, days and averages in the user's timezone (shared with the mobile API).
+  const { weeklyActivity, calendarHeatmap, postsThisWeek, avgPostsPerWeek } = buildActivity(
+    weeklyPosts,
+    heatmapPosts,
+    user?.timezone || "Asia/Kolkata",
+    now
+  );
 
   // Build status map
   const statusMap: Record<string, number> = {};
@@ -83,47 +86,6 @@ export default async function AnalyticsPage() {
   postsByType.forEach((g) => {
     typeMap[g.postType] = g._count._all;
   });
-
-  // Build weekly activity (last 8 weeks)
-  const weekBuckets: Record<string, { created: number; published: number }> = {};
-  for (let i = 7; i >= 0; i--) {
-    const weekStart = new Date(now.getTime() - i * 7 * 24 * 60 * 60 * 1000);
-    weekStart.setDate(weekStart.getDate() - weekStart.getDay() + 1);
-    const key = weekStart.toISOString().slice(0, 10);
-    weekBuckets[key] = { created: 0, published: 0 };
-  }
-  weeklyPosts.forEach((p) => {
-    const d = new Date(p.createdAt);
-    const weekStart = new Date(d);
-    weekStart.setDate(d.getDate() - d.getDay() + 1);
-    const key = weekStart.toISOString().slice(0, 10);
-    if (weekBuckets[key]) {
-      weekBuckets[key].created++;
-      if (p.postedToLinkedIn) weekBuckets[key].published++;
-    }
-  });
-  const weeklyActivity = Object.entries(weekBuckets).map(([date, data]) => {
-    const d = new Date(date + "T00:00:00");
-    const label = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    return { weekLabel: label, ...data };
-  });
-
-  // Build calendar heatmap (last 90 days)
-  const heatmapMap: Record<string, number> = {};
-  heatmapPosts.forEach((p) => {
-    const key = new Date(p.createdAt).toISOString().slice(0, 10);
-    heatmapMap[key] = (heatmapMap[key] || 0) + 1;
-  });
-  const calendarHeatmap: { date: string; count: number }[] = [];
-  for (let i = 89; i >= 0; i--) {
-    const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-    const key = d.toISOString().slice(0, 10);
-    calendarHeatmap.push({ date: key, count: heatmapMap[key] || 0 });
-  }
-
-  // Average posts per week
-  const weeksActive = Math.max(1, Math.ceil((now.getTime() - eightWeeksAgo.getTime()) / (7 * 24 * 60 * 60 * 1000)));
-  const avgPostsPerWeek = totalPosts > 0 ? Math.round((totalPosts / weeksActive) * 10) / 10 : 0;
 
   const successRate = linkedinPublished + linkedinErrors > 0
     ? Math.round((linkedinPublished / (linkedinPublished + linkedinErrors)) * 100)

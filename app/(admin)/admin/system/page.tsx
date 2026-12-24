@@ -1,3 +1,4 @@
+import nextPackage from "next/package.json";
 import { prisma } from "@/lib/prisma";
 import AdminSystemClient from "@/components/AdminSystemClient";
 
@@ -48,8 +49,8 @@ export default async function AdminSystemPage() {
       recentErrors={JSON.parse(JSON.stringify(recentErrors))}
       environment={{
         nodeVersion: process.version,
-        nextVersion: "14.2.5",
-        database: "SQLite",
+        nextVersion: nextPackage.version,
+        database: "PostgreSQL",
       }}
     />
   );

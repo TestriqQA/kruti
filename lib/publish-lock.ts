@@ -1,3 +1,5 @@
+import { parseStoredHashtags } from "@/lib/post-text";
+
 /**
  * The "publishing" status is a lock: the auto-post cron and both publish
  * routes claim a post by moving it to "publishing" before they call LinkedIn,
@@ -58,6 +60,33 @@ export function rewriteRefusal(post: {
 }): { error: string; inFlight?: true; alreadyPublished?: true } | null {
   if (post.postedToLinkedIn) return { error: REWRITE_LIVE_MESSAGE, alreadyPublished: true };
   return isPublishInFlight(post) ? { error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true } : null;
+}
+
+type PublishedText = {
+  title: string;
+  body: string;
+  /** As stored: a JSON list in a text column. */
+  hashtags: string | null;
+  customSignature: string | null;
+};
+
+/**
+ * Whether an edit would change text that went to LinkedIn. Used to refuse it
+ * once the post is live: an editor left open in another tab does not know the
+ * post was published, and its save made Kruti show text LinkedIn does not have.
+ *
+ * Only a real change counts, so a client that sends the whole post back with
+ * the text untouched still gets through. Fields that are absent are ignored.
+ */
+export function changesPublishedText(before: PublishedText, edit: Partial<PublishedText>): boolean {
+  const tags = (raw: string | null | undefined) =>
+    JSON.stringify(parseStoredHashtags(raw).map((h) => h.replace(/^#/, "")));
+  return (
+    (edit.title !== undefined && edit.title !== before.title) ||
+    (edit.body !== undefined && edit.body !== before.body) ||
+    (edit.hashtags !== undefined && tags(edit.hashtags) !== tags(before.hashtags)) ||
+    (edit.customSignature !== undefined && (edit.customSignature ?? null) !== (before.customSignature ?? null))
+  );
 }
 
 /** Prisma WHERE fragment for saving a rewrite: not live, and not being published. */

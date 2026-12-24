@@ -8,6 +8,8 @@ interface UseAutoSaveOptions {
   body: string;
   customSignature: string | null;
   isPublished: boolean;
+  /** The server refused an edit because the post is already on LinkedIn. */
+  onAlreadyPublished?: (message: string) => void;
   debounceMs?: number;
 }
 
@@ -17,8 +19,11 @@ export function useAutoSave({
   body,
   customSignature,
   isPublished,
+  onAlreadyPublished,
   debounceMs = 3000,
 }: UseAutoSaveOptions) {
+  const onAlreadyPublishedRef = useRef(onAlreadyPublished);
+  onAlreadyPublishedRef.current = onAlreadyPublished;
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const savingRef = useRef(false);
@@ -38,7 +43,7 @@ export function useAutoSave({
     customSignature !== lastSavedRef.current.customSignature;
 
   // Update isDirtyRef for beforeunload handler
-  isDirtyRef.current = isDirty;
+  isDirtyRef.current = isDirty && !isPublished; // a published post cannot be saved, so do not warn
 
   // Cancel any pending auto-save timer
   const cancelAutoSave = useCallback(() => {
@@ -102,6 +107,8 @@ export function useAutoSave({
           setTimeout(() => setStatus((s) => (s === "saved" ? "idle" : s)), 2000);
         } else {
           setStatus("error");
+          const data = res.status === 409 ? await res.json().catch(() => null) : null;
+          if (data?.alreadyPublished) onAlreadyPublishedRef.current?.(data.error);
         }
       } catch {
         setStatus("error");

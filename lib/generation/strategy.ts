@@ -5,7 +5,7 @@ import { buildStrategyPrompt, PreviousWeekSummary, deriveAllowedPostTypes } from
 import { buildProfileContext } from "@/lib/linkedin";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { assessProfile, profileGapMessage } from "@/lib/profile-completeness";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, grantPostsRun, RATE_LIMITS } from "@/lib/rate-limit";
 import { getNextScheduledSlots, toZonedDayKey } from "@/lib/timezone";
 import { parsePostingSchedule } from "@/lib/posting-schedule";
 import type { SendFn } from "@/lib/ndjson";
@@ -197,7 +197,17 @@ export async function runStrategyGeneration(
   // once it is 30+ days old - the strategy changes monthly by default even if
   // the user keeps reusing it.
   const reuseRequested = body.reuseStrategy === true;
-  const latestPlan = previousPlans[0]; // most recent existing plan = current strategy
+  // The current strategy, looked up the way the dialog shows it: the newest plan.
+  // previousPlans leaves out a plan on this same day, which is exactly the
+  // current one when its posts were deleted or never got written - so "keep"
+  // used to skip it and pay for a new strategy.
+  const latestPlan = reuseRequested
+    ? await prisma.contentPlan.findFirst({
+        where: { userId: user.id, ...(body.weekStart ? { weekStart: { lte: weekStart } } : {}) },
+        orderBy: { weekStart: "desc" },
+        select: { strategy: true, createdAt: true },
+      })
+    : null;
   const STRATEGY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
   let latestStrategy: Record<string, unknown> | null = null;
@@ -272,5 +282,7 @@ export async function runStrategyGeneration(
       });
   send({ type: "save", status: "done", reusedPlan: !!existing });
 
+  // Before the event: the client asks for the posts as soon as it arrives.
+  grantPostsRun(userId);
   send({ type: "done", plan, strategy, reused: canReuse });
 }

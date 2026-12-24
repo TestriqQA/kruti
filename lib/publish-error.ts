@@ -81,6 +81,12 @@ export function describePublishError(
     return { message: text };
   }
 
+  // The image, carousel or PDF could not be attached (lib/linkedin-post.ts).
+  // Already in plain language too, and true for a draft as well.
+  if (t.includes("nothing was posted")) {
+    return { message: text };
+  }
+
   return {
     message:
       "Something went wrong while posting this to LinkedIn. It is still scheduled and will be tried again. If it keeps failing, send support the details below.",

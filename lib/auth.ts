@@ -2,7 +2,7 @@ import { NextAuthOptions } from "next-auth";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import LinkedInProvider from "next-auth/providers/linkedin";
 import { prisma } from "@/lib/prisma";
-import { syncLinkedInProfile } from "@/lib/linkedin";
+import { linkedInDisplayName, syncLinkedInProfile } from "@/lib/linkedin";
 import { isLifetimeFreeEmail, ensureLifetimeSubscription } from "@/lib/subscription-check";
 import { reviewLoginProviders } from "@/lib/review-login";
 
@@ -20,7 +20,7 @@ export const authOptions: NextAuthOptions = {
       profile(profile) {
         return {
           id: profile.sub,
-          name: `${profile.given_name} ${profile.family_name}`,
+          name: linkedInDisplayName(profile),
           email: profile.email,
           image: profile.picture,
           // Note: linkedinId is set via syncLinkedInProfile in signIn callback
@@ -35,8 +35,21 @@ export const authOptions: NextAuthOptions = {
     ...reviewLoginProviders(),
   ],
   callbacks: {
-    async signIn({ user, account }) {
+    async signIn({ user, account, profile }) {
       if (account?.provider === "linkedin") {
+        // Repair a name stored as "Priya undefined" before single names were
+        // handled. The name is only written at the first sign-in otherwise.
+        if (profile && user.name && /\bundefined\b/.test(user.name)) {
+          try {
+            await prisma.user.updateMany({
+              where: { id: user.id, name: user.name },
+              data: { name: linkedInDisplayName(profile) },
+            });
+          } catch (err) {
+            console.error("LinkedIn name repair failed:", err);
+          }
+        }
+
         // Persist the freshly-issued OAuth tokens on every sign-in. NextAuth's
         // adapter only writes account tokens when an account is FIRST linked, so
         // without this an existing user's stored access_token is never updated on

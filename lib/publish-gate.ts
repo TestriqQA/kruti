@@ -1,5 +1,5 @@
 import { checkActiveSubscription } from "@/lib/subscription-check";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 
 /**
  * Entitlement + rate-limit gate for publishing a post to LinkedIn NOW.
@@ -22,6 +22,15 @@ export type PublishGateResult =
       body: Record<string, unknown>;
       headers?: Record<string, string>;
     };
+
+/**
+ * Gives the attempt back when Kruti itself refused it and nothing was sent to
+ * LinkedIn. Anything LinkedIn received, or may have received, keeps counting:
+ * the limit exists because repeated tries can get the account blocked there.
+ */
+export function refundPublishAttempt(userId: string): void {
+  refundRateLimit(userId, "linkedin-post");
+}
 
 export async function checkPublishGate(
   userId: string,

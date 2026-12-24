@@ -15,7 +15,7 @@ import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { postToLinkedIn } from "@/lib/linkedin-post";
 import { notPublishingNow } from "@/lib/publish-lock";
-import { checkPublishGate } from "@/lib/publish-gate";
+import { checkPublishGate, refundPublishAttempt } from "@/lib/publish-gate";
 
 export const maxDuration = 60;
 
@@ -38,12 +38,17 @@ export async function POST(
   const post = await prisma.post.findFirst({
     where: { id: params.id, plan: { userId } },
   });
-  if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (post.postedToLinkedIn)
+  if (!post) {
+    refundPublishAttempt(userId);
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+  if (post.postedToLinkedIn) {
+    refundPublishAttempt(userId);
     return NextResponse.json(
       { error: "This post is already published to LinkedIn." },
       { status: 400 },
     );
+  }
 
   // Atomic claim so the cron and a manual tap can't double-post.
   const claim = await prisma.post.updateMany({
@@ -51,11 +56,13 @@ export async function POST(
     where: { id: post.id, postedToLinkedIn: false, ...notPublishingNow() },
     data: { status: "publishing" },
   });
-  if (claim.count === 0)
+  if (claim.count === 0) {
+    refundPublishAttempt(userId);
     return NextResponse.json(
       { error: "This post is already being published.", success: false },
       { status: 409 },
     );
+  }
 
   // Parse the carousel images (JSON string) so multi-image posts publish all
   // slides, not just the cover.
@@ -106,6 +113,7 @@ export async function POST(
   // Same reconciliation as the website route: a duplicate refusal names the
   // share LinkedIn already has, so the post is live and only our record was
   // stale.
+  if (result.notSent) refundPublishAttempt(userId);
   const live = result.success || !!result.duplicateOf;
   const linkedinPostId = result.linkedinPostId ?? result.duplicateOf;
   if (result.duplicateOf) {

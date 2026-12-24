@@ -353,8 +353,9 @@ export async function sendNewsletterEmail({
   }
 
   if (!process.env.RESEND_API_KEY || process.env.RESEND_API_KEY === "re_REPLACE_ME") {
-    console.log("[Email] RESEND_API_KEY not configured - skipping email send");
-    return { success: true }; // Silently succeed so status still updates
+    // Not a success: the callers mark the newsletter "sent" on one.
+    console.error("[Email] RESEND_API_KEY not configured - newsletter not sent");
+    return { success: false, error: "Email is not set up on this server, so the newsletter was not sent." };
   }
 
   const from = process.env.FROM_EMAIL || "onboarding@resend.dev";

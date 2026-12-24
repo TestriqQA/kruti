@@ -13,7 +13,10 @@ import { sortPostsForDisplay } from "@/lib/post-sort";
  */
 const BATCHES_WITH_TEXT = 8;
 
-export default async function PostsPage() {
+/** The values of the Status filter a link may open the page with. */
+const STATUS_FILTERS = ["draft", "ready", "published", "attention"];
+
+export default async function PostsPage({ searchParams }: { searchParams: { status?: string | string[] } }) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) return null;
 
@@ -36,6 +39,7 @@ export default async function PostsPage() {
             imageUrl: true,
             postedToLinkedIn: true,
             linkedinPostId: true,
+            postError: true,
             createdAt: true,
           },
         },
@@ -80,8 +84,16 @@ export default async function PostsPage() {
     ? { strategy: recentPlans[0].strategy, weekStart: recentPlans[0].weekStart }
     : null;
 
+  const initialStatus =
+    typeof searchParams.status === "string" && STATUS_FILTERS.includes(searchParams.status)
+      ? searchParams.status
+      : "all";
+
   return (
     <PostsClient
+      // A new filter in the link starts the list afresh; so does going back to /posts.
+      key={initialStatus}
+      initialStatus={initialStatus}
       posts={allPosts}
       recentPlan={recentPlan}
       postsRemaining={postsRemainingInCycle(user?.role, subscription)}

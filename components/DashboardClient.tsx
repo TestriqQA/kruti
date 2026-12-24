@@ -27,6 +27,7 @@ interface Post {
   status: string;
   weekNumber: number;
   postedToLinkedIn: boolean;
+  postError?: string | null;
   imageUrl?: string | null;
 }
 
