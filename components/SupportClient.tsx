@@ -22,6 +22,8 @@ import Avatar from "@/components/Avatar";
 import { StatCard } from "@/components/dashboard/bits";
 import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/hooks/useHydrated";
+import { formatInTimeZone } from "date-fns-tz";
 import {
   TICKET_CATEGORIES,
   MAX_SCREENSHOTS,
@@ -70,11 +72,13 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 /** Time only - the date lives in the separator above the group. */
-const clockTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const clockTime = (iso: string, timeZone?: string) =>
+  timeZone
+    ? formatInTimeZone(new Date(iso), timeZone, "HH:mm")
+    : new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-const shortDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const shortDate = (iso: string, timeZone?: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
 
 export default function SupportClient({
   user,
@@ -101,6 +105,11 @@ export default function SupportClient({
 
   // Open the newest ticket that has an unread reply, so the thing the user came
   // back for is already on screen.
+  // Dates, times and the conversation's day groups follow the browser's
+  // timezone, which the server does not have. The hydration render works in UTC
+  // on both sides, and the browser's own zone takes over right after.
+  const hydrated = useHydrated();
+  const dateZone = hydrated ? undefined : "UTC";
   const firstUnread = tickets.find((t) => t.replies.some((r) => !r.readAt));
   const [openId, setOpenId] = useState<string | null>(firstUnread?.id ?? null);
   /** Reply ids this page has optimistically cleared from the unread badge. */
@@ -705,7 +714,7 @@ export default function SupportClient({
                         {t.description}
                       </p>
                       <p className="text-xs text-text-3 mt-1">
-                        {shortDate(t.createdAt)}
+                        {shortDate(t.createdAt, dateZone)}
                         {shots.length > 0 && ` · ${shots.length} shot${shots.length === 1 ? "" : "s"}`}
                         {t.replies.length > 0 &&
                           ` · ${t.replies.length} repl${t.replies.length === 1 ? "y" : "ies"}`}
@@ -761,7 +770,7 @@ export default function SupportClient({
                               from the same author. No dividers - alignment and
                               colour carry the turn-taking. */}
                           <div className="px-3 py-3 space-y-3">
-                            {groupConversation(t.replies).map((day) => (
+                            {groupConversation(t.replies, undefined, dateZone).map((day) => (
                               <div key={day.dayKey} className="space-y-2">
                                 <div className="flex justify-center">
                                   <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-medium text-text-2 shadow-lift">
@@ -816,7 +825,7 @@ export default function SupportClient({
                                                     : "text-text-3"
                                                 )}
                                               >
-                                                <span>{clockTime(m.createdAt)}</span>
+                                                <span>{clockTime(m.createdAt, dateZone)}</span>
                                                 {/* Ticks only on your own messages:
                                                     one until support reads it, two
                                                     once they have. Per message, so

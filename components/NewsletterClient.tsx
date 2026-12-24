@@ -8,6 +8,8 @@ import {
   Pencil, Save, FileText,
 } from "lucide-react";
 import { cn, formatDate } from "@/lib/utils";
+import { formatInTimeZone } from "date-fns-tz";
+import { useHydrated } from "@/hooks/useHydrated";
 import { StatCard, StatusBadge } from "@/components/dashboard/bits";
 import { raiseProfileGate } from "@/lib/profile-gate";
 import { useToast } from "@/components/Toast";
@@ -67,7 +69,10 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
     (a, b) => new Date(a.scheduledAt!).getTime() - new Date(b.scheduledAt!).getTime()
   )[0]?.scheduledAt;
 
-  const monthName = new Date(currentYear, currentMonth - 1).toLocaleString("default", { month: "long" });
+  // Dates print in the browser's timezone and locale. The server has neither,
+  // so the hydration render uses UTC and en-US on both sides.
+  const hydrated = useHydrated();
+  const monthName = new Date(currentYear, currentMonth - 1).toLocaleString(hydrated ? "default" : "en-US", { month: "long" });
 
   async function handleGenerate() {
     setGenerating(true);
@@ -148,7 +153,7 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
         <StatCard
           label="Scheduled"
           value={scheduledCount}
-          note={nextSend ? `next sends ${formatDate(nextSend)}` : "nothing queued to send"}
+          note={nextSend ? `next sends ${formatDate(nextSend, hydrated ? undefined : "UTC")}` : "nothing queued to send"}
           icon={Clock}
           tone="ok"
           href="/newsletter"
@@ -221,6 +226,7 @@ function NewsletterCard({
   onUpdate: (n: Newsletter) => void;
   onDelete: () => void;
 }) {
+  const hydrated = useHydrated();
   const [copied, setCopied] = useState(false);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -338,16 +344,18 @@ function NewsletterCard({
             <div className="min-w-0">
               <p className="text-[15px] font-semibold leading-snug text-text">{newsletter.title}</p>
               <p className="nums mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-text-2">
-                {formatDate(newsletter.createdAt)}
+                {formatDate(newsletter.createdAt, hydrated ? undefined : "UTC")}
                 {" · "}
                 {statusBadge(newsletter.status)}
                 {newsletter.scheduledAt && newsletter.status === "scheduled" && (
                   <span className="flex items-center gap-1 text-brand">
                     <Clock className="w-3 h-3" />
-                    {new Date(newsletter.scheduledAt).toLocaleString([], {
-                      month: "short", day: "numeric",
-                      hour: "2-digit", minute: "2-digit",
-                    })}
+                    {hydrated
+                      ? new Date(newsletter.scheduledAt).toLocaleString([], {
+                          month: "short", day: "numeric",
+                          hour: "2-digit", minute: "2-digit",
+                        })
+                      : formatInTimeZone(new Date(newsletter.scheduledAt), "UTC", "MMM d, hh:mm a")}
                   </span>
                 )}
               </p>

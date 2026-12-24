@@ -9,9 +9,10 @@ import { useState, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/hooks/useHydrated";
 import { StatCard, Pill, StatusBadge } from "@/components/dashboard/bits";
 import { postScheduleKind, type PostScheduleKind } from "@/lib/post-schedule";
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, getDay, isSameDay, isToday, addMonths, subMonths, startOfWeek } from "date-fns";
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, getDay, isSameDay, addMonths, subMonths, startOfWeek } from "date-fns";
 import { toZonedTime, formatInTimeZone, fromZonedTime } from "date-fns-tz";
 
 interface Post {
@@ -31,9 +32,11 @@ interface Post {
 interface Props {
   posts: Post[];
   userTimezone?: string;
+  /** The instant the server rendered the page - see `serverNow` below. */
+  nowIso?: string;
 }
 
-export default function CalendarClient({ posts: initialPosts, userTimezone = "Asia/Kolkata" }: Props) {
+export default function CalendarClient({ posts: initialPosts, userTimezone = "Asia/Kolkata", nowIso }: Props) {
   const router = useRouter();
   const { toast } = useToast();
   const [posts, setPosts] = useState(initialPosts);
@@ -42,7 +45,20 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
   // reload, and a reschedule wouldn't pick up server-side corrections.
   useEffect(() => setPosts(initialPosts), [initialPosts]);
   const [view, setView] = useState<"calendar" | "list">("calendar");
-  const [currentDate, setCurrentDate] = useState(new Date());
+  // "Today" and the month on screen come from the browser's clock and timezone.
+  // The server has neither, so the hydration render reads the server's instant
+  // as UTC on both sides, and the browser's own clock takes over right after.
+  const hydrated = useHydrated();
+  const serverNow = nowIso ? toZonedTime(new Date(nowIso), "UTC") : new Date();
+  const now = hydrated ? new Date() : serverNow;
+  const [currentDate, setCurrentDate] = useState(now);
+  useEffect(() => {
+    // Only moves when the browser is in a different month from the server.
+    setCurrentDate((shown) => {
+      const real = new Date();
+      return shown.getFullYear() === real.getFullYear() && shown.getMonth() === real.getMonth() ? shown : real;
+    });
+  }, []);
   const [dragPostId, setDragPostId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [rescheduling, setRescheduling] = useState(false);
@@ -192,8 +208,8 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
   const statusOf = (p: Post): PostScheduleKind => postScheduleKind(p);
 
   const viewingThisMonth =
-    currentDate.getFullYear() === new Date().getFullYear() &&
-    currentDate.getMonth() === new Date().getMonth();
+    currentDate.getFullYear() === now.getFullYear() &&
+    currentDate.getMonth() === now.getMonth();
 
   // Every state, or the calendar would paint a post the cron has retired in the
   // same colour as a healthy one - which is the whole thing being fixed here.
@@ -353,7 +369,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
 
             {days.map((day) => {
               const dayPosts = getPostsForDay(day);
-              const today = isToday(day);
+              const today = isSameDay(day, now);
               const dayKey = day.toISOString();
               const isDropHere = dropTarget === dayKey;
 

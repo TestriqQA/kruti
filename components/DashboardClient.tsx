@@ -10,6 +10,8 @@ import {
   Target, ChevronRight, X, Pencil,
 } from "lucide-react";
 import { cn, safeJsonParse } from "@/lib/utils";
+import { useHydrated } from "@/hooks/useHydrated";
+import { formatInTimeZone } from "date-fns-tz";
 import PostImage from "@/components/PostImage";
 import type { ProfileGap } from "@/lib/profile-completeness";
 import { StatCard, Pill, StatusBadge, MixBar, PillarRow } from "@/components/dashboard/bits";
@@ -57,8 +59,8 @@ function timeOfDay() {
   return h < 12 ? "morning" : h < 17 ? "afternoon" : "evening";
 }
 
-const shortDate = (d: Date) =>
-  d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const shortDate = (d: Date, timeZone?: string) =>
+  d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
 
 export default function DashboardClient({
   user, recentPlan, stats, cardNotes, upcomingPosts, batchDates,
@@ -74,6 +76,10 @@ export default function DashboardClient({
   // Time-of-day would mismatch between the server and the first client render.
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  // Dates below print in the browser's timezone. The server cannot know it, so
+  // the hydration render uses UTC on both sides and the browser's zone after.
+  const hydrated = useHydrated();
+  const dateZone = hydrated ? undefined : "UTC";
   const [showStrategyConfirm, setShowStrategyConfirm] = useState(false);
 
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -413,13 +419,15 @@ export default function DashboardClient({
                             {when && (
                               <span className="flex items-center gap-1">
                                 <CalIcon className="h-3 w-3 text-text-3" />
-                                {when.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                                {when.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: dateZone })}
                               </span>
                             )}
                             {when && (
                               <span className="flex items-center gap-1">
                                 <Clock className="h-3 w-3 text-text-3" />
-                                {when.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false })}
+                                {hydrated
+                                  ? when.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false })
+                                  : formatInTimeZone(when, "UTC", "HH:mm")}
                               </span>
                             )}
                           </span>
@@ -444,7 +452,7 @@ export default function DashboardClient({
             </h2>
             {recentPlan && (
               <span className="nums flex-shrink-0 text-[12px] text-text-2">
-                Starting {shortDate(new Date(recentPlan.weekStart))}
+                Starting {shortDate(new Date(recentPlan.weekStart), dateZone)}
               </span>
             )}
           </div>

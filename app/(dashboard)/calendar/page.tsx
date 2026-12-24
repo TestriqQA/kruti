@@ -29,5 +29,11 @@ export default async function CalendarPage() {
     }))
   );
 
-  return <CalendarClient posts={allPosts} userTimezone={user?.timezone ?? "Asia/Kolkata"} />;
+  return (
+    <CalendarClient
+      posts={allPosts}
+      userTimezone={user?.timezone ?? "Asia/Kolkata"}
+      nowIso={new Date().toISOString()}
+    />
+  );
 }
