@@ -4,6 +4,7 @@ import Link from "next/link";
 import { signIn } from "next-auth/react";
 import { AlertCircle, ArrowLeft, Linkedin } from "lucide-react";
 import ReviewLoginForm from "@/components/ReviewLoginForm";
+import { BrandLogo, FOCUS } from "@/components/home/ui";
 
 /**
  * The /login page while the payment-gateway reviewer login is on.
@@ -17,65 +18,83 @@ export default function LoginChooser({ callbackUrl }: { callbackUrl?: string }) 
   const isRedirect = callbackUrl && callbackUrl !== "/dashboard" && callbackUrl !== "/";
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F6F8FB] text-slate-900 antialiased dark:bg-[#0A0E14] dark:text-slate-100">
+    <div className="relative flex min-h-screen flex-col overflow-hidden bg-kx-page font-kxb text-kx-ink antialiased">
+      <div className="kx-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
+      <div className="kx-grid-lines pointer-events-none absolute inset-0" aria-hidden="true" />
+
       {isRedirect && (
-        <div className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-sm font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300">
-          <AlertCircle className="h-4 w-4" />
+        <div className="relative flex items-center justify-center gap-2 border-b border-kx-marigold/40 bg-kx-marigold/15 px-4 py-2.5 text-sm font-medium text-kx-ink">
+          <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-kx-marigold text-kx-marigold-ink">
+            <AlertCircle className="h-3.5 w-3.5" />
+          </span>
           Please sign in to access that page.
         </div>
       )}
 
-      <header className="border-b border-slate-200/70 dark:border-white/10">
-        <nav className="mx-auto flex h-20 max-w-7xl items-center justify-between px-5 sm:px-8">
-          <Link href="/" className="flex items-center" aria-label="Kruti.io home">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto" />
+      <header className="relative">
+        <nav aria-label="Main" className="mx-auto flex h-20 w-full max-w-[1200px] items-center justify-between px-5 sm:px-8">
+          <Link href="/" className={`rounded-xl ${FOCUS}`} aria-label="Kruti.io home">
+            <BrandLogo className="h-12 sm:h-14" />
           </Link>
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 dark:hover:text-blue-400"
+            className={`inline-flex items-center gap-1.5 flex-shrink-0 rounded-full border border-kx-line bg-kx-surface px-4 py-2 text-sm font-semibold text-kx-ink kx-card-shadow transition-colors hover:border-kx-cobalt/50 ${FOCUS}`}
           >
             <ArrowLeft className="h-4 w-4" /> Back to home
           </Link>
         </nav>
       </header>
 
-      <main className="flex flex-1 items-start justify-center px-5 py-12 sm:py-16">
-        <div className="w-full max-w-md">
-          <h1 className="text-center font-display text-3xl font-bold tracking-tight">
-            Sign in to Kruti.io
-          </h1>
-          <p className="mt-2 text-center text-[15px] text-slate-600 dark:text-slate-400">
-            Choose how you would like to sign in.
-          </p>
-
-          <section
-            aria-labelledby="linkedin-login-title"
-            className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-white/10 dark:bg-white/[0.03]"
-          >
-            <h2 id="linkedin-login-title" className="text-sm font-semibold text-slate-900 dark:text-white">
-              Sign in with LinkedIn
-            </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              For all Kruti.io users. New here? This also creates your account and starts a 7-day free trial.
+      <main className="relative flex flex-1 items-center px-5 pb-14 pt-6 sm:px-8 sm:pb-20 sm:pt-10">
+        <div className="mx-auto grid w-full max-w-[1100px] grid-cols-1 items-center gap-12 lg:grid-cols-2 lg:gap-16">
+          <div className="hidden min-w-0 lg:block">
+            <p className="max-w-md font-kxd text-4xl font-semibold leading-[1.08] tracking-[-0.03em] text-kx-head xl:text-5xl">
+              Your LinkedIn week, <span className="kx-gradient-text">already handled.</span>
             </p>
-            <button
-              type="button"
-              onClick={() => signIn("linkedin", { callbackUrl: callbackUrl || "/dashboard" })}
-              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400"
-            >
-              <Linkedin className="h-4 w-4" />
-              Continue with LinkedIn
-            </button>
-          </section>
-
-          <div className="my-6 flex items-center gap-3" aria-hidden="true">
-            <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">or</span>
-            <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
+            <div className="mt-10 w-full max-w-[380px] -rotate-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/home/quote.webp"
+                alt="Sample quote card image made by Kruti.io"
+                loading="lazy"
+                className="aspect-square w-full rounded-3xl border border-kx-line object-cover kx-float-shadow"
+              />
+            </div>
           </div>
 
-          <ReviewLoginForm />
+          <div className="mx-auto w-full min-w-0 max-w-md rounded-3xl border border-kx-line bg-kx-surface/85 p-6 backdrop-blur kx-float-shadow sm:p-9">
+            <h1 className="font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head">
+              Sign in to Kruti.io
+            </h1>
+            <p className="mt-2 text-[15px] leading-relaxed text-kx-muted">
+              Choose how you would like to sign in.
+            </p>
+
+            <section aria-labelledby="linkedin-login-title" className="mt-7">
+              <h2 id="linkedin-login-title" className="text-[15px] font-semibold text-kx-ink">
+                Sign in with LinkedIn
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-kx-muted">
+                For all Kruti.io users. New here? This also creates your account and starts a 7-day free trial.
+              </p>
+              <button
+                type="button"
+                onClick={() => signIn("linkedin", { callbackUrl: callbackUrl || "/dashboard" })}
+                className={`mt-4 inline-flex w-full items-center justify-center gap-2.5 rounded-full bg-kx-btn px-7 py-3.5 text-[15px] font-semibold text-white shadow-[0_1px_0_0_rgb(255_255_255/0.25)_inset,0_12px_28px_-10px_rgb(37_99_235/0.65)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-kx-btn-hover ${FOCUS}`}
+              >
+                <Linkedin className="h-[18px] w-[18px]" />
+                Continue with LinkedIn
+              </button>
+            </section>
+
+            <div className="my-7 flex items-center gap-3" aria-hidden="true">
+              <span className="h-px flex-1 bg-kx-line" />
+              <span className="text-sm font-medium text-kx-muted">or</span>
+              <span className="h-px flex-1 bg-kx-line" />
+            </div>
+
+            <ReviewLoginForm />
+          </div>
         </div>
       </main>
     </div>

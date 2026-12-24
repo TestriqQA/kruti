@@ -1,5 +1,6 @@
 import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
+import { absoluteUrl } from "@/lib/site-url";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
 import LegalSection from "@/components/LegalSection";
@@ -8,16 +9,17 @@ export const metadata: Metadata = {
   title: "Terms of Use | Kruti.io",
   description:
     "Terms of Use for Kruti.io, the AI-powered LinkedIn content platform by Cinute InfoMedia.",
+  alternates: { canonical: absoluteUrl("/terms") },
 };
 
 export default function TermsOfUsePage() {
   return (
     <article>
-      <div className="mb-10">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+      <div className="mb-8">
+        <h1 className="mb-3 font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head sm:text-4xl">
           Terms of Use
         </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-kx-muted">
           Last Updated: December 11, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
@@ -36,10 +38,10 @@ export default function TermsOfUsePage() {
         </p>
         <p>
           These Terms, together with our{" "}
-          <Link href="/privacy" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Privacy Policy</Link>,{" "}
-          <Link href="/refund" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Refund Policy</Link>,{" "}
-          <Link href="/cookies" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Cookie Policy</Link>, and{" "}
-          <Link href="/disclaimer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Disclaimer</Link>,
+          <Link href="/privacy" className="text-kx-cobalt underline-offset-4 hover:underline">Privacy Policy</Link>,{" "}
+          <Link href="/refund" className="text-kx-cobalt underline-offset-4 hover:underline">Refund Policy</Link>,{" "}
+          <Link href="/cookies" className="text-kx-cobalt underline-offset-4 hover:underline">Cookie Policy</Link>, and{" "}
+          <Link href="/disclaimer" className="text-kx-cobalt underline-offset-4 hover:underline">Disclaimer</Link>,
           constitute the entire agreement between you and {COMPANY.name} regarding the Service.
         </p>
       </LegalSection>
@@ -69,7 +71,7 @@ export default function TermsOfUsePage() {
         <p>
           To use Kruti.io, you must authenticate via <strong>LinkedIn OAuth</strong>. By signing
           in, you authorize us to access your LinkedIn profile information as described in our{" "}
-          <Link href="/privacy" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Privacy Policy</Link>.
+          <Link href="/privacy" className="text-kx-cobalt underline-offset-4 hover:underline">Privacy Policy</Link>.
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>One Kruti.io account per LinkedIn profile is permitted.</li>
@@ -123,7 +125,7 @@ export default function TermsOfUsePage() {
         </ul>
         <p>
           For cancellation and refund details, please refer to our{" "}
-          <Link href="/refund" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Refund Policy</Link>.
+          <Link href="/refund" className="text-kx-cobalt underline-offset-4 hover:underline">Refund Policy</Link>.
         </p>
       </LegalSection>
 
@@ -165,10 +167,10 @@ export default function TermsOfUsePage() {
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
             We access your LinkedIn profile via OAuth 2.0 with the scopes:{" "}
-            <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">openid</code>,{" "}
-            <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">profile</code>,{" "}
-            <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">email</code>, and{" "}
-            <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">w_member_social</code>.
+            <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">openid</code>,{" "}
+            <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">profile</code>,{" "}
+            <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">email</code>, and{" "}
+            <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">w_member_social</code>.
           </li>
           <li>
             The auto-posting feature publishes content to your LinkedIn feed on your behalf. You
@@ -261,7 +263,7 @@ export default function TermsOfUsePage() {
           <li>
             <strong>By you:</strong> You may cancel your subscription at any time from the
             Settings page or by contacting{" "}
-            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>.
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">{COMPANY.supportEmail}</a>.
             Cancellation takes effect at the end of the current billing period.
           </li>
           <li>
@@ -273,7 +275,7 @@ export default function TermsOfUsePage() {
             <strong>Effect of termination:</strong> Upon termination, your access to the Service
             is revoked. Your data may be deleted after a reasonable retention period, as described
             in our{" "}
-            <Link href="/privacy" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Privacy Policy</Link>.
+            <Link href="/privacy" className="text-kx-cobalt underline-offset-4 hover:underline">Privacy Policy</Link>.
           </li>
           <li>
             <strong>Surviving clauses:</strong> Sections on Intellectual Property, Limitation of
@@ -322,7 +324,7 @@ export default function TermsOfUsePage() {
         <p>
           For questions about these Terms of Use, please contact us:
         </p>
-        <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-4 mt-2 space-y-1.5">
+        <div className="mt-3 space-y-2 rounded-2xl border border-kx-line bg-kx-wash p-5">
           <LegalContact />
           <p>Website: kruti.io</p>
         </div>

@@ -1,5 +1,6 @@
 import { COMPANY } from "@/lib/company";
 import { Metadata } from "next";
+import { absoluteUrl } from "@/lib/site-url";
 import LegalContact from "@/components/LegalContact";
 import LegalSection from "@/components/LegalSection";
 import { CookieSettingsButton } from "@/components/AnalyticsConsent";
@@ -8,16 +9,17 @@ export const metadata: Metadata = {
   title: "Cookie Policy | Kruti.io",
   description:
     "Learn about the cookies and similar technologies used by Kruti.io.",
+  alternates: { canonical: absoluteUrl("/cookies") },
 };
 
 export default function CookiePolicyPage() {
   return (
     <article>
-      <div className="mb-10">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+      <div className="mb-8">
+        <h1 className="mb-3 font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head sm:text-4xl">
           Cookie Policy
         </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-kx-muted">
           Last Updated: December 23, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
@@ -47,58 +49,58 @@ export default function CookiePolicyPage() {
           banner; until then the Google Analytics script is not loaded at all.
         </p>
 
-        <div className="overflow-x-auto mt-4">
-          <table className="w-full text-xs border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-            <thead className="bg-gray-50 dark:bg-gray-800">
+        <div data-wide className="mt-4 overflow-x-auto rounded-2xl border border-kx-line">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead className="bg-kx-wash">
               <tr>
-                <th className="text-left px-3 py-2 font-semibold text-gray-700 dark:text-gray-300">Cookie</th>
-                <th className="text-left px-3 py-2 font-semibold text-gray-700 dark:text-gray-300">Purpose</th>
-                <th className="text-left px-3 py-2 font-semibold text-gray-700 dark:text-gray-300">Type</th>
-                <th className="text-left px-3 py-2 font-semibold text-gray-700 dark:text-gray-300">Duration</th>
+                <th className="px-4 py-3 text-left font-semibold text-kx-ink">Cookie</th>
+                <th className="px-4 py-3 text-left font-semibold text-kx-ink">Purpose</th>
+                <th className="px-4 py-3 text-left font-semibold text-kx-ink">Type</th>
+                <th className="px-4 py-3 text-left font-semibold text-kx-ink">Duration</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+            <tbody className="divide-y divide-kx-line border-t border-kx-line">
               <tr>
-                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">__Secure-next-auth.session-token</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Maintains your authenticated session using a signed JWT</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Essential</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">24 hours</td>
+                <td className="px-4 py-3 align-top font-mono text-[13px] text-kx-ink">__Secure-next-auth.session-token</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Maintains your authenticated session using a signed JWT</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Essential</td>
+                <td className="px-4 py-3 align-top text-kx-muted">24 hours</td>
               </tr>
               <tr>
-                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">__Host-next-auth.csrf-token</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Protects against cross-site request forgery (CSRF) attacks</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Essential</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Session</td>
+                <td className="px-4 py-3 align-top font-mono text-[13px] text-kx-ink">__Host-next-auth.csrf-token</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Protects against cross-site request forgery (CSRF) attacks</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Essential</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Session</td>
               </tr>
               <tr>
-                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">__Secure-next-auth.callback-url</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Stores the redirect URL during the LinkedIn OAuth sign-in flow</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Essential</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Session</td>
+                <td className="px-4 py-3 align-top font-mono text-[13px] text-kx-ink">__Secure-next-auth.callback-url</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Stores the redirect URL during the LinkedIn OAuth sign-in flow</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Essential</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Session</td>
               </tr>
               <tr>
-                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">__Secure-next-auth.state</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Guards the LinkedIn OAuth exchange against interception; set on each sign-in attempt</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Essential</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">15 minutes</td>
+                <td className="px-4 py-3 align-top font-mono text-[13px] text-kx-ink">__Secure-next-auth.state</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Guards the LinkedIn OAuth exchange against interception; set on each sign-in attempt</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Essential</td>
+                <td className="px-4 py-3 align-top text-kx-muted">15 minutes</td>
               </tr>
               <tr>
-                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">site-gate</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Remembers that you passed the access gate, where one is enabled on a pre-release build</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Essential</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Session</td>
+                <td className="px-4 py-3 align-top font-mono text-[13px] text-kx-ink">site-gate</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Remembers that you passed the access gate, where one is enabled on a pre-release build</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Essential</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Session</td>
               </tr>
               <tr>
-                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">_ga</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Google Analytics: tells visits from the same browser apart, so we can count visitors</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Analytics (only with your consent)</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">2 years</td>
+                <td className="px-4 py-3 align-top font-mono text-[13px] text-kx-ink">_ga</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Google Analytics: tells visits from the same browser apart, so we can count visitors</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Analytics (only with your consent)</td>
+                <td className="px-4 py-3 align-top text-kx-muted">2 years</td>
               </tr>
               <tr>
-                <td className="px-3 py-2 font-mono text-gray-800 dark:text-gray-200">_ga_S7N11CZFK4</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Google Analytics: keeps track of the current visit (session)</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">Analytics (only with your consent)</td>
-                <td className="px-3 py-2 text-gray-600 dark:text-gray-400">2 years</td>
+                <td className="px-4 py-3 align-top font-mono text-[13px] text-kx-ink">_ga_S7N11CZFK4</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Google Analytics: keeps track of the current visit (session)</td>
+                <td className="px-4 py-3 align-top text-kx-muted">Analytics (only with your consent)</td>
+                <td className="px-4 py-3 align-top text-kx-muted">2 years</td>
               </tr>
             </tbody>
           </table>
@@ -117,7 +119,7 @@ export default function CookiePolicyPage() {
             open the payment modal &mdash; and may set cookies for session management, fraud
             detection and payment processing from that point. Loading the script also discloses
             your IP address and browser to Razorpay. These cookies are governed by{" "}
-            <a href="https://razorpay.com/privacy/" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://razorpay.com/privacy/" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Razorpay&rsquo;s Privacy Policy
             </a>.
           </li>
@@ -125,7 +127,7 @@ export default function CookiePolicyPage() {
             <strong>LinkedIn (OAuth Authentication):</strong> During the LinkedIn sign-in flow,
             LinkedIn may set cookies on their domain for authentication and security purposes.
             These are governed by{" "}
-            <a href="https://www.linkedin.com/legal/cookie-policy" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://www.linkedin.com/legal/cookie-policy" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               LinkedIn&rsquo;s Cookie Policy
             </a>.
           </li>
@@ -133,7 +135,7 @@ export default function CookiePolicyPage() {
             <strong>Google Analytics (only if you allow analytics):</strong> loading it discloses
             your IP address and browser to Google, which uses the cookies above to measure page
             visits on our behalf. This is governed by{" "}
-            <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               how Google uses information from sites that use its services
             </a>.
           </li>
@@ -150,7 +152,7 @@ export default function CookiePolicyPage() {
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong>Theme preference</strong> (<code className="text-xs">theme</code>): your dark
+            <strong>Theme preference</strong> (<code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">theme</code>): your dark
             or light mode selection, so it persists between visits.
           </li>
           <li>
@@ -160,7 +162,7 @@ export default function CookiePolicyPage() {
             tone and target audience &mdash; and it is cleared once onboarding is submitted.
           </li>
           <li>
-            <strong>Analytics choice</strong> (<code className="text-xs">kruti-analytics-consent-v1</code>):
+            <strong>Analytics choice</strong> (<code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">kruti-analytics-consent-v1</code>):
             whether you allowed or declined analytics cookies, so we do not ask on every visit.
           </li>
           <li>
@@ -183,7 +185,7 @@ export default function CookiePolicyPage() {
           time. Declining stops Google Analytics and deletes its cookies from this site.
         </p>
         <p>
-          <CookieSettingsButton className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50 dark:border-white/15 dark:text-gray-100 dark:hover:bg-white/5" />
+          <CookieSettingsButton className="rounded-full border border-kx-line bg-kx-surface px-4 py-2 text-sm font-semibold text-kx-ink transition-colors hover:bg-kx-wash focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kx-cobalt" />
         </p>
         <p>
           You can control and manage cookies through your browser settings. Most browsers allow
@@ -197,7 +199,7 @@ export default function CookiePolicyPage() {
         </ul>
         <p className="mt-2">
           <strong>Important:</strong> If you block or delete essential cookies (particularly the{" "}
-          <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">next-auth.session-token</code>),
+          <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">next-auth.session-token</code>),
           you will be unable to stay signed in to Kruti.io and will need to re-authenticate on
           each visit.
         </p>
@@ -207,22 +209,22 @@ export default function CookiePolicyPage() {
         </p>
         <ul className="list-disc pl-5 space-y-1">
           <li>
-            <a href="https://support.google.com/chrome/answer/95647" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://support.google.com/chrome/answer/95647" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Google Chrome
             </a>
           </li>
           <li>
-            <a href="https://support.mozilla.org/en-US/kb/clear-cookies-and-site-data-firefox" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://support.mozilla.org/en-US/kb/clear-cookies-and-site-data-firefox" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Mozilla Firefox
             </a>
           </li>
           <li>
-            <a href="https://support.apple.com/guide/safari/manage-cookies-sfri11471/mac" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://support.apple.com/guide/safari/manage-cookies-sfri11471/mac" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Apple Safari
             </a>
           </li>
           <li>
-            <a href="https://support.microsoft.com/en-us/microsoft-edge/delete-cookies-in-microsoft-edge-63947406-40ac-c3b8-57b9-2a946a29ae09" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://support.microsoft.com/en-us/microsoft-edge/delete-cookies-in-microsoft-edge-63947406-40ac-c3b8-57b9-2a946a29ae09" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Microsoft Edge
             </a>
           </li>
@@ -250,7 +252,7 @@ export default function CookiePolicyPage() {
         <p>
           If you have questions about our use of cookies, please contact us:
         </p>
-        <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-4 mt-2 space-y-1.5">
+        <div className="mt-3 space-y-2 rounded-2xl border border-kx-line bg-kx-wash p-5">
           <LegalContact />
           <p>Website: kruti.io</p>
         </div>

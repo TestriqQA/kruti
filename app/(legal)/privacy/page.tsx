@@ -1,5 +1,6 @@
 import { COMPANY, companyAddressLine } from "@/lib/company";
 import { Metadata } from "next";
+import { absoluteUrl } from "@/lib/site-url";
 import LegalContact from "@/components/LegalContact";
 import Link from "next/link";
 import LegalSection from "@/components/LegalSection";
@@ -8,17 +9,18 @@ export const metadata: Metadata = {
   title: "Privacy Policy | Kruti.io",
   description:
     "Learn how Kruti.io by Cinute InfoMedia collects, uses, and protects your personal information.",
+  alternates: { canonical: absoluteUrl("/privacy") },
 };
 
 export default function PrivacyPolicyPage() {
   return (
     <article>
       {/* Header */}
-      <div className="mb-10">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+      <div className="mb-8">
+        <h1 className="mb-3 font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head sm:text-4xl">
           Privacy Policy
         </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-kx-muted">
           Last Updated: December 23, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
@@ -47,15 +49,15 @@ export default function PrivacyPolicyPage() {
       <LegalSection id="information-we-collect" title="2. Information We Collect">
         <p>We collect the following categories of information:</p>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           a) Account Information via LinkedIn OAuth
         </h3>
         <p>
           When you sign in using LinkedIn, we receive and store the following through LinkedIn&rsquo;s
-          OAuth 2.0 / OpenID Connect protocol (scopes: <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">openid</code>,{" "}
-          <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">profile</code>,{" "}
-          <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">email</code>,{" "}
-          <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">w_member_social</code>):
+          OAuth 2.0 / OpenID Connect protocol (scopes: <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">openid</code>,{" "}
+          <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">profile</code>,{" "}
+          <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">email</code>,{" "}
+          <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">w_member_social</code>):
         </p>
         <ul className="list-disc pl-5 space-y-1">
           <li>Full name</li>
@@ -63,14 +65,14 @@ export default function PrivacyPolicyPage() {
           <li>Profile picture URL</li>
           <li>LinkedIn profile identifier (an opaque member ID, not your public profile URL)</li>
         </ul>
-        <p className="mt-2 text-sm">
+        <p className="mt-2">
           We do <strong>not</strong> receive your About section, work experience, activity,
           connections or any other profile content from LinkedIn. Your professional headline is
           not taken from LinkedIn either &mdash; you enter it yourself during onboarding, and you
           can change it at any time in Settings.
         </p>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           b) Profile Data You Provide
         </h3>
         <p>
@@ -88,7 +90,7 @@ export default function PrivacyPolicyPage() {
           <li>Human Mode preference (writing style setting)</li>
         </ul>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           c) Content Data
         </h3>
         <p>We store the content you create and generate using our platform:</p>
@@ -99,7 +101,7 @@ export default function PrivacyPolicyPage() {
           <li>Content repurposing outputs (Twitter threads, blog posts, emails)</li>
         </ul>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           d) Payment Information
         </h3>
         <p>
@@ -111,12 +113,12 @@ export default function PrivacyPolicyPage() {
           <li>Selected plan and currency preference (INR or USD)</li>
           <li>Subscription status and billing period dates</li>
         </ul>
-        <p className="font-medium text-gray-700 dark:text-gray-300 mt-2">
+        <p className="mt-2 font-medium text-kx-ink">
           We do NOT store your credit card numbers, bank account details, UPI IDs, or any payment
           instrument information. All sensitive payment data is handled exclusively by Razorpay.
         </p>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           e) Technical Data
         </h3>
         <ul className="list-disc pl-5 space-y-1">
@@ -140,7 +142,7 @@ export default function PrivacyPolicyPage() {
           </li>
           <li>
             <strong>LinkedIn Posting:</strong> To post content to your LinkedIn profile on your
-            behalf using the <code className="text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">w_member_social</code> scope authorization.
+            behalf using the <code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">w_member_social</code> scope authorization.
           </li>
           <li>
             <strong>Payment Processing:</strong> To manage your subscription, process payments via
@@ -189,13 +191,13 @@ export default function PrivacyPolicyPage() {
             text are not sent to it directly, although the plan is written to reflect them
           </li>
         </ul>
-        <p className="mt-2 text-sm">
+        <p className="mt-2">
           We do <strong>not</strong> send Google your email address, your LinkedIn identifier, your
           LinkedIn profile URL, your post signature or your timezone. No file you upload &mdash; no
           image, document or screenshot &mdash; is ever sent to Google; every request we make is
           text only.
         </p>
-        <p className="mt-2 text-sm">
+        <p className="mt-2">
           When writing a batch of posts we additionally enable Google Search grounding, which means
           Gemini runs live Google searches built from your industry and that week&rsquo;s theme,
           focus and content pillars so posts can reflect current context. We do not add your name
@@ -204,11 +206,11 @@ export default function PrivacyPolicyPage() {
         </p>
         <p>
           This data is transmitted securely to Google&rsquo;s servers for processing. Google&rsquo;s{" "}
-          <a href="https://ai.google.dev/terms" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+          <a href="https://ai.google.dev/terms" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
             Generative AI Terms of Service
           </a>{" "}
           and{" "}
-          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
             Privacy Policy
           </a>{" "}
           govern how Google handles this data.
@@ -228,27 +230,27 @@ export default function PrivacyPolicyPage() {
           <li>
             <strong>LinkedIn Corporation:</strong> Authentication (OAuth 2.0) and content posting.
             Subject to{" "}
-            <a href="https://www.linkedin.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://www.linkedin.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               LinkedIn&rsquo;s Privacy Policy
             </a>.
           </li>
           <li>
             <strong>Google LLC (Gemini API):</strong> AI content and image generation, and Google
             Search grounding when writing posts. Subject to{" "}
-            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Google&rsquo;s Privacy Policy
             </a>.
           </li>
           <li>
             <strong>Google LLC (Google Analytics):</strong> website usage measurement, only if you
             allow analytics cookies. Subject to{" "}
-            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Google&rsquo;s Privacy Policy
             </a>.
           </li>
           <li>
             <strong>Razorpay:</strong> Payment processing for subscriptions. Subject to{" "}
-            <a href="https://razorpay.com/privacy/" target="_blank" rel="noopener noreferrer" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+            <a href="https://razorpay.com/privacy/" target="_blank" rel="noopener noreferrer" className="text-kx-cobalt underline-offset-4 hover:underline">
               Razorpay&rsquo;s Privacy Policy
             </a>.
           </li>
@@ -271,7 +273,7 @@ export default function PrivacyPolicyPage() {
             your account, profile, content and subscription records.
           </li>
         </ul>
-        <p className="mt-3 text-sm">
+        <p className="mt-3">
           Google, Resend and Vercel process data on servers outside India. Razorpay processes
           payments in India. Where we transfer your data abroad we do so to provide the Service you
           have asked for.
@@ -294,7 +296,7 @@ export default function PrivacyPolicyPage() {
         <p>
           For a detailed breakdown of cookies and similar technologies we use, please refer to
           our{" "}
-          <Link href="/cookies" className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+          <Link href="/cookies" className="text-kx-cobalt underline-offset-4 hover:underline">
             Cookie Policy
           </Link>.
         </p>
@@ -315,7 +317,7 @@ export default function PrivacyPolicyPage() {
             a post you marked ready, uploading its image, and reading your profile at sign-in
           </li>
         </ul>
-        <p className="mt-3 text-sm">
+        <p className="mt-3">
           <strong>Two limitations we would rather state than imply.</strong> Your LinkedIn access
           and refresh tokens are stored in our database without an additional layer of
           application-level encryption, protected by the database&rsquo;s own access controls and
@@ -366,24 +368,24 @@ export default function PrivacyPolicyPage() {
             we send you email, your email address.
           </li>
         </ul>
-        <p className="mt-3 text-sm">
+        <p className="mt-3">
           <strong>You can delete your account yourself.</strong> Go to{" "}
           <strong>Settings</strong>, scroll to &ldquo;Delete your account&rdquo;, and confirm. It
           takes effect immediately and we cannot reverse it, so export anything you want to keep
           first. You do not need an active subscription to do this. If you would rather we handled
           it, email{" "}
-          <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">
+          <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">
             {COMPANY.supportEmail}
           </a>.
         </p>
-        <p className="mt-2 text-sm">
+        <p className="mt-2">
           Posts already published to LinkedIn remain on LinkedIn &mdash; they live on your profile,
           not on ours. Delete those from LinkedIn itself.
         </p>
       </LegalSection>
 
       <LegalSection id="your-rights" title="9. Your Rights">
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-2 mb-2">
+        <h3 className="mt-2 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           Under Indian Law (IT Act, 2000 & SPDI Rules, 2011)
         </h3>
         <p>As a user based in India, you have the right to:</p>
@@ -393,7 +395,7 @@ export default function PrivacyPolicyPage() {
           <li>Withdraw consent for processing your sensitive personal data</li>
         </ul>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           Under GDPR (for users in the European Union)
         </h3>
         <p>If you are located in the EU/EEA, you additionally have the right to:</p>
@@ -409,18 +411,18 @@ export default function PrivacyPolicyPage() {
           <li>Lodge a complaint with a supervisory authority</li>
         </ul>
 
-        <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-4 mb-2">
+        <h3 className="mt-6 mb-2 font-kxd text-base font-semibold tracking-tight text-kx-head">
           How to Exercise Your Rights
         </h3>
         <ul className="list-disc pl-5 space-y-1">
           <li>
             <strong>Delete your account:</strong> Contact us at{" "}
-            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>{" "}
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">{COMPANY.supportEmail}</a>{" "}
             to request complete account and data deletion.
           </li>
           <li>
             <strong>Export your data:</strong> Request a copy of your data by emailing{" "}
-            <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>.
+            <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">{COMPANY.supportEmail}</a>.
           </li>
           <li>
             <strong>Revoke LinkedIn access:</strong> You can disconnect Kruti.io from your
@@ -439,7 +441,7 @@ export default function PrivacyPolicyPage() {
           account and on the undertaking in our Terms. We do not knowingly collect personal
           information from minors. If you believe a minor has provided us with personal data,
           please contact us at{" "}
-          <a href={`mailto:${COMPANY.supportEmail}`} className="text-[#0A66C2] dark:text-blue-400 hover:underline">{COMPANY.supportEmail}</a>,
+          <a href={`mailto:${COMPANY.supportEmail}`} className="text-kx-cobalt underline-offset-4 hover:underline">{COMPANY.supportEmail}</a>,
           and we will promptly delete such information.
         </p>
       </LegalSection>
@@ -486,12 +488,12 @@ export default function PrivacyPolicyPage() {
           If you have any questions, concerns, or requests regarding this Privacy Policy or your
           personal data, please contact us:
         </p>
-        <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-4 mt-2 space-y-1.5">
+        <div className="mt-3 space-y-2 rounded-2xl border border-kx-line bg-kx-wash p-5">
           <LegalContact />
           <p>Website: kruti.io</p>
         </div>
-        <div className="mt-4 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-          <p className="font-semibold text-gray-900 dark:text-gray-100">Grievance Officer</p>
+        <div className="mt-4 rounded-2xl border border-kx-line bg-kx-wash p-5">
+          <p className="font-kxd font-semibold text-kx-head">Grievance Officer</p>
           <p className="mt-1">
             In accordance with the Information Technology Act, 2000 and Section 13 of the Digital
             Personal Data Protection Act, 2023:
@@ -504,7 +506,7 @@ export default function PrivacyPolicyPage() {
             Phone:{" "}
             <a
               href={`tel:${COMPANY.phoneTel}`}
-              className="text-[#0A66C2] dark:text-blue-400 hover:underline"
+              className="text-kx-cobalt underline-offset-4 hover:underline"
             >
               {COMPANY.phone}
             </a>
@@ -512,12 +514,12 @@ export default function PrivacyPolicyPage() {
             Email:{" "}
             <a
               href={`mailto:${COMPANY.supportEmail}`}
-              className="text-[#0A66C2] dark:text-blue-400 hover:underline"
+              className="text-kx-cobalt underline-offset-4 hover:underline"
             >
               {COMPANY.supportEmail}
             </a>
           </p>
-          <p className="mt-2 text-sm">
+          <p className="mt-2">
             Mark your message &ldquo;Grievance&rdquo; so we can route it. We aim to acknowledge
             within 3 working days and to resolve within 30 days.
           </p>
@@ -542,7 +544,7 @@ export default function PrivacyPolicyPage() {
           We do not yet offer a form for this in the product. To make a nomination, email us at{" "}
           <a
             href={`mailto:${COMPANY.supportEmail}`}
-            className="text-[#0A66C2] dark:text-blue-400 hover:underline"
+            className="text-kx-cobalt underline-offset-4 hover:underline"
           >
             {COMPANY.supportEmail}
           </a>{" "}

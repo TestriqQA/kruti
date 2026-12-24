@@ -20,11 +20,11 @@ export const metadata: Metadata = {
 export default function ShippingPolicyPage() {
   return (
     <article>
-      <div className="mb-10">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+      <div className="mb-8">
+        <h1 className="mb-3 font-kxd text-3xl font-semibold tracking-[-0.03em] text-kx-head sm:text-4xl">
           Shipping &amp; Delivery Policy
         </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-kx-muted">
           Last Updated: December 11, 2026 &middot; Effective Date: December 11, 2026
         </p>
       </div>
@@ -66,7 +66,7 @@ export default function ShippingPolicyPage() {
           payment, please contact us with the email address of your account and the payment
           reference, and we will resolve it:
         </p>
-        <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-4 mt-2 space-y-1.5">
+        <div className="mt-3 space-y-2 rounded-2xl border border-kx-line bg-kx-wash p-5">
           <LegalContact />
         </div>
       </LegalSection>
@@ -74,9 +74,9 @@ export default function ShippingPolicyPage() {
       <LegalSection id="related" title="4. Related Policies">
         <p>
           For cancellations and refunds, see our{" "}
-          <Link href="/refund" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Refund Policy</Link>.
+          <Link href="/refund" className="text-kx-cobalt underline-offset-4 hover:underline">Refund Policy</Link>.
           For the full terms of the service, see our{" "}
-          <Link href="/terms" className="text-[#0A66C2] dark:text-blue-400 hover:underline">Terms of Use</Link>.
+          <Link href="/terms" className="text-kx-cobalt underline-offset-4 hover:underline">Terms of Use</Link>.
         </p>
       </LegalSection>
     </article>

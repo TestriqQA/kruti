@@ -19,7 +19,7 @@ export default function LegalContact() {
       <p>
         <strong>{COMPANY.name}</strong>
         <br />
-        <span className="text-sm text-gray-500 dark:text-gray-400">
+        <span className="text-sm text-kx-muted">
           {COMPANY.constitution} &middot; Operator of Kruti.io
         </span>
       </p>
@@ -34,7 +34,7 @@ export default function LegalContact() {
         Email:{" "}
         <a
           href={`mailto:${COMPANY.supportEmail}`}
-          className="text-[#0A66C2] dark:text-blue-400 hover:underline"
+          className="text-kx-cobalt underline-offset-4 hover:underline"
         >
           {COMPANY.supportEmail}
         </a>
@@ -42,7 +42,7 @@ export default function LegalContact() {
         Phone:{" "}
         <a
           href={`tel:${COMPANY.phoneTel}`}
-          className="text-[#0A66C2] dark:text-blue-400 hover:underline"
+          className="text-kx-cobalt underline-offset-4 hover:underline"
         >
           {COMPANY.phone}
         </a>
