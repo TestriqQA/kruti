@@ -59,6 +59,9 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
     sessionData?.user?.trialEnd != null && new Date(sessionData.user.trialEnd) < new Date();
   const { toast } = useToast();
   const [newsletters, setNewsletters] = useState<Newsletter[]>(initial);
+  // Goes with the list above, which is read once: a refresh brings a newer time
+  // but not a newer list.
+  const [listReadAt] = useState(loadedAt);
   const [generating, setGenerating] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(initial[0]?.id ?? null);
 
@@ -202,7 +205,7 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
             <NewsletterCard
               key={nl.id}
               newsletter={nl}
-              loadedAt={loadedAt}
+              loadedAt={listReadAt}
               expanded={expandedId === nl.id}
               onToggle={() => setExpandedId(expandedId === nl.id ? null : nl.id)}
               onUpdate={updateNewsletter}

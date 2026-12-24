@@ -327,6 +327,11 @@ export default function PostEditorClient({
   // not cost the user the text they had before both.
   const [undoStack, setUndoStack] = useState<{ title: string; body: string; hashtags: string[]; humanMode: boolean }[]>([]);
   const previousVersion = undoStack[undoStack.length - 1] ?? null;
+  // While an Undo is being saved: typing would be replaced by its result, and a
+  // publish would send the text it is taking back.
+  const [undoing, setUndoing] = useState(false);
+  // An Undo that could not be saved leaves the server's writing mode unknown.
+  const modeUnsavedRef = useRef(false);
   function keepForUndo() {
     const current = { ...latestTextRef.current, humanMode };
     setUndoStack((stack) => [...stack.slice(-4), current]);
@@ -584,6 +589,7 @@ export default function PostEditorClient({
     if (!previousVersion || saving || regenerating || rewriteLocked) return;
     const prev = previousVersion;
     setSaving(true);
+    setUndoing(true);
     try {
       // An autosave still on its way goes first, so it cannot land on top.
       await flushAutoSave();
@@ -594,7 +600,7 @@ export default function PostEditorClient({
           title: prev.title,
           body: prev.body,
           hashtags: prev.hashtags,
-          ...(prev.humanMode !== humanMode && { humanModeOverride: prev.humanMode }),
+          ...((prev.humanMode !== humanMode || modeUnsavedRef.current) && { humanModeOverride: prev.humanMode }),
           rewrite: true,
         }),
       }).catch(() => null);
@@ -607,6 +613,7 @@ export default function PostEditorClient({
         return;
       }
       if (res?.ok) markSaved({ title: prev.title, body: prev.body });
+      modeUnsavedRef.current = !res?.ok;
       setTitle(prev.title);
       setBody(prev.body);
       setHashtags(prev.hashtags);
@@ -619,6 +626,7 @@ export default function PostEditorClient({
         toast("Previous version restored - save to keep changes", "info");
       }
     } finally {
+      setUndoing(false);
       setSaving(false);
     }
   }
@@ -834,7 +842,7 @@ export default function PostEditorClient({
    */
   async function handlePostToLinkedIn() {
     setShowPublishChecklist(false);
-    if (regenerating || publishing) return;
+    if (regenerating || undoing || publishing) return;
     setPublishing(true);
     try {
       await publishPost();
@@ -1488,7 +1496,7 @@ export default function PostEditorClient({
         {!post.postedToLinkedIn ? (
           <button
             onClick={handlePublishClick}
-            disabled={posting || regenerating || isTrialExpired}
+            disabled={posting || regenerating || undoing || isTrialExpired}
             className="btn-brand ring-focus flex h-9 items-center gap-2 rounded-control px-4 text-sm font-semibold disabled:cursor-not-allowed"
             title={isTrialExpired ? "Subscribe to post to LinkedIn" : regenerating ? "Wait for the new text before posting" : "Publish this post to LinkedIn now"}
           >
@@ -1594,7 +1602,7 @@ export default function PostEditorClient({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={isPublished}
-              readOnly={regenerating}
+              readOnly={regenerating || undoing}
               className={cn(
                 "w-full px-4 py-3 border border-edge rounded-control text-sm font-medium focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand bg-card ",
                 (isPublished || regenerating) && "bg-card-muted text-text-2 cursor-not-allowed"
@@ -1620,7 +1628,7 @@ export default function PostEditorClient({
               value={body}
               onChange={(e) => setBody(e.target.value)}
               disabled={isPublished}
-              readOnly={regenerating}
+              readOnly={regenerating || undoing}
               rows={14}
               className={cn(
                 "w-full px-4 py-3 border border-edge rounded-control text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand resize-none bg-card ",
