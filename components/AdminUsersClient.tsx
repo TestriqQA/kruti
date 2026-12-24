@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import { Search, Shield, ShieldOff, Trash2, Database, UserX, MoreVertical } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { cn } from "@/lib/utils";
+import { useToast } from "@/components/Toast";
 import { useHydrated } from "@/hooks/useHydrated";
 import { formatInTimeZone } from "date-fns-tz";
 import { displaySubscriptionStatus } from "@/lib/entitlement";
@@ -42,6 +43,7 @@ export default function AdminUsersClient({
   // Browser locale and timezone after load; a fixed format on both sides for
   // the hydration render.
   const hydrated = useHydrated();
+  const { toast } = useToast();
   const [users, setUsers] = useState<UserRow[]>(initialUsers);
   const [total, setTotal] = useState(initialTotal);
   const [search, setSearch] = useState("");
@@ -53,13 +55,19 @@ export default function AdminUsersClient({
     setLoading(true);
     try {
       const res = await fetch(`/api/admin/users?search=${encodeURIComponent(searchTerm)}&page=${pageNum}&limit=20`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.users)) {
+        toast("Could not load users. Please try again.", "error");
+        return;
+      }
       setUsers(data.users);
       setTotal(data.total);
+    } catch {
+      toast("Could not load users. Please try again.", "error");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   function handleSearch(value: string) {
     setSearch(value);
@@ -80,21 +88,38 @@ export default function AdminUsersClient({
     );
     if (!confirmed) return;
 
+    const done: Record<string, string> = {
+      "make-admin": "User is now an admin",
+      "remove-admin": "Admin role removed",
+      "delete-data": "User content deleted",
+      "delete-full": "User deleted",
+    };
+
     try {
+      let res: Response | null = null;
       if (action === "make-admin" || action === "remove-admin") {
-        await fetch(`/api/admin/users/${userId}`, {
+        res = await fetch(`/api/admin/users/${userId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ role: action === "make-admin" ? "admin" : "user" }),
         });
       } else if (action === "delete-data") {
-        await fetch(`/api/admin/users/${userId}?mode=data`, { method: "DELETE" });
+        res = await fetch(`/api/admin/users/${userId}?mode=data`, { method: "DELETE" });
       } else if (action === "delete-full") {
-        await fetch(`/api/admin/users/${userId}?mode=full`, { method: "DELETE" });
+        res = await fetch(`/api/admin/users/${userId}?mode=full`, { method: "DELETE" });
       }
+      if (!res) return;
+      if (!res.ok) {
+        // Not "nothing was changed": a full delete can stop part of the way.
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || `The action did not finish (HTTP ${res.status}). Reload the page to check this user.`, "error");
+        return;
+      }
+      toast(done[action], "success");
       fetchUsers(search, page);
     } catch (err) {
       console.error("Action failed:", err);
+      toast("Could not reach the server. Reload the page to check this user.", "error");
     }
   }
 
