@@ -468,6 +468,8 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
 
 // ─── Trial Reminder Job ──────────────────────────────────────────────────────
 // Sends trial reminder emails at 3-day, 1-day, and 0-day milestones.
+// Runs every hour. Once a day, "ends tomorrow" could arrive an hour before the
+// end, and "ended" up to a day after access had stopped.
 export async function runTrialReminders(): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
@@ -476,7 +478,10 @@ export async function runTrialReminders(): Promise<{ sent: number; failed: numbe
   const trialingSubs = await prisma.subscription.findMany({
     where: {
       status: "trialing",
-      trialEnd: { not: null },
+      // Only trials a reminder can still be due for: ending within three days,
+      // or ended and not yet told so.
+      trialEnd: { not: null, lte: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000) },
+      OR: [{ trialEnd: { gt: now } }, { NOT: { trialRemindersSent: { contains: "0d" } } }],
     },
     include: {
       user: { select: { email: true, name: true } },
@@ -505,7 +510,24 @@ export async function runTrialReminders(): Promise<{ sent: number; failed: numbe
       daysRemaining = 3;
     }
 
-    if (reminderTag !== null && daysRemaining !== null) {
+    if (reminderTag === null || daysRemaining === null) continue;
+
+    try {
+      // Recorded before sending, and only if nothing changed since the list was
+      // read: a reminder can never go out twice, and someone who subscribed a
+      // moment ago gets none. Taken back below when the email is refused.
+      const updated = [...alreadySent, reminderTag].join(",");
+      const claimed = await prisma.subscription.updateMany({
+        where: {
+          id: sub.id,
+          status: "trialing",
+          trialEnd: sub.trialEnd,
+          trialRemindersSent: sub.trialRemindersSent,
+        },
+        data: { trialRemindersSent: updated },
+      });
+      if (claimed.count === 0) continue;
+
       const subscribeUrl = `${process.env.NEXTAUTH_URL || "http://localhost:3002"}/subscribe`;
 
       const result = await sendTrialReminderEmail({
@@ -516,19 +538,20 @@ export async function runTrialReminders(): Promise<{ sent: number; failed: numbe
       });
 
       if (result.success) {
-        const updated = alreadySent.length > 0
-          ? `${sub.trialRemindersSent},${reminderTag}`
-          : reminderTag;
-        await prisma.subscription.update({
-          where: { id: sub.id },
-          data: { trialRemindersSent: updated },
-        });
         sent++;
         console.log(`[Cron:trial] ✅ Sent ${reminderTag} reminder to ${sub.user.email}`);
       } else {
         failed++;
         console.error(`[Cron:trial] ❌ Failed for ${sub.user.email}: ${result.error}`);
+        await prisma.subscription.updateMany({
+          where: { id: sub.id, trialRemindersSent: updated },
+          data: { trialRemindersSent: sub.trialRemindersSent },
+        });
       }
+    } catch (err) {
+      // One account's trouble must not stop the rest.
+      failed++;
+      console.error(`[Cron:trial] ❌ Failed for subscription ${sub.id}:`, err);
     }
   }
 
