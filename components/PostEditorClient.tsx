@@ -1970,7 +1970,7 @@ export default function PostEditorClient({
                     onClick={handleGenerateCarousel}
                     disabled={generatingCarousel || generatingImage || framing || imageGenRemaining <= 0}
                     className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-brand-edge bg-brand-tint text-brand rounded-control hover:bg-brand/15 disabled:opacity-70 transition-colors"
-                    title={imageGenRemaining <= 0 ? "Generation limit reached" : "Generate 4 carousel images"}
+                    title={imageGenRemaining <= 0 ? "Generation limit reached" : "Generate a carousel of 4 to 8 images"}
                   >
                     {generatingCarousel ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1981,7 +1981,7 @@ export default function PostEditorClient({
                       ? "Generating carousel..."
                       : carouselImages.length > 0
                       ? "Regenerate Carousel"
-                      : "Carousel (4 images)"}
+                      : "Carousel (4-8 images)"}
                   </button>
                   {generatingCarousel && (
                     <button
