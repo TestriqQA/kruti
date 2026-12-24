@@ -11,7 +11,7 @@ import { browserRendererAvailable } from "@/lib/render/browser-client";
 import { DECK_VARIANTS } from "@/lib/render/templates/deck";
 import { layoutVariantFor } from "@/lib/image-themes";
 import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
@@ -57,11 +57,15 @@ export async function runCarouselGeneration(
     return;
   }
 
-  // Active subscription
-  const { allowed, reason } = await checkActiveSubscription(userId);
+  // Content Pro plan
+  const { allowed, reason } = await checkProAccess(userId, "Carousel generation");
   if (!allowed) {
+    // Content Pro feature: the Free plan is refused. `error` is left out of
+    // the event - on the stream the text travels as `message`, and a buffered
+    // caller gets it back as `error` from respondByAccept (403).
+    const { error: _error, ...proFlags } = proRequiredBody(reason ?? "");
     send({ type: "preflight", key: "subscription", status: "error", message: reason });
-    send({ type: "error", message: reason, subscriptionRequired: true });
+    send({ type: "error", message: reason, ...proFlags });
     return;
   }
   send({ type: "preflight", key: "subscription", status: "done" });

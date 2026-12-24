@@ -32,7 +32,6 @@ export default async function SettingsPage() {
       subscription: {
         select: {
           status: true,
-          trialEnd: true,
           currentPeriodEnd: true,
           razorpayCustomerId: true,
           razorpaySubscriptionId: true,
@@ -46,13 +45,21 @@ export default async function SettingsPage() {
   // Subscribe button all follow the gate's rule (lib/entitlement.ts) instead of
   // the stored status, which stays "active" after a one-time period ends.
   // Role comes from the session (no query) so an admin - whom the gates let
-  // through whatever the row says - is not told to renew.
-  const subscription = user?.subscription
-    ? {
-        ...user.subscription,
-        displayStatus: subscriptionView({ ...user, role: session.user.role }).effectiveStatus,
-      }
-    : null;
+  // through whatever the row says - is not told to renew. The plan goes along
+  // for the same reason: an admin or lifetime account is on Content Pro even
+  // with no paid row, and must not be shown the Free plan card.
+  const view = user ? subscriptionView({ ...user, role: session.user.role }) : null;
+  const subscription =
+    user?.subscription && view
+      ? {
+          ...user.subscription,
+          displayStatus: view.effectiveStatus,
+        }
+      : null;
 
-  return <SettingsClient user={user ? { ...user, subscription } : null} />;
+  return (
+    <SettingsClient
+      user={user && view ? { ...user, subscription, plan: view.plan } : null}
+    />
+  );
 }

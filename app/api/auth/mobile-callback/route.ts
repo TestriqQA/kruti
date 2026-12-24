@@ -6,7 +6,7 @@
  *  3. Fetch LinkedIn profile
  *  4. Find/create user in DB (Prisma)
  *  5. Sync LinkedIn profile data
- *  6. Ensure trial subscription
+ *  6. Ensure the subscription row exists (Free plan)
  *  7. Generate NextAuth-compatible JWT
  *  8. Redirect to krutimobile://oauth-callback?token=<JWT>
  *
@@ -159,24 +159,23 @@ export async function GET(req: NextRequest) {
       console.error("[mobile-callback] syncLinkedInProfile failed:", err);
     }
 
-    // 5) Ensure trial subscription
+    // 5) Ensure the subscription row exists. There is no trial: a new account
+    //    starts on the Free plan, written as status "free" with no end date.
+    //    The row is needed because the 30-day post counter lives on it.
     const existingSub = await prisma.subscription.findUnique({
       where: { userId: user.id },
     });
     if (!existingSub) {
-      const trialEnd = new Date();
-      trialEnd.setDate(trialEnd.getDate() + 7);
       try {
         await prisma.subscription.create({
           data: {
             userId: user.id,
-            status: "trialing",
-            trialEnd,
+            status: "free",
             currency: "INR",
           },
         });
       } catch (err) {
-        console.error("[mobile-callback] Trial creation failed:", err);
+        console.error("[mobile-callback] Free plan row creation failed:", err);
       }
     }
 
@@ -194,6 +193,9 @@ export async function GET(req: NextRequest) {
         onboardingCompleted:
           (fullUser as any)?.onboardingCompleted ?? false,
         subscriptionStatus: fullUser?.subscription?.status ?? "none",
+        // Claim key kept for readers of this token. Nothing gates on it any
+        // more; it is null on new rows and a past date on rows left from the
+        // removed trial.
         trialEnd: fullUser?.subscription?.trialEnd?.toISOString() ?? null,
         email: profile.email,
         name: userData.name,

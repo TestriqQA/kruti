@@ -88,12 +88,12 @@ model Subscription {
   razorpaySubscriptionId  String?   @unique
   razorpayPlanId          String?
   currency                String    @default("INR") // "INR" or "USD"
-  status                  String    @default("trialing") // trialing|active|past_due|canceled|unpaid
-  trialEnd                DateTime?
+  status                  String    @default("trialing") // free|active|cancel_pending|past_due|canceled|unpaid. New rows are written as "free" in code; older rows may still say trialing/none and read as Free
+  trialEnd                DateTime? // no longer used (the trial was replaced by the Free plan); kept for old rows
   currentPeriodEnd        DateTime?
   postsGeneratedThisCycle Int       @default(0)   // hard count of posts generated in current billing cycle
   cyclePostsResetAt       DateTime? // when the post counter was last reset (start of cycle)
-  trialRemindersSent      String    @default("")  // comma-separated: "3d,1d,0d"
+  trialRemindersSent      String    @default("")  // no longer used (trial reminder emails were removed); old rows may hold "3d,1d,0d"
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 }

@@ -18,7 +18,7 @@
  * in AppSetting ("pending-order:<userId>", lib/billing.ts) and the row is
  * written only by /verify once the payment is confirmed. This route used to set
  * status "none" and store the order id over razorpaySubscriptionId before any
- * money moved, which downgraded a trialing user on a mere tap and detached a
+ * money moved, which changed the user's row on a mere tap and detached a
  * live web subscription from its webhooks.
  *
  * Refused with 409 while a web recurring subscription is live (they manage it

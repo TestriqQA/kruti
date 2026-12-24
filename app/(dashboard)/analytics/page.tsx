@@ -4,10 +4,24 @@ import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import AnalyticsClient from "@/components/AnalyticsClient";
 import { buildActivity } from "@/lib/activity-stats";
+import ProFeaturePanel from "@/components/ProFeaturePanel";
+import { getPlanState } from "@/lib/plan-state";
 
 export default async function AnalyticsPage() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) redirect("/login");
+
+  // Analytics is part of Content Pro. A Free account gets the page that says
+  // so, and none of the queries below run for it.
+  const { plan } = await getPlanState(session.user.id);
+  if (plan === "free") {
+    return (
+      <ProFeaturePanel
+        title="Analytics"
+        description="See how many posts you wrote and published each week, and the days you post most."
+      />
+    );
+  }
 
   const now = new Date();
   const eightWeeksAgo = new Date(now.getTime() - 8 * 7 * 24 * 60 * 60 * 1000);

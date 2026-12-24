@@ -4,28 +4,29 @@ import { prisma } from "@/lib/prisma";
 import { isEntitledNow } from "@/lib/subscription-check";
 import { stopRecurringBilling, SubscriptionCancelError } from "@/lib/billing";
 
-/** The statuses the app knows; anything else was a typo or a bad client. */
-const STATUSES = new Set(["trialing", "active", "cancel_pending", "past_due", "unpaid", "canceled"]);
-/** Longest single trial extension an admin can give in one step. */
-const MAX_EXTEND_DAYS = 90;
-
 /**
- * Whether a row is a paying subscription. Turning such a row into a trial cut
- * the user's allowance to the trial's, added the trial watermark to their
- * posts and locked them when the "trial" ended - while Razorpay kept charging.
- * By status, not by the Razorpay id: checkout writes a sub_ id onto a trial
- * row as soon as Subscribe is clicked, before any payment.
+ * The statuses an admin may SET; anything else was a typo or a bad client.
+ *
+ * "trialing" is not here: the 7-day trial was removed. Old rows still carry
+ * that word and still load (it reads as the Free plan), but nothing writes it.
+ * "free" is not here either: the way to end a paid plan is "canceled", which
+ * stops the Razorpay subscription first, and a canceled row is on the Free
+ * plan already. One path that ends billing is safer than two.
  */
-const PAID_STATUSES = new Set(["active", "cancel_pending", "past_due", "unpaid"]);
-function isPaid(sub: { status: string }): boolean {
-  return PAID_STATUSES.has(sub.status);
-}
+const STATUSES = new Set(["active", "cancel_pending", "past_due", "unpaid", "canceled"]);
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const { error } = await requireAdmin();
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
+
+  // Sent only by a page loaded before the trial was removed. Refused before
+  // anything else, so a request that also carries a status changes nothing.
+  if ("extendTrial" in body || "trialEnd" in body) {
+    return NextResponse.json({ error: "The free trial no longer exists" }, { status: 400 });
+  }
+
   const sub = await prisma.subscription.findUnique({ where: { id: params.id } });
   if (!sub) return NextResponse.json({ error: "Subscription not found" }, { status: 404 });
 
@@ -37,8 +38,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
     updateData.status = body.status;
 
-    // Cancelling here used to change only our row: the user was locked out at
-    // once while Razorpay kept charging the card, and the next renewal webhook
+    // Cancelling here used to change only our row: the user lost the paid plan
+    // at once while Razorpay kept charging the card, and the next renewal webhook
     // quietly made the row active again. Stop the Razorpay subscription first;
     // if that fails, change nothing.
     // A cancel_pending subscription is already set to end at Razorpay (cycle
@@ -67,34 +68,6 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         updateData.currentPeriodEnd = null;
       }
     }
-  }
-
-  if ("extendTrial" in body) {
-    const days = body.extendTrial;
-    if (!Number.isInteger(days) || days < 1 || days > MAX_EXTEND_DAYS) {
-      return NextResponse.json({ error: `Trial extension must be 1 to ${MAX_EXTEND_DAYS} days` }, { status: 400 });
-    }
-    if (isPaid(sub)) {
-      return NextResponse.json(
-        { error: "This user has a paid subscription. Extending a trial would downgrade them to the trial's limits while they keep paying." },
-        { status: 400 }
-      );
-    }
-    // From the later of now and the current trial end: an old, past trial end
-    // would otherwise give fewer days than the admin chose.
-    const base = sub.trialEnd && sub.trialEnd > new Date() ? sub.trialEnd : new Date();
-    const newEnd = new Date(base);
-    newEnd.setDate(newEnd.getDate() + days);
-    updateData.trialEnd = newEnd;
-    if (!("status" in body)) updateData.status = "trialing";
-  }
-
-  if ("trialEnd" in body) {
-    const at = new Date(body.trialEnd);
-    if (Number.isNaN(at.getTime())) {
-      return NextResponse.json({ error: "trialEnd is not a date" }, { status: 400 });
-    }
-    updateData.trialEnd = at;
   }
 
   if (Object.keys(updateData).length === 0) {

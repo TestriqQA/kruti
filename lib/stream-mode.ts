@@ -40,7 +40,9 @@ export function wantsNdjson(req: NextRequest): boolean {
  *
  * The flags are the same ones the non-streaming routes already set, so a client
  * branches on `subscriptionRequired` / `profileIncomplete` / `rateLimited`
- * identically whichever transport it used.
+ * identically whichever transport it used. A Content Pro refusal
+ * (proRequiredBody in lib/subscription-check.ts) carries `subscriptionRequired`
+ * too, so it answers 403 here with `proRequired` and `code` kept in the body.
  */
 function statusForError(event: StreamEvent): number {
   if (event.subscriptionRequired) return 403;

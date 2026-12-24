@@ -3,7 +3,6 @@ import { isAuthorizedCron } from "@/lib/cron-auth";
 import {
   runAutoPost,
   runNewsletterSend,
-  runTrialReminders,
   runImageCleanup,
   runTokenRefresh,
   runProfileAlerts,
@@ -23,7 +22,6 @@ export async function GET(req: NextRequest) {
   const results = {
     autoPost: await runAutoPost(),
     newsletter: await runNewsletterSend(),
-    trialReminders: await runTrialReminders(),
     imageCleanup: await runImageCleanup(),
     tokenRefresh: await runTokenRefresh(),
     profileAlerts: await runProfileAlerts(),

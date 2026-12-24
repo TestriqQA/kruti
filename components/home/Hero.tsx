@@ -892,7 +892,7 @@ export default function Hero({ onStart }: { onStart: () => void }) {
               <GhostLink href="#sample">See a sample week</GhostLink>
             </div>
             <ul className="mt-4 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-medium text-kx-muted">
-              {["7 days free", "No credit card needed", "Cancel anytime"].map((item) => (
+              {["Free plan", "No credit card needed", "Cancel anytime"].map((item) => (
                 <li key={item} className="flex items-center gap-1.5">
                   <Check className="h-4 w-4 text-kx-leaf" strokeWidth={3} aria-hidden="true" />
                   {item}

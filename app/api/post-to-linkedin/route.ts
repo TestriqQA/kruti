@@ -18,8 +18,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Subscription + the shared "linkedin-post" budget. Lives in lib so the app's
-  // publish route applies exactly the same refusals (lib/publish-gate.ts).
+  // Account check (the Free plan and Content Pro both pass) + the shared
+  // "linkedin-post" budget. Lives in lib so the app's publish route applies
+  // exactly the same refusals (lib/publish-gate.ts).
   const gate = await checkPublishGate(session.user.id, "web");
   if (!gate.ok) {
     return NextResponse.json(gate.body, { status: gate.status, headers: gate.headers });

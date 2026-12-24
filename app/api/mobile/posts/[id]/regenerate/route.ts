@@ -29,7 +29,7 @@ import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildSinglePostPrompt } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
 import { formatPostBody } from "@/lib/format";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { PUBLISH_IN_FLIGHT_MESSAGE, rewritableNow, rewriteRefusal } from "@/lib/publish-lock";
@@ -46,12 +46,11 @@ export async function POST(
 
     // Same three gates, same flags, as the website's AI routes - the app
     // branches on subscriptionRequired / profileIncomplete / rateLimited.
-    const sub = await checkActiveSubscription(userId);
+    // An AI rewrite is a Content Pro feature: the Free plan writes posts with
+    // "Generate" and edits them by hand, and is refused here.
+    const sub = await checkProAccess(userId, "AI rewrite");
     if (!sub.allowed) {
-      return NextResponse.json(
-        { error: sub.reason, subscriptionRequired: true },
-        { status: 403 },
-      );
+      return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
     }
 
     const profile = await checkProfileReady(userId);

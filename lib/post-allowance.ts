@@ -10,7 +10,7 @@ export type AllowanceClaim =
  * statement that tests and increments together - the same claim the posts
  * pipeline makes (lib/generation/posts.ts). For paths that create a post
  * outside that pipeline: Duplicate used to make new posts for free, so a user
- * at 7/7 (trial) or 30/30 could duplicate and regenerate without limit, and
+ * at the cap (30/30) could duplicate and regenerate without limit, and
  * each copy came with two fresh AI image generations.
  *
  * Admins are not limited. The 30-day window is reset here the way the

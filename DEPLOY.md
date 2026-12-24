@@ -252,7 +252,7 @@ review pending ho tab tak on rakho.**
 
 **Enable**
 1. `.env` me `REVIEW_LOGIN_EMAIL` (koi bhi inbox, par `@testriq.com` / `@cinutedigital.com`
-   **nahi** — woh lifetime-free hai, paywall dikhega hi nahi) aur `REVIEW_LOGIN_PASSWORD`
+   **nahi** — woh lifetime-free hai, hamesha Content Pro rahega, upgrade/checkout dikhega hi nahi) aur `REVIEW_LOGIN_PASSWORD`
    (kam se kam 16 characters, 8+ alag characters, random). Password chat/email me plain mat bhejo — Razorpay ke form me hi daalo.
 2. `docker compose up -d --no-deps kruti` (env process start pe padha jaata hai). Vercel pe:
    env add karke redeploy.
@@ -260,9 +260,10 @@ review pending ho tab tak on rakho.**
 
 **Verify** (incognito window me)
 1. `/login` pe LinkedIn button ke neeche "Reviewer login" box dikhna chahiye.
-2. Email + password → seedha `/subscribe` (trial expired wala pricing page) → "Subscribe"
-   pe Razorpay checkout khulta hai. Payment karne ki zaroorat nahi.
-3. `/dashboard` pe paywall lock dikhna chahiye; baaki pages `/dashboard` pe wapas aate hai.
+2. Email + password se login → `/subscribe` (pricing page) pe "Subscribe" dabane se Razorpay
+   checkout khulta hai. Payment karne ki zaroorat nahi.
+3. Reviewer account Free plan pe hai: koi lock nahi, saare pages khulte hai; Content Pro feature
+   (jaise image generation) upgrade ka message dikhata hai.
 4. Galat password 5 baar → "Too many attempts" (15 min, per IP; sab IPs milake 20).
 
 **Disable** (approval ke baad)

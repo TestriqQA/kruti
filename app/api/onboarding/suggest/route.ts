@@ -17,8 +17,8 @@ export const maxDuration = 60;
  * separation matters - a user who runs this and then abandons onboarding must
  * not end up with a half-filled profile they never agreed to.
  *
- * Deliberately NOT subscription-gated. Onboarding happens before anyone has
- * paid, and a trial that has lapsed mid-onboarding still needs finishing.
+ * Deliberately NOT plan-gated. Onboarding happens before anyone has paid,
+ * and a Free-plan account has to be able to finish it.
  *
  * Rate limited because each call spends a model call, and the paste box is a
  * button a frustrated user will press repeatedly. 10 an hour is far above one

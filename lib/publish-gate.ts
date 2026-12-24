@@ -2,12 +2,16 @@ import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 
 /**
- * Entitlement + rate-limit gate for publishing a post to LinkedIn NOW.
+ * Account + rate-limit gate for publishing a post to LinkedIn NOW.
+ *
+ * Publishing is part of the Free plan, so the account check passes for the
+ * Free plan and Content Pro alike; it only refuses an account whose plan row
+ * could not be set up.
  *
  * Shared by the website route (/api/post-to-linkedin) and the app route
  * (/api/mobile/posts/[id]/publish). The mobile route used to have neither
- * check: a lapsed subscriber could keep publishing from the app, and the
- * per-user LinkedIn budget (RATE_LIMITS.linkedinPost) only applied on the web.
+ * check, and the per-user LinkedIn budget (RATE_LIMITS.linkedinPost) only
+ * applied on the web.
  * One function means the two surfaces cannot drift again, and both use the
  * same "linkedin-post" bucket so a user's budget is shared, not doubled.
  *

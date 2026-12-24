@@ -4,7 +4,6 @@ import { getTokenStatus, refreshAccessToken } from "@/lib/linkedin-token";
 import {
   isSendableNewsletterContent,
   sendNewsletterEmail,
-  sendTrialReminderEmail,
   sendProfileUpdateEmail,
 } from "@/lib/email";
 import { cleanupOldImages, type CleanupResult } from "@/lib/image-cleanup";
@@ -19,10 +18,11 @@ import { PROFILE_SELECT } from "@/lib/profile-guard";
 import { AUTO_POST_STALE_MS } from "@/lib/post-schedule";
 import { PUBLISH_LOCK_MS } from "@/lib/publish-lock";
 import { NEWSLETTER_STALE_MS } from "@/lib/newsletter-schedule";
-import { toZonedDayKey, utcToLocalTime } from "@/lib/timezone";
-// One rule for "may a job act for this account", shared with the request-time
-// check. Spelling the status list out in each job is what hid an admin's posts.
-import { entitledUserFilter } from "@/lib/subscription-check";
+// One rule for "is this account on Content Pro", shared with the request-time
+// check (checkProAccess). Only the newsletter job asks it: publishing and token
+// refresh act for every account, because the Free plan publishes too.
+import { proUserFilter } from "@/lib/subscription-check";
+import { entitledSubscriptionWhere } from "@/lib/entitlement";
 
 // ─── Auto-Post Job ──────────────────────────────────────────────────────────
 // Publishes posts with status "ready" whose time has come. Run every minute by
@@ -77,6 +77,65 @@ export function retryIsDue(dueAt: Date, lastAttemptAt: Date, now: Date): boolean
   return now.getTime() - lastAttemptAt.getTime() >= retryWaitMs(dueAt, now);
 }
 
+/** AppSetting key that records the one-time step below as done. */
+const FREE_PLAN_ROLLOUT_KEY = "free-plan-rollout:held-posts";
+
+/**
+ * One-time step for the release that replaced the 7-day trial with the Free
+ * plan. Runs once, on the first auto-post run after that release, and never
+ * again (the AppSetting row is the record).
+ *
+ * Before that release the due query below only selected paid and trial
+ * accounts. An account whose trial had ended, or whose plan was cancelled or
+ * unpaid, could therefore still own posts marked "ready": they simply never
+ * went out, and the editor told the owner in writing that they would not until
+ * the subscription was active again. Dropping the plan filter - right for
+ * every post armed from now on - would have published those held-back posts to
+ * LinkedIn with no action from their owner, some of them days late.
+ *
+ * So the posts that were being held back are put back to "draft", once. Their
+ * owners now use the app on the Free plan and can mark them ready again. The
+ * owners are chosen by the OLD rule on purpose (not paid inside the period, no
+ * running trial, not an admin): an account that was allowed to auto-post the
+ * day before the release keeps every armed post.
+ *
+ * Cost on every later run: one primary-key lookup.
+ */
+async function releaseHeldPostsOnce(now: Date): Promise<void> {
+  const done = await prisma.appSetting.findUnique({
+    where: { key: FREE_PLAN_ROLLOUT_KEY },
+    select: { key: true },
+  });
+  if (done) return;
+
+  const result = await prisma.$transaction(async (tx) => {
+    // The claim first: a second run racing this one fails on the primary key
+    // and changes nothing.
+    await tx.appSetting.create({ data: { key: FREE_PLAN_ROLLOUT_KEY, value: now.toISOString() } });
+    return tx.post.updateMany({
+      where: {
+        status: "ready",
+        postedToLinkedIn: false,
+        plan: {
+          user: {
+            role: { not: "admin" },
+            NOT: {
+              subscription: {
+                OR: [
+                  entitledSubscriptionWhere(now),
+                  { status: "trialing", OR: [{ trialEnd: null }, { trialEnd: { gt: now } }] },
+                ],
+              },
+            },
+          },
+        },
+      },
+      data: { status: "draft" },
+    });
+  });
+  console.log(`[Cron] Free plan rollout: ${result.count} held-back post(s) returned to draft`);
+}
+
 export async function runAutoPost(): Promise<{
   posted: number;
   failed: number;
@@ -95,6 +154,16 @@ export async function runAutoPost(): Promise<{
   // it is worse than publishing a little after. The cron runs every minute now,
   // so "a little after" is at most about a minute.
   const staleThreshold = new Date(now.getTime() - AUTO_POST_STALE_MS);
+
+  // Must not stop publishing if it fails; it is tried again on the next run.
+  // While it has not succeeded nothing is published, so a held-back post can
+  // never slip out ahead of it.
+  try {
+    await releaseHeldPostsOnce(now);
+  } catch (err) {
+    console.error("[Cron] Free plan rollout step failed, will retry next run:", (err as Error).message);
+    return { posted, failed, skippedStale, skippedIncompleteProfile };
+  }
 
   // Over-fetched on purpose. The profile gate below runs in JS - completeness
   // is not expressible as a Prisma filter - so fetching a single row would let
@@ -116,9 +185,9 @@ export async function runAutoPost(): Promise<{
       gte: staleThreshold, // Skip posts older than 72 hours
       lte: now,            // Due now or overdue - never before its time
     },
-    plan: {
-      user: entitledUserFilter(now),
-    },
+    // No plan filter: scheduling and auto-posting are part of the Free plan as
+    // well as Content Pro, so a due post goes out whoever owns it. (This used
+    // to select paid and trial accounts only.)
   };
   const include = { plan: { include: { user: { select: PROFILE_SELECT } } } };
 
@@ -350,10 +419,13 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
     where: {
       ...claimable,
       scheduledAt: { lte: now, gte: staleThreshold },
-      // Was ["active", "trialing"], which also dropped cancel_pending - so a
-      // user who cancelled kept getting posts published but silently stopped
-      // getting the newsletters they had paid through the period for.
-      user: entitledUserFilter(now),
+      // Newsletters are a Content Pro feature, so only Content Pro accounts
+      // are sent for: a paid row inside its period (cancel_pending included -
+      // a user who cancelled has paid through the period), or an admin. A
+      // newsletter scheduled by an account that is now on the Free plan stays
+      // "scheduled" and goes out if they are back on Content Pro within the
+      // 72-hour window above.
+      user: proUserFilter(now),
     },
     include: {
       user: { select: { id: true, name: true, email: true } },
@@ -467,117 +539,6 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
   return { sent, failed };
 }
 
-// ─── Trial Reminder Job ──────────────────────────────────────────────────────
-// Sends trial reminder emails at 3-day, 1-day, and 0-day milestones.
-// Runs every hour. Once a day, "ends tomorrow" could arrive an hour before the
-// end, and "ended" up to a day after access had stopped.
-const REMINDER_FROM_HOUR = 8;
-const REMINDER_TO_HOUR = 21;
-
-export async function runTrialReminders(): Promise<{ sent: number; failed: number }> {
-  let sent = 0;
-  let failed = 0;
-  const now = new Date();
-
-  const trialingSubs = await prisma.subscription.findMany({
-    where: {
-      status: "trialing",
-      // Only trials a reminder can still be due for: ending within three days,
-      // or ended and not yet told so.
-      trialEnd: { not: null, lte: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000) },
-      // (within three days, so an address that is always refused is not retried for good)
-      OR: [
-        { trialEnd: { gt: now } },
-        {
-          trialEnd: { gte: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000) },
-          NOT: { trialRemindersSent: { contains: "0d" } },
-        },
-      ],
-    },
-    include: {
-      user: { select: { email: true, name: true, timezone: true } },
-    },
-  });
-
-  for (const sub of trialingSubs) {
-    if (!sub.trialEnd || !sub.user.email) continue;
-
-    // Only by day, where the user is: the run is hourly and trials end at any hour.
-    const timezone = sub.user.timezone || "Asia/Kolkata";
-    const localHour = Number(utcToLocalTime(now, timezone, "H"));
-    if (localHour < REMINDER_FROM_HOUR || localHour >= REMINDER_TO_HOUR) continue;
-    // "Ends tomorrow", by the calendar. Counting 24 hours back from the end, with
-    // the night left out, could say it on the last day itself.
-    const endsTomorrow =
-      toZonedDayKey(sub.trialEnd, timezone) === toZonedDayKey(new Date(now.getTime() + 24 * 60 * 60 * 1000), timezone);
-
-    const daysLeft = Math.ceil(
-      (sub.trialEnd.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)
-    );
-    const alreadySent = sub.trialRemindersSent.split(",").filter(Boolean);
-
-    let reminderTag: string | null = null;
-    let daysRemaining: number | null = null;
-
-    if (daysLeft <= 0 && !alreadySent.includes("0d")) {
-      reminderTag = "0d";
-      daysRemaining = 0;
-    } else if (daysLeft > 0 && endsTomorrow && !alreadySent.includes("1d")) {
-      reminderTag = "1d";
-      daysRemaining = 1;
-    } else if (daysLeft <= 3 && daysLeft > 1 && !endsTomorrow && !alreadySent.includes("3d")) {
-      reminderTag = "3d";
-      daysRemaining = 3;
-    }
-
-    if (reminderTag === null || daysRemaining === null) continue;
-
-    try {
-      // Recorded before sending, and only if nothing changed since the list was
-      // read: a reminder can never go out twice, and someone who subscribed a
-      // moment ago gets none. Taken back below when the email is refused.
-      const updated = [...alreadySent, reminderTag].join(",");
-      const claimed = await prisma.subscription.updateMany({
-        where: {
-          id: sub.id,
-          status: "trialing",
-          trialEnd: sub.trialEnd,
-          trialRemindersSent: sub.trialRemindersSent,
-        },
-        data: { trialRemindersSent: updated },
-      });
-      if (claimed.count === 0) continue;
-
-      const subscribeUrl = `${process.env.NEXTAUTH_URL || "http://localhost:3002"}/subscribe`;
-
-      const result = await sendTrialReminderEmail({
-        to: sub.user.email,
-        userName: sub.user.name?.split(" ")[0] || "there",
-        daysRemaining,
-        subscribeUrl,
-      });
-
-      if (result.success) {
-        sent++;
-        console.log(`[Cron:trial] ✅ Sent ${reminderTag} reminder to ${sub.user.email}`);
-      } else {
-        failed++;
-        console.error(`[Cron:trial] ❌ Failed for ${sub.user.email}: ${result.error}`);
-        await prisma.subscription.updateMany({
-          where: { id: sub.id, trialRemindersSent: updated },
-          data: { trialRemindersSent: sub.trialRemindersSent },
-        });
-      }
-    } catch (err) {
-      // One account's trouble must not stop the rest.
-      failed++;
-      console.error(`[Cron:trial] ❌ Failed for subscription ${sub.id}:`, err);
-    }
-  }
-
-  return { sent, failed };
-}
-
 // ─── Image Cleanup Job ───────────────────────────────────────────────────────
 // Deletes stored files that no post links any more. Does nothing unless
 // IMAGE_CLEANUP_ENABLED is "true" here - see lib/image-cleanup.ts.
@@ -594,12 +555,36 @@ export async function runImageCleanup(): Promise<CleanupResult> {
 
 // ─── Token Refresh Job ───────────────────────────────────────────────────────
 // Proactively refreshes LinkedIn tokens expiring within 7 days.
+//
+// Content Pro accounts are selected exactly as before. A Free plan account is
+// auto-published too, and that needs a live token just the same - but only
+// while it has a post the cron could still publish. Selecting every account
+// would walk every user who ever signed up, every day, for good: a token that
+// expired long ago still passes the "within 7 days" test below.
 export async function runTokenRefresh(): Promise<{ refreshed: number; failed: number }> {
+  const now = new Date();
   const accounts = await prisma.account.findMany({
     where: {
       provider: "linkedin",
       access_token: { not: null },
-      user: entitledUserFilter(),
+      OR: [
+        { user: proUserFilter(now) },
+        {
+          user: {
+            contentPlans: {
+              some: {
+                posts: {
+                  some: {
+                    status: "ready",
+                    postedToLinkedIn: false,
+                    scheduledAt: { gte: new Date(now.getTime() - AUTO_POST_STALE_MS) },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
     },
     select: { userId: true, expires_at: true },
   });
@@ -655,7 +640,7 @@ export async function runSupportReplyCleanup(): Promise<{ deleted: number }> {
 
 // ─── Profile Alert Job ───────────────────────────────────────────────────────
 // Tells a user, once per requirements change, that onboarding now asks for
-// something their account does not have yet - and that post writing, images and
+// something their account does not have yet - and that post writing and
 // scheduling stay paused until they fill it in.
 //
 // Dedupe is by VERSION, not by date: User.profileAlertVersion holds the highest

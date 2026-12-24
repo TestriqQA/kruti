@@ -34,7 +34,7 @@ const DISMISS_KEY = "profileGapsDismissed";
  *    dismissal entirely and fires on every click. A dismissed dialog must not
  *    turn the Generate button into a button that silently does nothing.
  *
- * Deliberately NOT a hard lock like SubscriptionLock: the fix lives behind the
+ * Deliberately NOT a hard lock: the fix lives behind the
  * sidebar - /onboarding and /settings - so trapping the page would trap the user
  * away from the one thing they need to do.
  */
@@ -97,10 +97,9 @@ export default function ProfileIncompletePopup({
 
   return (
     <div
-      // Above the pipeline/variant modals (z-50) and TrialEndingPopup (z-150),
-      // below SubscriptionLock (z-200): this outranks the other nudges because
-      // it is blocking a click the user just made, but a lapsed subscription
-      // still outranks it.
+      // Above the pipeline/variant modals (z-50), below UpgradeDialog (z-200):
+      // this outranks the other nudges because it is blocking a click the user
+      // just made.
       className="fixed inset-0 z-[160] flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
@@ -175,7 +174,7 @@ export default function ProfileIncompletePopup({
 
         <p className="mt-3 text-center text-xs text-text-3">
           Takes about two minutes. Everything switches back on the moment you
-          save &mdash; free trial or paid plan.
+          save &mdash; Free plan or Content Pro.
         </p>
 
         <div className="mt-3 flex items-center justify-center gap-4">

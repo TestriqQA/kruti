@@ -26,11 +26,6 @@ import {
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/Toast";
 
-interface SubscriptionGateProps {
-  daysLeft: number;
-  trialExpired: boolean;
-}
-
 type Currency = "INR" | "USD";
 
 const PRICE: Record<Currency, { symbol: string; amount: number }> = {
@@ -40,22 +35,23 @@ const PRICE: Record<Currency, { symbol: string; amount: number }> = {
 
 const PLANS = [
   {
-    id: "free-trial",
-    name: "7-Day Free Trial",
-    description: "Try Content Pro features before you pay",
+    id: "free",
+    name: "Free plan",
+    description: "Write and schedule LinkedIn posts at no cost",
     active: false,
     comingSoon: false,
     highlight: false,
     badge: "Free",
     icon: Gift,
     features: [
-      { icon: Zap, text: "Up to 7 AI-generated posts" },
-      { icon: Calendar, text: "Auto-scheduling & posting" },
-      { icon: Image, text: "AI image generation" },
-      { icon: BarChart2, text: "Personalized strategy" },
-      { icon: Shield, text: "No credit card required" },
+      { icon: BarChart2, text: "Personalized content strategy" },
+      { icon: Zap, text: "30 AI-written text posts every 30 days" },
+      { icon: Settings2, text: "Edit every post before it goes out" },
+      { icon: Calendar, text: "Scheduling and auto-publishing to LinkedIn" },
     ],
-    cta: "Included",
+    // What the Free plan leaves out, as one muted line under the list.
+    note: "No images, uploads, AI rewrites, analytics or newsletters",
+    cta: "Continue with Free",
   },
   {
     id: "content-pro",
@@ -73,18 +69,19 @@ const PLANS = [
       { icon: BarChart2, text: "Personalized content strategy" },
       { icon: Clock, text: "Human Mode - sounds like you" },
     ],
+    note: "",
     cta: "Subscribe Now",
   },
 ];
 
 const PLAN_MULTIPLIER: Record<string, number> = {
-  "free-trial": 0,
+  free: 0,
   "content-pro": 1,
   "everything-automatic": 2,
   "brand-identity": 3,
 };
 
-export default function SubscriptionGate({ daysLeft, trialExpired }: SubscriptionGateProps) {
+export default function SubscriptionGate() {
   const [loading, setLoading] = useState(false);
   const [currency, setCurrency] = useState<Currency>("INR");
   const { data: session, update } = useSession();
@@ -235,19 +232,8 @@ export default function SubscriptionGate({ daysLeft, trialExpired }: Subscriptio
       <div className="text-center mb-8">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.png" alt="Kruti.io" className="h-16 w-auto mx-auto mb-4" />
-        {trialExpired ? (
-          <>
-            <h1 className="text-3xl font-bold font-display text-slate-900 dark:text-white">Your trial has ended</h1>
-            <p className="text-slate-500 dark:text-slate-400 mt-2">Choose a plan to continue creating LinkedIn content</p>
-          </>
-        ) : (
-          <>
-            <h1 className="text-3xl font-bold font-display text-slate-900 dark:text-white">
-              {daysLeft} day{daysLeft !== 1 ? "s" : ""} left in your trial
-            </h1>
-            <p className="text-slate-500 dark:text-slate-400 mt-2">Subscribe now to keep your momentum going</p>
-          </>
-        )}
+        <h1 className="text-3xl font-bold font-display text-slate-900 dark:text-white">Choose your plan</h1>
+        <p className="text-slate-500 dark:text-slate-400 mt-2">Start on the Free plan, or get everything with Content Pro</p>
       </div>
 
       {/* Currency Toggle */}
@@ -366,26 +352,20 @@ export default function SubscriptionGate({ daysLeft, trialExpired }: Subscriptio
                     </div>
                   ))}
                 </div>
+                {plan.note && (
+                  <p className="mt-4 text-xs text-slate-400 dark:text-slate-500">{plan.note}</p>
+                )}
               </div>
 
               {/* CTA */}
               <div className="px-6 pb-6 mt-auto">
-                {plan.id === "free-trial" ? (
-                  trialExpired ? (
-                    <button
-                      disabled
-                      className="w-full py-3 bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400 font-semibold rounded-xl cursor-not-allowed border border-slate-200 dark:border-white/10"
-                    >
-                      Trial Ended
-                    </button>
-                  ) : (
-                    <a
-                      href="/dashboard"
-                      className="w-full py-3 bg-white dark:bg-white/[0.06] text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-sm font-semibold rounded-xl hover:bg-slate-50 dark:hover:bg-white/[0.08] flex items-center justify-center transition-colors"
-                    >
-                      Go to Dashboard ({daysLeft} days left)
-                    </a>
-                  )
+                {plan.id === "free" ? (
+                  <a
+                    href="/dashboard"
+                    className="w-full py-3 bg-white dark:bg-white/[0.06] text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-sm font-semibold rounded-xl hover:bg-slate-50 dark:hover:bg-white/[0.08] flex items-center justify-center transition-colors"
+                  >
+                    {plan.cta}
+                  </a>
                 ) : plan.active ? (
                   <button
                     onClick={handleSubscribe}

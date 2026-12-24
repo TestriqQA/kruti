@@ -43,12 +43,15 @@ export async function POST(req: NextRequest) {
 
   const validIds = posts.map((p) => p.id);
 
-  // The subscription gate is applied PER ACTION rather than to the whole route.
+  // The account check is applied PER ACTION rather than to the whole route.
+  // It passes for the Free plan and Content Pro alike (scheduling and status
+  // are part of the Free plan); what it still does is refuse an account whose
+  // plan row could not be set up.
   //
   // "delete" is deliberately exempt: it used to 403 for a lapsed user, meaning
   // they could not remove their own posts - a direct defect under DPDP s.12(3)
-  // (right to erasure). A paywall may stop someone creating or scheduling more
-  // content; it must not stop them deleting what is already theirs.
+  // (right to erasure). Nothing about an account's plan may stop someone
+  // deleting what is already theirs.
   if (action !== "delete") {
     const sub = await checkActiveSubscription(session.user.id);
     if (!sub.allowed) {

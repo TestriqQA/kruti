@@ -24,8 +24,9 @@ export const maxDuration = 60;
  * GET  /api/mobile/support  - the caller's tickets with their replies
  * POST /api/mobile/support  - raise a ticket
  *
- * Neither is subscription-gated, same as the website: a user whose trial has
- * lapsed is exactly the user who needs to reach support.
+ * Neither is plan-gated, same as the website: support is open to the Free
+ * plan and Content Pro alike, and a user whose payment failed is exactly the
+ * user who needs to reach support.
  *
  * The GET has no website counterpart - the /support page queries Prisma
  * directly in its server component - so this mirrors that query rather than

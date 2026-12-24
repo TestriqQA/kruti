@@ -4,38 +4,37 @@ import { redirect } from "next/navigation";
 import Sidebar from "@/components/Sidebar";
 import Link from "next/link";
 import { CookieSettingsButton } from "@/components/AnalyticsConsent";
-import { getSubscriptionState } from "@/lib/subscription-check";
+import type { SubscriptionState } from "@/lib/subscription-check";
+import { getPlanState } from "@/lib/plan-state";
 import { prisma } from "@/lib/prisma";
 import { replyCutoff } from "@/lib/support";
-import SubscriptionLock from "@/components/SubscriptionLock";
-import TrialEndingPopup from "@/components/TrialEndingPopup";
+import UpgradeDialog from "@/components/UpgradeDialog";
+import { PlanProvider } from "@/components/PlanProvider";
 import ProfileIncompletePopup from "@/components/ProfileIncompletePopup";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { ProfileGap } from "@/lib/profile-completeness";
-
-/** What the paywall says, depending on how the user lost access. */
-function lockReason(status: string): string {
-  switch (status) {
-    case "trialing":
-      return "Your 7-day free trial has ended. Subscribe to get back to your posts, images and scheduling.";
-    case "canceled":
-      return "Your subscription was cancelled. Resubscribe to pick up where you left off.";
-    case "past_due":
-    case "unpaid":
-      return "We couldn't process your last payment. Renew your subscription to continue.";
-    default:
-      return "You need an active subscription to use Kruti.io.";
-  }
-}
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSession(authOptions);
   if (!session) redirect("/login");
 
-  // Authoritative entitlement check, straight from the database. Middleware only
-  // sees the cookie claims, which can lag behind; this is what actually decides
-  // whether the UI gets locked.
-  const state = await getSubscriptionState(session.user.id);
+  // The account's plan, straight from the database (the cookie claims can lag
+  // behind). Nothing is locked on it: a Free account uses the app too. It goes
+  // into PlanProvider so client screens can label the Content Pro features, and
+  // each of those features refuses a Free account on the server by itself.
+  //
+  // Guarded like the queries below, for the same reason: a throw here would 500
+  // every page in the group. On failure the shell falls back to "pro", the
+  // same neutral default PlanProvider has: nothing is hidden or relabelled, so
+  // a paying account never sees upgrade prompts because of a database blip, and
+  // a Free account that presses a paid control is still refused by the server
+  // and shown the upgrade dialog.
+  let state: SubscriptionState = { plan: "pro", status: "none", paymentFailed: false };
+  try {
+    state = await getPlanState(session.user.id);
+  } catch (err) {
+    console.error("[dashboard-layout] plan lookup failed:", err);
+  }
 
   // Unread admin replies that have not expired yet - drives the sidebar badge so
   // the user notices a reply without having to open /support.
@@ -87,20 +86,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
     console.error("[dashboard-layout] profile readiness check failed:", err);
   }
 
-  const showTrialBanner =
-    state.status === "trialing" &&
-    !state.locked &&
-    !state.isLastDay &&
-    state.daysLeft !== null &&
-    state.daysLeft <= 3;
-
-  const hoursLeft = state.trialEnd
-    ? Math.max(0, (state.trialEnd.getTime() - Date.now()) / 3600000)
-    : 0;
-
   return (
-    <>
-      {/* id is how SubscriptionLock marks everything behind it inert */}
+    <PlanProvider plan={state.plan}>
       <div
         id="app-shell"
         className="flex h-screen h-[100dvh] flex-col bg-field text-text antialiased lg:flex-row"
@@ -111,18 +98,19 @@ export default async function DashboardLayout({ children }: { children: React.Re
           profileCompletion={profileCompletion}
         />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scroll-gutter-stable">
-          {showTrialBanner && (
+          {/* A renewal payment failed (past_due / unpaid): say why the Content
+              Pro features stopped. Nothing is locked - the account is on the
+              Free plan until the payment goes through. */}
+          {state.paymentFailed && (
             <div className="flex flex-shrink-0 items-center justify-between border-b border-warn/25 bg-warn-tint px-4 py-2.5 sm:px-6 lg:px-8">
               <p className="text-[13px] text-warn">
-                Your free trial ends in{" "}
-                <strong>{state.daysLeft} day{state.daysLeft !== 1 ? "s" : ""}</strong>.
-                Don&apos;t lose your content!
+                We could not process your last payment, so your account is on the Free plan for now.
               </p>
               <Link
                 href="/subscribe"
                 className="ml-4 flex-shrink-0 text-[13px] font-semibold text-warn underline underline-offset-2 hover:opacity-80"
               >
-                Subscribe now
+                Update payment
               </Link>
             </div>
           )}
@@ -142,17 +130,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </main>
       </div>
 
-      {/* Trial over, or subscription lapsed: nothing behind this is clickable. */}
-      {state.locked && <SubscriptionLock reason={lockReason(state.status)} />}
-
-      {/* Final 24 hours of the trial: dismissible nudge, access unaffected. */}
-      {!state.locked && state.isLastDay && <TrialEndingPopup hoursLeft={hoursLeft} />}
+      {/* The two plans side by side. Renders nothing until a Content Pro
+          feature is reached for on a Free account (lib/pro-gate.ts). */}
+      <UpgradeDialog />
 
       {/* Onboarding asks for something this account does not have yet: post
           writing, images and scheduling are paused server-side until it is
-          filled in. Suppressed behind the paywall, which is the bigger problem
-          and already tells the user what to do. */}
-      {!state.locked && <ProfileIncompletePopup gaps={profileGaps} />}
-    </>
+          filled in. */}
+      <ProfileIncompletePopup gaps={profileGaps} />
+    </PlanProvider>
   );
 }

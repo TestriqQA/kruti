@@ -17,7 +17,7 @@ import { PERIOD_GRACE_MS, isEntitledNow, isPaidPeriodRunning } from "@/lib/entit
  *      server issued to THIS user, and always keying the ledger on the pay_ id.
  *
  *   2. create-order wrote status "none" and the order id over the user's row
- *      before any money moved - downgrading a trial, and detaching a live web
+ *      before any money moved - overwriting the row's status, and detaching a live web
  *      recurring subscription from its webhooks (they match on
  *      razorpaySubscriptionId). The pending order now lives in AppSetting
  *      under "pending-order:<userId>" and the row is only touched on payment.
@@ -118,7 +118,8 @@ type GateResult =
  *
  *   - active / cancel_pending with a sub_ id and a running period → refuse
  *     without asking Razorpay; the row says it all.
- *   - trialing / past_due, or a paid status past its grace, with a sub_ id →
+ *   - free (or a legacy trialing row) / past_due, or a paid status past its
+ *     grace, with a sub_ id →
  *     ambiguous (web checkout stores the sub_ id BEFORE payment, so an
  *     abandoned checkout looks like this too). Razorpay's live state decides;
  *     if it cannot be read, fail closed with 502 rather than risk a double
@@ -147,7 +148,9 @@ export async function checkCanBuyOrder(sub: {
   const paid = sub.status === "active" || sub.status === "cancel_pending";
   if (paid && isEntitledNow(sub)) return refuse;
 
-  if (paid || sub.status === "trialing" || sub.status === "past_due") {
+  // "free" is what a row is created as now; "trialing" is the same case on a
+  // row written before the trial was removed.
+  if (paid || sub.status === "free" || sub.status === "trialing" || sub.status === "past_due") {
     try {
       const live = await razorpay.subscriptions.fetch(refId);
       if (LIVE_RAZORPAY_SUB_STATES.includes(String(live?.status))) return refuse;
@@ -197,7 +200,7 @@ export async function checkCanBuyOrder(sub: {
  *     subscribe again once it ends. The period end shown is the one the status
  *     screens show (not + grace): the grace is a webhook-delay margin, not time
  *     the user is promised.
- * Still allowed: a trialing row holding an abandoned checkout's sub_ id,
+ * Still allowed: a Free-plan row holding an abandoned checkout's sub_ id,
  * past_due / unpaid / canceled (they need a new subscription), and any paid
  * row past its grace.
  */
@@ -481,7 +484,7 @@ export async function verifyAndActivateOrder(input: {
     currentPeriodEnd = plusOneMonth(base);
 
     // The 30-post window resets only when a new paid stretch begins (first
-    // purchase, after a trial, or after the month ran out). An early renewal
+    // purchase from the Free plan, or after the month ran out). An early renewal
     // leaves it alone: the rolling 30-day window gives the next allowance on
     // schedule, and resetting it here would hand out 30 extra posts the
     // moment someone paid a few days early.
@@ -731,7 +734,7 @@ export async function handleRefundProcessed(
  *
  *   - Only a paid row (active / cancel_pending) can be cancelled. Cancelling
  *     used to work on any row with a Razorpay reference, and cancel_pending
- *     with no period end is entitled - so a trial user with an abandoned
+ *     with no period end is entitled - so a Free-plan user with an abandoned
  *     checkout, or a "none" row from an unpaid order, could "cancel" their way
  *     into open-ended access.
  *   - sub_ ids are cancelled at Razorpay (cancel_at_cycle_end); the webhook
@@ -820,7 +823,7 @@ const STOPPED_AT_RAZORPAY = new Set(["cancelled", "completed", "expired", "creat
 /**
  * Stops a user's recurring Razorpay subscription for good, before their
  * account is erased. Deleting our rows does not touch Razorpay: without this a
- * deleted user (or a trial user whose card was authorised at checkout) would
+ * deleted user (or a Free-plan user whose card was authorised at checkout) would
  * keep being charged, with no account left to cancel from.
  *
  * Cancels immediately, not at cycle end: there is no account left to use the

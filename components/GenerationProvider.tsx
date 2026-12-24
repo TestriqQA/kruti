@@ -12,6 +12,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { raiseProfileGate, ProfileGateError, isProfileGateError } from "@/lib/profile-gate";
+import { raiseProGate } from "@/lib/pro-gate";
 import { PREVIEW_TOOLS_ENABLED } from "@/lib/preview-tools";
 import PipelineModal, {
   type PipelineState,
@@ -35,6 +36,33 @@ const INTERRUPTED_IMAGE_MESSAGE =
   "The connection was cut before this finished, and the image may already be saved. Reload the page to check before generating again.";
 
 type StreamEvent = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/**
+ * Unwinds a run once the upgrade dialog has been raised, the way
+ * ProfileGateError does for the profile popup: a Content Pro refusal is not a
+ * fault, so the run stops without a red toast under the dialog.
+ */
+class ProGateError extends Error {
+  constructor() {
+    super("Content Pro feature");
+    this.name = "ProGateError";
+  }
+}
+
+const isProGateError = (err: unknown): boolean =>
+  err instanceof Error && err.name === "ProGateError";
+
+/**
+ * The JSON body of a refusal that arrived before the stream started (a plan
+ * or profile refusal, a rate limit, an expired session), or null when the
+ * response carries none. Read so the server's own reason is shown, not a
+ * generic "failed".
+ */
+async function readRefusal(res: Response): Promise<StreamEvent | null> {
+  if (res.ok) return null;
+  const body = await res.json().catch(() => null);
+  return body && typeof body === "object" ? (body as StreamEvent) : null;
+}
 
 type PipelineKind = "posts" | "images" | "single-image";
 
@@ -164,7 +192,7 @@ export function useGeneration() {
 // ── Labels ───────────────────────────────────────────────────────────────────
 const CHECK_LABELS: Record<string, string> = {
   auth: "Signed in",
-  subscription: "Subscription active",
+  subscription: "Plan checked",
   ratelimit: "Rate limit",
   user: "Profile loaded",
   profile: "Profile complete",
@@ -571,6 +599,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
       const aiRows = new Set<unknown>();
       let fellBack = 0;
       let gateBlocked = false;
+      let proBlocked = false;
 
       try {
         const res = await fetch("/api/generate/image/bulk", {
@@ -580,7 +609,12 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
           signal: ac.signal,
         });
         if (!res.ok || !res.body) {
-          throw new Error("Image generation failed");
+          const body = await readRefusal(res);
+          if (raiseProGate(body, "Image generation")) throw new ProGateError();
+          if (raiseProfileGate(body)) throw new ProfileGateError();
+          throw new Error(
+            typeof body?.error === "string" && body.error ? body.error : "Image generation failed"
+          );
         }
 
         await consumeNdjson(res, (ev) => {
@@ -591,6 +625,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
           if (ev.type === "error") {
             failure = String(ev.message ?? "Image generation failed");
+            proBlocked = raiseProGate(ev, "Image generation") || proBlocked;
             gateBlocked = raiseProfileGate(ev) || gateBlocked;
           } else if (ev.type === "done") {
             const images = (ev.images ?? []) as { id: string; imageUrl: string }[];
@@ -611,6 +646,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         // Thrown ahead of the message so the catch can tell a refusal from a
         // fault: the dialog is already up and a red toast under it would read
         // as "retry", which will never clear this.
+        if (proBlocked) throw new ProGateError();
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
         // No "done" event: the connection was cut (a deploy, a proxy timeout).
@@ -634,6 +670,11 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
             p ? { ...p, running: false, error: "Cancelled by you" } : p
           );
           toast("Image generation cancelled", "info");
+        } else if (isProGateError(err)) {
+          setImageStatus("Image generation is part of Content Pro.");
+          setImagePipeline((p) =>
+            p ? { ...p, running: false, error: "Part of Content Pro" } : p
+          );
         } else if (isProfileGateError(err)) {
           setImageStatus("Finish your profile to generate images.");
           setImagePipeline((p) =>
@@ -672,6 +713,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
       let failure: string | null = null;
       let gateBlocked = false;
+      let proBlocked = false;
       const outcome: { value: SingleImageResult | null } = { value: null };
       let unlimited = false;
       // Set out as an AI picture, ended as a designed layout.
@@ -699,10 +741,12 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
           try {
             const body = await res.json();
             message = body.error || message;
+            proBlocked = raiseProGate(body, "Image generation") || proBlocked;
             gateBlocked = raiseProfileGate(body) || gateBlocked;
           } catch {
             /* response was not JSON */
           }
+          if (proBlocked) throw new ProGateError();
           throw gateBlocked ? new ProfileGateError() : new Error(message);
         }
 
@@ -714,6 +758,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
           if (ev.type === "error") {
             failure = String(ev.message ?? "Image generation failed");
+            proBlocked = raiseProGate(ev, "Image generation") || proBlocked;
             gateBlocked = raiseProfileGate(ev) || gateBlocked;
           } else if (ev.type === "done") {
             outcome.value = {
@@ -730,6 +775,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
           }
         });
 
+        if (proBlocked) throw new ProGateError();
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
         // No "done": the stream was cut, and nothing says an image was saved.
@@ -759,6 +805,10 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
             pl ? { ...pl, running: false, error: "Cancelled by you" } : pl
           );
           toast("Image generation cancelled", "info");
+        } else if (isProGateError(err)) {
+          setSingleImagePipeline((pl) =>
+            pl ? { ...pl, running: false, error: "Part of Content Pro" } : pl
+          );
         } else if (isProfileGateError(err)) {
           setSingleImagePipeline((pl) =>
             pl ? { ...pl, running: false, error: "Profile incomplete" } : pl
@@ -803,7 +853,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         running: true,
         preflight: [
           { key: "auth", label: "Signed in", status: "pending" },
-          { key: "subscription", label: "Subscription", status: "pending" },
+          { key: "subscription", label: "Plan", status: "pending" },
           { key: "ratelimit", label: "Rate limit", status: "pending" },
           { key: "post", label: "Post loaded", status: "pending" },
           { key: "quota", label: "Generation quota", status: "pending" },
@@ -822,6 +872,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
 
       let failure: string | null = null;
       let gateBlocked = false;
+      let proBlocked = false;
       const outcome: { value: CarouselResult | null } = { value: null };
 
       const applyEvent = (ev: CarouselStreamEvent) => {
@@ -922,6 +973,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
             // Still published: a refusal changes the allowance the editor shows.
             outcome.value = { postId, images: [], remaining: ev.remaining ?? null, count: 0 };
             failure = String(ev.message ?? "Carousel generation failed");
+            proBlocked = raiseProGate(ev, "Carousels") || proBlocked;
             gateBlocked = raiseProfileGate(ev) || gateBlocked;
             update({ ...prog, running: false, error: failure });
             break;
@@ -940,16 +992,19 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
           try {
             const body = await res.json();
             message = body.error || message;
+            proBlocked = raiseProGate(body, "Carousels") || proBlocked;
             gateBlocked = raiseProfileGate(body) || gateBlocked;
           } catch {
             /* response was not JSON */
           }
           update({ ...prog, running: false, error: message });
+          if (proBlocked) throw new ProGateError();
           throw gateBlocked ? new ProfileGateError() : new Error(message);
         }
 
         await consumeNdjson(res, (ev) => applyEvent(ev as CarouselStreamEvent));
 
+        if (proBlocked) throw new ProGateError();
         if (gateBlocked) throw new ProfileGateError();
         if (failure) throw new Error(failure);
         // No "done": the stream was cut. "Carousel created (0 images)" was false.
@@ -962,6 +1017,10 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         if (err instanceof DOMException && err.name === "AbortError") {
           update({ ...prog, running: false, error: "Cancelled by you" });
           toast("Carousel generation cancelled", "info");
+        } else if (isProGateError(err)) {
+          // Like the profile block below: the upgrade dialog is already up, and
+          // a red toast under it would read as "try again".
+          update({ ...prog, running: false, error: "Part of Content Pro" });
         } else if (isProfileGateError(err)) {
           // A profile block is not a fault to retry, so the dialog stands on its
           // own - a red toast under it would read as "try again", which can
@@ -1017,7 +1076,14 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
           signal: ac.signal,
         });
         if (!stratRes.ok || !stratRes.body) {
-          throw new Error("Strategy generation failed. Please try again.");
+          const body = await readRefusal(stratRes);
+          if (raiseProGate(body)) throw new ProGateError();
+          if (raiseProfileGate(body)) throw new ProfileGateError();
+          throw new Error(
+            typeof body?.error === "string" && body.error
+              ? body.error
+              : "Strategy generation failed. Please try again."
+          );
         }
 
         await consumeNdjson(stratRes, (ev) => {
@@ -1054,7 +1120,12 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
           signal: ac.signal,
         });
         if (!postsRes.ok || !postsRes.body) {
-          throw new Error("Posts generation failed");
+          const body = await readRefusal(postsRes);
+          if (raiseProGate(body)) throw new ProGateError();
+          if (raiseProfileGate(body)) throw new ProfileGateError();
+          throw new Error(
+            typeof body?.error === "string" && body.error ? body.error : "Posts generation failed"
+          );
         }
 
         await consumeNdjson(postsRes, (ev) => {
@@ -1100,6 +1171,14 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
           setError(null);
           setPostPipeline((p) => (p ? { ...p, running: false, error: "Cancelled by you" } : p));
           toast("Generation cancelled", "info");
+        } else if (isProGateError(err)) {
+          // Text generation is on both plans, so this is not expected - but a
+          // plan refusal from the server must still open the dialog, not a toast.
+          setError(null);
+          log("Paused - this is part of Content Pro.");
+          setPostPipeline((p) =>
+            p ? { ...p, running: false, error: "Part of Content Pro" } : p
+          );
         } else if (isProfileGateError(err)) {
           setError(null);
           log("Paused - your profile needs a few more details.");

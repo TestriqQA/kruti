@@ -4,9 +4,10 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useGeneration } from "@/components/GenerationProvider";
 import StrategyConfirmDialog from "@/components/StrategyConfirmDialog";
+import { usePlan } from "@/components/PlanProvider";
 import {
   Sparkles, FileText, TrendingUp, Clock, CheckCircle, AlertCircle, ArrowRight,
-  Loader2, BarChart3, Info, Lock, RefreshCw, XCircle, ListChecks, Calendar as CalIcon,
+  Loader2, BarChart3, Info, RefreshCw, XCircle, ListChecks, Calendar as CalIcon,
   Target, ChevronRight, X, Pencil,
 } from "lucide-react";
 import { cn, safeJsonParse } from "@/lib/utils";
@@ -40,7 +41,6 @@ interface Props {
   batchDates: string[];
   postsRemaining: number;
   postsLimit: number;
-  isTrialExpired: boolean;
   postsPerBatch: number;
   cycleResetDate: string | null;
   /** Profile fields still missing; non-empty means generation is blocked. */
@@ -65,7 +65,7 @@ const shortDate = (d: Date, timeZone?: string) =>
 
 export default function DashboardClient({
   user, recentPlan, stats, cardNotes, upcomingPosts, batchDates,
-  postsRemaining, postsLimit, isTrialExpired, postsPerBatch, cycleResetDate, profileGaps,
+  postsRemaining, postsLimit, postsPerBatch, cycleResetDate, profileGaps,
 }: Props) {
   // The run itself lives in GenerationProvider, above every page, so navigating
   // away doesn't kill it. This component only reads and controls it.
@@ -75,6 +75,8 @@ export default function DashboardClient({
   } = useGeneration();
 
   // Time-of-day would mismatch between the server and the first client render.
+  // Only for the wording of the drafts notice: images are a Content Pro feature.
+  const { isFree } = usePlan();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   // Dates below print in the browser's timezone. The server cannot know it, so
@@ -101,7 +103,7 @@ export default function DashboardClient({
   }
 
   // Not `< postsPerBatch`. The run now shortens the batch to whatever is
-  // left, so a trial with 2 posts to spare can still generate 2; refusing at
+  // left, so an account with 2 posts to spare can still generate 2; refusing at
   // anything under a full batch stranded the remainder and showed a count the
   // user could not spend.
   const limitReached = postsRemaining <= 0;
@@ -188,33 +190,24 @@ export default function DashboardClient({
         </div>
 
         <div className="flex flex-shrink-0 items-start">
-          {isTrialExpired ? (
-            <Link
-              href="/subscribe"
-              className="ring-focus flex h-12 items-center gap-2.5 btn-brand rounded-control px-6 text-[14.5px] font-semibold"
-            >
-              <Lock className="h-4 w-4" />
-              Subscribe to Generate
-            </Link>
-          ) : (
-            <button
-              onClick={onGenerateClick}
-              disabled={generating || limitReached}
-              className="ring-focus group flex h-12 items-center gap-2.5 btn-brand rounded-control px-6 text-[14.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none"
-            >
-              {generating ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )}
-              {limitReached
-                ? "Post Limit Reached"
-                : `Generate Next ${batch} Post${batch === 1 ? "" : "s"}`}
-              {!generating && !limitReached && (
-                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-              )}
-            </button>
-          )}
+          {/* The same button on both plans: the Free plan writes posts too. */}
+          <button
+            onClick={onGenerateClick}
+            disabled={generating || limitReached}
+            className="ring-focus group flex h-12 items-center gap-2.5 btn-brand rounded-control px-6 text-[14.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none"
+          >
+            {generating ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            {limitReached
+              ? "Post Limit Reached"
+              : `Generate Next ${batch} Post${batch === 1 ? "" : "s"}`}
+            {!generating && !limitReached && (
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            )}
+          </button>
 
         </div>
       </div>
@@ -264,7 +257,7 @@ export default function DashboardClient({
         <div className="flex items-start gap-3 rounded-control bg-brand-tint px-4 py-3">
           <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-brand" />
           <p className="flex-1 text-[13px] leading-relaxed text-text-2">
-            Posts arrive as drafts. Review each one, add an image, then mark it{" "}
+            Posts arrive as drafts. Review each one{isFree ? "" : ", add an image"}, then mark it{" "}
             <span className="font-semibold text-text">Ready to Publish</span> &mdash; anything marked
             ready publishes itself at its scheduled time.
           </p>

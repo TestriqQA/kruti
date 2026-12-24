@@ -7,7 +7,7 @@ import { cleanGeneratedTitle } from "@/lib/format";
 import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildVariantPostPrompt, VARIANT_STYLE_NAMES } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proFeatureMessage, proRequiredBody } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 
@@ -26,9 +26,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { allowed, reason } = await checkActiveSubscription(session.user.id);
+  // Content Pro feature: the Free plan is refused here, with the body the
+  // editor reads to open the upgrade dialog.
+  const { allowed, reason } = await checkProAccess(session.user.id, "Post variants");
   if (!allowed) {
-    return NextResponse.json({ error: reason, subscriptionRequired: true }, { status: 403 });
+    return NextResponse.json(proRequiredBody(reason ?? proFeatureMessage("Post variants")), { status: 403 });
   }
 
   // Content-quality gate. This route writes from buildProfileContext(), so a

@@ -21,7 +21,7 @@ export default function PrivacyPolicyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-kx-muted">
-          Last Updated: December 23, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 24, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -41,7 +41,7 @@ export default function PrivacyPolicyPage() {
         </p>
         <p>
           We are committed to protecting your privacy and handling your data transparently. This
-          policy applies to all users of the Service, including those on free trials and paid
+          policy applies to all users of the Service, including those on the Free plan and paid
           subscriptions.
         </p>
       </LegalSection>

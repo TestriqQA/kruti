@@ -366,9 +366,7 @@ export default function SupportClient({
   const closedCount = tickets.filter((t) => t.status === "closed").length;
 
   return (
-    // One attribute exempts this whole subtree from the paywall lock, so a user
-    // whose trial lapsed can still reach us. See components/SubscriptionLock.tsx.
-    <div data-allow-when-locked="">
+    <div>
       <div className="mb-6 pt-1">
         <h1 className="font-display text-[34px] font-bold leading-[1.1] tracking-[-0.03em] text-text">
           Help &amp; Support
@@ -460,11 +458,11 @@ export default function SupportClient({
               </div>
               <span
                 className={cn(
-                  "ml-auto flex-shrink-0 rounded-full px-2.5 py-1 text-xs capitalize",
+                  "ml-auto flex-shrink-0 rounded-full px-2.5 py-1 text-xs",
                   STATUS_STYLE.closed
                 )}
               >
-                {user.plan.replace("_", " ")}
+                {user.plan}
               </span>
             </div>
             <p className="-mt-2 text-xs text-text-3">

@@ -6,56 +6,66 @@ import {
   entitledSubscriptionWhere,
   isEntitledNow,
   type EntitlementFields,
+  type Plan,
 } from "@/lib/entitlement";
 
 // ── Lifetime Free Email Domains ──────────────────────────────────────────────
 // Users with LinkedIn accounts from these email domains get a permanent free
-// subscription. They are never charged and never see subscription/trial prompts.
+// Content Pro subscription. They are never charged and never see upgrade prompts.
 const LIFETIME_FREE_DOMAINS = ["testriq.com", "cinutedigital.com"];
 
-/**
- * Which accounts a background job may act on (see entitledUserFilter below).
- *
- * This has to agree with checkActiveSubscription() below, and for a long time
- * it did not. That function lets an admin through on its FIRST line, before it
- * looks at any subscription - and it never creates a subscription row for them
- * either. The cron jobs meanwhile filtered on the subscription alone. So an
- * admin whose row said "canceled" used the product exactly as normal - posts
- * generated, schedules armed, "Scheduled" badges everywhere - while every
- * background job skipped them in SQL, before any other check could report it.
- *
- * Nothing said so. runAutoPost logs the posts held back by the profile gate
- * and the posts retired by the 72-hour window, but an account filtered out
- * here reaches neither line: the logs show an idle cron and the user sees
- * posts sitting in "Scheduled" forever. It is the same gap in three jobs -
- * unpublished posts, unsent newsletters, and the one that bites days later and
- * looks unrelated: LinkedIn tokens that are never refreshed, which then breaks
- * publishing for real.
- *
- * Lifetime-free domains need no clause of their own - ensureLifetimeSubscription
- * gives them a real row with status "active", so the status test covers them.
- * Admins are the only accounts with no row to test.
- *
- * cancel_pending belongs here because cancelling keeps access until the period
- * ends, which is what the user paid for.
- */
-/** Written once so the filter, the test below and the screen cannot drift. */
-export const ENTITLED_STATUSES = ["active", "trialing", "cancel_pending"] as const;
+// ── The two plans ────────────────────────────────────────────────────────────
+//
+// FREE - every signed-in account that is not paid. It may generate post TEXT
+//   (FREE_POST_LIMIT per 30-day cycle, lib/post-quota.ts), edit that text,
+//   schedule it, and publish / auto-post it to LinkedIn. Nothing else.
+// PRO  - "Content Pro": a paid row inside its period (isEntitledNow), an admin,
+//   or a lifetime-free domain. Everything.
+//
+// There is no trial and nothing locks the app any more: a Free user is let in
+// everywhere, and each paid feature refuses them on its own (checkProAccess).
+// Two questions, two functions - do not merge them back into one:
+//   checkActiveSubscription() - "may this account use the app at all" (yes for
+//     Free and Pro), and makes sure the row that holds the post counter exists.
+//   checkProAccess()          - "may this account use a paid feature".
 
 // The rule itself lives in lib/entitlement.ts (no prisma import, so middleware
 // can share it). Re-exported here so callers keep one import.
 export { isEntitledNow, PERIOD_GRACE_MS } from "@/lib/entitlement";
+export type { Plan } from "@/lib/entitlement";
+
+/** What a paid feature answers a Free account. One sentence, shown as written. */
+export function proFeatureMessage(what = "This feature"): string {
+  return `${what} is part of Content Pro. Upgrade to Content Pro to use it.`;
+}
 
 /**
- * Which accounts a background job may act on, at `now`.
- *
- * A function, not a const, since the period-end and trial-end tests need the
- * current time. It used to be a status-only const, so an expired trial or a
- * one-time mobile order that ran out years ago still had posts published,
- * newsletters sent and tokens refreshed. Expired trials drop out here now -
- * that is intended: they could not generate, so they should not publish either.
+ * The body of a "paid feature" refusal, for a 403 JSON answer or an NDJSON
+ * error event. `subscriptionRequired` is the flag older clients (and the mobile
+ * app) already branch on; `proRequired` / `code` are what the web app reads to
+ * open the upgrade dialog instead of a red toast.
  */
-export function entitledUserFilter(now: Date = new Date()): Prisma.UserWhereInput {
+export function proRequiredBody(reason: string): {
+  error: string;
+  subscriptionRequired: true;
+  proRequired: true;
+  code: "PRO_REQUIRED";
+} {
+  return { error: reason, subscriptionRequired: true, proRequired: true, code: "PRO_REQUIRED" };
+}
+
+/**
+ * The paid accounts, as a filter for a background job that must only act for
+ * Content Pro (sending newsletters).
+ *
+ * Admins have no row to test (checkProAccess lets them through before it reads
+ * one), so they get a clause of their own. Lifetime-free domains need none -
+ * ensureLifetimeSubscription gives them a real row with status "active".
+ *
+ * Publishing and LinkedIn token refresh do NOT use this any more: Free
+ * accounts publish too, so those jobs select every account.
+ */
+export function proUserFilter(now: Date = new Date()): Prisma.UserWhereInput {
   return {
     OR: [
       { role: "admin" },
@@ -65,34 +75,29 @@ export function entitledUserFilter(now: Date = new Date()): Prisma.UserWhereInpu
 }
 
 /**
- * The same question as entitledUserFilter, asked about a user already loaded.
- *
- * The screen needs it to tell someone WHY a post is not going out, which was
- * the whole problem: the cron filtered the account away in SQL and nothing on
- * any screen could say so. It takes the whole subscription (not just status)
- * so the screen and the cron agree about an expired period too.
+ * The plan of a user already loaded. Pure - the caller passes the role, email
+ * and subscription it has, so this costs no query.
  */
-export function isEntitled(
+export function planOfUser(
   user: {
     role?: string | null;
+    email?: string | null;
     subscription?: EntitlementFields | null;
   },
   now: Date = new Date()
-): boolean {
-  if (user.role === "admin") return true;
-  return isEntitledNow(user.subscription, now);
+): Plan {
+  if (user.role === "admin" || isLifetimeFreeEmail(user.email)) return "pro";
+  return isEntitledNow(user.subscription, now) ? "pro" : "free";
 }
 
 /**
- * What a status screen should say about this user: the shown status and
- * whether the API will let them in.
+ * What a status screen should say about this user: the shown status, the plan,
+ * and whether they may use the app.
  *
- * displaySubscriptionStatus() / isEntitledNow() judge the ROW only, but
- * checkActiveSubscription() lets admins and lifetime-free domains through
- * before it reads any row. Without the same bypass here an admin with a
- * lapsed (or no) row got hasAccess:false and a "Plan expired - Renew" card
- * from the very routes whose gates were letting them in. Pure - the caller
- * passes role/email it already has, so no extra query.
+ * `hasAccess` is true for everyone now - the Free plan uses the app too, and
+ * the mobile app reads this field to decide whether to show its paywall. What
+ * a screen needs in order to hide a paid feature is `plan`.
+ * Pure - the caller passes role/email it already has, so no extra query.
  */
 export function subscriptionView(
   user: {
@@ -101,52 +106,19 @@ export function subscriptionView(
     subscription?: EntitlementFields | null;
   },
   now: Date = new Date()
-): { effectiveStatus: string; hasAccess: boolean } {
+): { effectiveStatus: string; hasAccess: boolean; plan: Plan } {
   if (user.role === "admin" || isLifetimeFreeEmail(user.email)) {
-    return { effectiveStatus: user.subscription?.status || "none", hasAccess: true };
+    return { effectiveStatus: user.subscription?.status || "none", hasAccess: true, plan: "pro" };
   }
   return {
     effectiveStatus: displaySubscriptionStatus(user.subscription, now),
-    hasAccess: isEntitledNow(user.subscription, now),
+    hasAccess: true,
+    plan: isEntitledNow(user.subscription, now) ? "pro" : "free",
   };
 }
 
-// ── One-time trial ───────────────────────────────────────────────────────────
-
-/**
- * May this user start the explicit 7-day trial (mobile activate-trial)?
- *
- * The rule used to be "trialEnd is null". But every paid activation clears
- * trialEnd (both verify routes, the webhook, ensureLifetimeSubscription), so
- * anyone who had ever paid looked trial-eligible again - and the route then
- * wrote status "trialing" over whatever was there, including a live paid row.
- *
- * With no schema change there is no "trial used" column, so eligibility is
- * read from every trace an earlier trial or payment leaves behind:
- *   - no row at all, or
- *   - status "none" AND no Razorpay reference ever stored AND no paid period
- *     AND no trial end.
- * Anything else has trialled, paid, or started a checkout, and is refused.
- */
-export function canActivateTrial(
-  sub: {
-    status: string;
-    razorpaySubscriptionId: string | null;
-    currentPeriodEnd: Date | null;
-    trialEnd: Date | null;
-  } | null | undefined
-): boolean {
-  if (!sub) return true;
-  return (
-    sub.status === "none" &&
-    !sub.razorpaySubscriptionId &&
-    !sub.currentPeriodEnd &&
-    !sub.trialEnd
-  );
-}
-
 // ── Watermark ────────────────────────────────────────────────────────────────
-// Appended to every post for trial users and lifetime-free-domain users.
+// Appended to every post of Free-plan users and lifetime-free-domain users.
 // Paid subscribers and admins do NOT get the watermark.
 // Lives in lib/post-text.ts (client-safe), re-exported for existing imports.
 export { WATERMARK_TEXT } from "@/lib/post-text";
@@ -165,19 +137,26 @@ export function isLifetimeFreeEmail(email: string | null | undefined): boolean {
  * Determine if a user's posts should include the Kruti.io watermark.
  *
  * Watermark applies to:
- *   - Trial users (status = "trialing")
+ *   - Free-plan users (anyone who is not paid right now)
  *   - Lifetime free domain users (@testriq.com, @cinutedigital.com)
  *
  * NO watermark for:
- *   - Paid subscribers (status = "active" via Razorpay)
+ *   - Paid subscribers (active / cancel_pending inside the period)
  *   - Admins (role = "admin")
+ *
+ * It used to key on the literal status "trialing", which is what the Free
+ * tier was called then. Pass currentPeriodEnd where the caller has it, so a
+ * paid row whose period ran out is judged the way every gate judges it; left
+ * out, a paid status counts as paid, which is what this did before.
  */
 export function shouldShowWatermark({
   subscriptionStatus,
+  currentPeriodEnd,
   email,
   role,
 }: {
   subscriptionStatus: string | null | undefined;
+  currentPeriodEnd?: Date | string | null;
   email: string | null | undefined;
   role: string | null | undefined;
 }): boolean {
@@ -187,11 +166,8 @@ export function shouldShowWatermark({
   // Lifetime free domain users always get watermark
   if (isLifetimeFreeEmail(email)) return true;
 
-  // Trial users get watermark
-  if (subscriptionStatus === "trialing") return true;
-
-  // Paid subscribers (active, cancel_pending) do NOT get watermark
-  return false;
+  // Paid subscribers do NOT get watermark; everyone else is on the Free plan.
+  return !isEntitledNow({ status: subscriptionStatus, currentPeriodEnd });
 }
 
 /**
@@ -227,7 +203,7 @@ export async function ensureLifetimeSubscription(userId: string): Promise<boolea
       currentPeriodEnd: new Date("2099-12-31T23:59:59Z"),
       trialEnd: null,
       trialRemindersSent: "",
-      // Upgrading a trial to lifetime is an activation: full allowance. The
+      // Moving a Free row to lifetime is an activation: full allowance. The
       // early return above means this runs on the transition, once, so it
       // cannot keep handing the counter back on every check.
       ...startOfCycle(),
@@ -239,27 +215,37 @@ export async function ensureLifetimeSubscription(userId: string): Promise<boolea
 }
 
 /**
- * Check if a user has an active subscription that allows content generation.
- * Returns allowed: false for expired trials, canceled, unpaid, or missing subscriptions.
+ * "May this account use the app" - asked by everything the Free plan includes:
+ * writing post text, editing and scheduling it, publishing it.
+ *
+ * The answer is yes for every account, Free or Pro. What this still does is
+ * make sure the subscription row exists, because the 30-day post counter lives
+ * on it (lib/generation/posts.ts and lib/post-allowance.ts refuse without one).
+ * A new row is written as status "free": no trial, no end date.
+ *
+ * `plan` comes back so a route that allows Free but must refuse part of a
+ * request (a media field on a post save) can tell without a second query.
+ * A paid feature asks checkProAccess() instead.
  */
 export async function checkActiveSubscription(userId: string): Promise<{
   allowed: boolean;
   reason?: string;
+  plan: Plan;
 }> {
-  // Super admins get lifetime access - bypass all subscription checks
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { role: true, email: true },
   });
+  // Super admins: Content Pro for life, and no row is ever created for them.
   if (user?.role === "admin") {
-    return { allowed: true };
+    return { allowed: true, plan: "pro" };
   }
 
-  // Lifetime free email domains - bypass all subscription checks
+  // Lifetime free email domains: Content Pro for life.
   if (isLifetimeFreeEmail(user?.email)) {
     // Ensure they have an active subscription record (auto-fix if somehow missing/expired)
     await ensureLifetimeSubscription(userId);
-    return { allowed: true };
+    return { allowed: true, plan: "pro" };
   }
 
   let sub = await prisma.subscription.findUnique({
@@ -267,148 +253,89 @@ export async function checkActiveSubscription(userId: string): Promise<{
   });
 
   if (!sub) {
-    const trialEnd = new Date();
-    trialEnd.setDate(trialEnd.getDate() + 7);
     try {
       sub = await prisma.subscription.create({
-        data: {
-          userId,
-          status: "trialing",
-          trialEnd,
-          currency: "INR",
-        },
+        data: { userId, status: "free", currency: "INR" },
       });
     } catch (err) {
-      console.error("Failed to auto-create trial subscription in check:", err);
-      return { allowed: false, reason: "No subscription found and failed to create one. Please try again or contact support." };
+      // Two requests racing to create it: the other one won, read its row.
+      sub = await prisma.subscription.findUnique({ where: { userId } });
+      if (!sub) {
+        console.error("Failed to create the Free plan subscription row in check:", err);
+        return {
+          allowed: false,
+          reason: "We could not set up your plan. Please try again or contact support.",
+          plan: "free",
+        };
+      }
     }
   }
 
-  // One rule with the crons and the dashboard - see lib/entitlement.ts. A
-  // trial with no end date still counts as running, as it always has here.
-  if (isEntitledNow(sub)) {
-    return { allowed: true };
-  }
-
-  if (sub.status === "trialing") {
-    return {
-      allowed: false,
-      reason: "Your free trial has ended. Subscribe to continue creating content.",
-    };
-  }
-
-  // Paid status, but the period (plus grace) is over. Only one-time mobile
-  // orders reach this in practice - recurring subscriptions change status on
-  // the webhook - so the message is about renewing, not about a failed charge.
-  if (sub.status === "active" || sub.status === "cancel_pending") {
-    return {
-      allowed: false,
-      reason: "Your subscription period has ended. Renew to continue creating content.",
-    };
-  }
-
-  return { allowed: false, reason: "Your subscription is not active. Please subscribe to continue." };
-}
-
-// ── Entitlement state ────────────────────────────────────────────────────────
-
-export interface SubscriptionState {
-  /** True when the user may use the app. */
-  entitled: boolean;
-  /** True when the dashboard should be locked behind the paywall. */
-  locked: boolean;
-  status: string;
-  trialEnd: Date | null;
-  /** Whole days left on the trial (ceil), or null when not trialing. */
-  daysLeft: number | null;
-  /** Trialing with under 24h left - the final-day nudge. */
-  isLastDay: boolean;
+  return { allowed: true, plan: isEntitledNow(sub) ? "pro" : "free" };
 }
 
 /**
- * The single source of truth for "can this user use the app right now".
+ * "May this account use a paid feature" - asked by everything the Free plan
+ * does NOT include: images of every kind, uploads, crop, AI rewrites, variants,
+ * repurposing, newsletters, analytics, duplicate, export.
  *
- * The dashboard layout, the paywall and the API guards all read this, so the
- * rule lives in ONE place instead of being re-implemented per surface (which is
- * how admins ended up seeing "trial expired" banners).
+ * Same lookups as checkActiveSubscription (it calls it, so the row is created
+ * here too), and one rule with it: Pro is an admin, a lifetime-free domain, or
+ * a paid row inside its period. `what` names the feature in the refusal, e.g.
+ * checkProAccess(id, "Image generation").
+ */
+export async function checkProAccess(
+  userId: string,
+  what?: string
+): Promise<{ allowed: boolean; reason?: string; plan: Plan }> {
+  const base = await checkActiveSubscription(userId);
+  if (!base.allowed) return base;
+  if (base.plan === "pro") return base;
+  return { allowed: false, reason: proFeatureMessage(what), plan: "free" };
+}
+
+// ── Plan state for the dashboard shell ───────────────────────────────────────
+
+export interface SubscriptionState {
+  /** Which plan the account is on right now. */
+  plan: Plan;
+  /** The status word on the row ("none" when there is no row). */
+  status: string;
+  /**
+   * True when the account is on Free because a renewal payment failed
+   * (past_due / unpaid). The shell shows a notice so they know why paid
+   * features stopped; nothing is locked.
+   */
+  paymentFailed: boolean;
+}
+
+/**
+ * What the dashboard shell needs to know about the account's plan.
  *
- * Mirrors checkActiveSubscription, including the admin and lifetime-domain
- * bypasses, and adds the trial countdown the UI needs.
+ * Same rule as checkActiveSubscription / checkProAccess, including the admin
+ * and lifetime-domain bypasses, so a screen never offers what the API will
+ * refuse. Nothing here locks the app: there is no trial to run out, and a
+ * lapsed or cancelled subscription simply reads as the Free plan.
+ * Read-only apart from the lifetime-domain auto-fix it always had.
  */
 export async function getSubscriptionState(userId: string): Promise<SubscriptionState> {
-  const base = {
-    entitled: true,
-    locked: false,
-    status: "active",
-    trialEnd: null as Date | null,
-    daysLeft: null as number | null,
-    isLastDay: false,
-  };
-
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { role: true, email: true },
   });
 
-  // Admins and lifetime-free domains are never gated.
-  if (user?.role === "admin") return base;
+  if (user?.role === "admin") return { plan: "pro", status: "active", paymentFailed: false };
   if (isLifetimeFreeEmail(user?.email)) {
     await ensureLifetimeSubscription(userId);
-    return base;
+    return { plan: "pro", status: "active", paymentFailed: false };
   }
 
   const sub = await prisma.subscription.findUnique({ where: { userId } });
-  if (!sub) {
-    // No record at all. This is an anomaly - the jwt callback creates a trial at
-    // sign-in - so do NOT paywall them: checkActiveSubscription creates the trial
-    // on the first real action. Locking here would strand a legitimate new user,
-    // and this read path deliberately has no side effects.
-    return { ...base, status: "none" };
-  }
+  if (!sub) return { plan: "free", status: "none", paymentFailed: false };
 
-  // Paid, or cancelled but still inside the paid period (plus grace). Past
-  // that it falls through to the locked answer at the bottom, status intact.
-  if ((sub.status === "active" || sub.status === "cancel_pending") && isEntitledNow(sub)) {
-    return { ...base, status: sub.status, trialEnd: sub.trialEnd };
-  }
-
-  if (sub.status === "trialing") {
-    // No end date = running, the same as checkActiveSubscription. This used to
-    // lock such a row while the API guards let it through.
-    if (!sub.trialEnd) {
-      return { ...base, status: "trialing", trialEnd: null };
-    }
-    const now = Date.now();
-    const endMs = sub.trialEnd.getTime();
-    const msLeft = endMs - now;
-    if (msLeft > 0) {
-      return {
-        entitled: true,
-        locked: false,
-        status: "trialing",
-        trialEnd: sub.trialEnd,
-        daysLeft: Math.ceil(msLeft / 86400000),
-        // Final-day nudge fires inside the last 24 hours.
-        isLastDay: msLeft <= 86400000,
-      };
-    }
-    // Trial ran out.
-    return {
-      entitled: false,
-      locked: true,
-      status: "trialing",
-      trialEnd: sub.trialEnd,
-      daysLeft: 0,
-      isLastDay: false,
-    };
-  }
-
-  // canceled | past_due | unpaid | expired paid period | unknown - not entitled.
   return {
-    ...base,
-    entitled: false,
-    locked: true,
+    plan: isEntitledNow(sub) ? "pro" : "free",
     status: sub.status,
-    trialEnd: sub.trialEnd,
+    paymentFailed: sub.status === "past_due" || sub.status === "unpaid",
   };
 }

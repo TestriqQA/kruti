@@ -14,8 +14,8 @@ import { SubscriptionCancelError } from "@/lib/billing";
  * all, and the privacy policy's deletion promise depended on someone emailing
  * support. A right that requires asking permission is not a right.
  *
- * Deliberately NOT subscription-gated: a lapsed trial cannot be a reason to hold
- * someone's personal data.
+ * Deliberately NOT plan-gated: the plan an account is on cannot be a reason to
+ * hold someone's personal data.
  *
  * Confirmation is required in the body rather than relying on the UI, because
  * this is irreversible and a stray DELETE must not destroy an account.

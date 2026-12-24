@@ -29,7 +29,7 @@ export const POSTS_PER_BATCH = 5;
  *
  * POSTS_PER_BATCH is the nominal size; a run shortens it to whatever allowance
  * is left. Any label that quotes a number has to quote THIS one - quoting the
- * nominal size offered a trial user with 2 posts to spare "Generate 5 Posts"
+ * nominal size offered a user with 2 posts to spare "Generate 5 Posts"
  * and then handed them 2.
  */
 export function nextBatchSize(postsRemaining: number): number {

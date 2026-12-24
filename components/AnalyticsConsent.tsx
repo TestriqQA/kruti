@@ -110,9 +110,6 @@ export function AnalyticsConsent() {
       role="dialog"
       aria-modal="false"
       aria-labelledby="cookie-consent-title"
-      // The expired-subscription paywall (SubscriptionLock) swallows clicks on
-      // the dashboard; consent must stay changeable there, so it is exempt.
-      data-allow-when-locked=""
       className="fixed inset-x-3 bottom-3 z-[60] mx-auto max-w-xl rounded-2xl border border-gray-200 bg-white p-4 shadow-xl sm:bottom-5 sm:p-5 dark:border-white/10 dark:bg-gray-900"
     >
       <h2 id="cookie-consent-title" className="text-sm font-semibold text-gray-900 dark:text-gray-100">
@@ -159,8 +156,6 @@ export function CookieSettingsButton({ className }: { className?: string }) {
       type="button"
       onClick={openCookieSettings}
       className={className}
-      // Must work behind the expired-subscription paywall too (SubscriptionLock).
-      data-allow-when-locked=""
     >
       Cookie settings
     </button>

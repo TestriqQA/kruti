@@ -20,7 +20,7 @@ export default function CookiePolicyPage() {
           Cookie Policy
         </h1>
         <p className="text-sm text-kx-muted">
-          Last Updated: December 23, 2026 &middot; Effective Date: March 10, 2026
+          Last Updated: December 24, 2026 &middot; Effective Date: March 10, 2026
         </p>
       </div>
 
@@ -164,10 +164,6 @@ export default function CookiePolicyPage() {
           <li>
             <strong>Analytics choice</strong> (<code className="rounded-md bg-kx-wash px-1.5 py-0.5 text-[13px] text-kx-ink">kruti-analytics-consent-v1</code>):
             whether you allowed or declined analytics cookies, so we do not ask on every visit.
-          </li>
-          <li>
-            <strong>Trial notice dismissal</strong>: a record that you dismissed the
-            trial-ending notice, so it is not shown again the same day.
           </li>
         </ul>
         <p>

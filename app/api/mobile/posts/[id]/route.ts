@@ -10,7 +10,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkActiveSubscription, proFeatureMessage, proRequiredBody } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { changesPublishedText, notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE, rewriteRefusal } from "@/lib/publish-lock";
 import { mediaLinksAllowed } from "@/lib/post-media";
@@ -39,8 +39,10 @@ export async function PATCH(
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  // Same entitlement gate as the website's PATCH /api/content/[id]. DELETE
-  // below stays ungated on purpose, like the web route (right to erasure).
+  // Same gate as the website's PATCH /api/content/[id]. It lets the Free plan
+  // through (saving text, status and schedule is free) and returns the plan,
+  // which the media check further down reads. DELETE below stays ungated on
+  // purpose, like the web route (right to erasure).
   const sub = await checkActiveSubscription(userId);
   if (!sub.allowed) {
     return NextResponse.json(
@@ -77,6 +79,25 @@ export async function PATCH(
   });
   if (!existing)
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // Images are a Content Pro feature. On the Free plan this save may not ADD
+  // or CHANGE the post's media: a new imageUrl (which is how an old image is
+  // restored from history) or a new imagePrompt. Removing media (null or
+  // empty) and sending the stored value back unchanged are both fine, so a
+  // Free account can still clear a legacy image and autosave is not refused.
+  // humanModeOverride is only a stored preference and stays accepted.
+  if (sub.plan === "free") {
+    const changesImage =
+      "imageUrl" in body && !!body.imageUrl && body.imageUrl !== existing.imageUrl;
+    const changesPrompt =
+      "imagePrompt" in body && !!body.imagePrompt && body.imagePrompt !== existing.imagePrompt;
+    if (changesImage || changesPrompt) {
+      return NextResponse.json(
+        proRequiredBody(proFeatureMessage("Adding or changing a post image")),
+        { status: 403 },
+      );
+    }
+  }
 
   // Same rule as the web route (lib/post-media.ts): a media link must be one of
   // this post's own stored files, or the server could be made to fetch any address.

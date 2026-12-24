@@ -21,8 +21,9 @@ export const maxDuration = 60;
  * this handler runs. The per-file cap stays under that ceiling; the 5 MB TOTAL
  * is enforced when the ticket is created, by reading the real blob sizes back.
  *
- * Deliberately no subscription check: a user whose trial lapsed is exactly the
- * user who needs to raise a ticket.
+ * Deliberately no plan check: support is open to the Free plan and Content
+ * Pro alike, and a user whose payment failed is exactly the user who needs to
+ * raise a ticket.
  */
 export async function POST(req: NextRequest) {
   try {

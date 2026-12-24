@@ -98,7 +98,7 @@ export default function Footer({
                 <Linkedin className="h-[18px] w-[18px]" aria-hidden="true" />
                 Start free with LinkedIn
               </SignInButton>
-              <p className="text-sm text-kx-muted">7 days free. No credit card needed.</p>
+              <p className="text-sm text-kx-muted">Free plan. No credit card needed.</p>
             </div>
           </div>
         )}

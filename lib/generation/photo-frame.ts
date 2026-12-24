@@ -3,7 +3,7 @@ import { describeImageSpec } from "@/lib/image-spec";
 import { getImageCategory } from "@/lib/image-categories";
 import { produceVerifiedImage, WEB_IMAGE_BUDGET_MS } from "@/lib/generation/image-pipeline";
 import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { isPostUpload, NotOurFileError, readFile, storageKey } from "@/lib/storage";
@@ -56,10 +56,14 @@ export async function runPhotoFrame(
   }
   send({ type: "preflight", key: "input", status: "done" });
 
-  const { allowed, reason } = await checkActiveSubscription(userId);
+  const { allowed, reason } = await checkProAccess(userId, "Photo framing");
   if (!allowed) {
+    // Content Pro feature: the Free plan is refused. `error` is left out of
+    // the event - on the stream the text travels as `message`, and a buffered
+    // caller gets it back as `error` from respondByAccept (403).
+    const { error: _error, ...proFlags } = proRequiredBody(reason ?? "");
     send({ type: "preflight", key: "subscription", status: "error", message: reason });
-    send({ type: "error", message: reason, subscriptionRequired: true });
+    send({ type: "error", message: reason, ...proFlags });
     return;
   }
   send({ type: "preflight", key: "subscription", status: "done" });

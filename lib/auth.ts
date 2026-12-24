@@ -30,8 +30,8 @@ export const authOptions: NextAuthOptions = {
     // Razorpay's website review needs a username + password. Empty unless both
     // REVIEW_LOGIN_* env vars are set - see lib/review-login.ts. The callbacks
     // below need nothing extra for it: signIn's LinkedIn work is provider-gated,
-    // and authorize() creates the expired Subscription row before jwt runs, so
-    // the 7-day auto-trial there never fires for the reviewer.
+    // and authorize() creates the Subscription row before jwt runs, so the
+    // Free-plan row created there is never written for the reviewer.
     ...reviewLoginProviders(),
   ],
   callbacks: {
@@ -128,24 +128,23 @@ export const authOptions: NextAuthOptions = {
             }
             // ── End lifetime free check ──
 
-            // Auto-create 7-day trial subscription if missing (normal users only)
+            // Auto-create the Free plan row if missing (normal users only).
+            // There is no trial: a new account starts on the Free plan, with
+            // no end date. The row is what holds the 30-day post counter.
             if (dbUser && !dbUser.subscription) {
-              const trialEnd = new Date();
-              trialEnd.setDate(trialEnd.getDate() + 7);
               try {
                 dbUser.subscription = await prisma.subscription.upsert({
                   where: { userId: uid },
                   create: {
                     userId: uid,
-                    status: "trialing",
-                    trialEnd,
+                    status: "free",
                     currency: "INR",
                   },
                   update: {},
                 });
-                console.log(`Created 7-day trial for user ${uid} in JWT callback`);
+                console.log(`Created Free plan row for user ${uid} in JWT callback`);
               } catch (err) {
-                console.error("Failed to upsert trial in JWT:", err);
+                console.error("Failed to upsert the Free plan row in JWT:", err);
               }
             }
 
@@ -154,8 +153,8 @@ export const authOptions: NextAuthOptions = {
             token.onboardingCompleted = dbUser?.onboardingCompleted ?? false;
             token.subscriptionStatus = dbUser?.subscription?.status ?? "none";
             token.trialEnd = dbUser?.subscription?.trialEnd?.toISOString() ?? null;
-            // Lets middleware apply the same period-end rule as the DB guards
-            // (lib/entitlement.ts) instead of trusting "active" forever.
+            // Lets a reader of the cookie apply the same period-end rule as the
+            // DB guards (lib/entitlement.ts) instead of trusting "active" forever.
             token.currentPeriodEnd = dbUser?.subscription?.currentPeriodEnd?.toISOString() ?? null;
           }
         } catch (err) {

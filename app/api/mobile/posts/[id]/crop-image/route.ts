@@ -15,6 +15,7 @@ import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { putFile, readLinkedFile } from "@/lib/storage";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 
 export const maxDuration = 60;
 
@@ -69,6 +70,12 @@ export async function POST(
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Cropping is a Content Pro feature, like every other image tool.
+  const sub = await checkProAccess(userId, "Image cropping");
+  if (!sub.allowed) {
+    return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
+  }
 
   const post = await prisma.post.findFirst({
     where: { id: params.id, plan: { userId } },

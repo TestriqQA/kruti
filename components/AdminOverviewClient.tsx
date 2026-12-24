@@ -9,7 +9,7 @@ interface Stats {
   totalUsers: number;
   newUsersThisWeek: number;
   activeSubs: number;
-  trialingSubs: number;
+  freeUsers: number;
   canceledSubs: number;
   totalPosts: number;
   postsByStatus: Record<string, number>;
@@ -40,7 +40,7 @@ export default function AdminOverviewClient({
   const statCards = [
     { label: "Total Users", value: stats.totalUsers, icon: Users, color: "text-blue-600", bg: "bg-blue-50" },
     { label: "Active Subs", value: stats.activeSubs, icon: CreditCard, color: "text-green-600", bg: "bg-green-50" },
-    { label: "Trials", value: stats.trialingSubs, icon: Clock, color: "text-amber-600", bg: "bg-amber-50" },
+    { label: "Free plan", value: stats.freeUsers, icon: Clock, color: "text-amber-600", bg: "bg-amber-50" },
     { label: "Total Posts", value: stats.totalPosts, icon: FileText, color: "text-indigo-600", bg: "bg-indigo-50" },
     { label: "Newsletters", value: stats.totalNewsletters, icon: Mail, color: "text-purple-600", bg: "bg-purple-50" },
     { label: "Content Plans", value: stats.totalPlans, icon: TrendingUp, color: "text-cyan-600", bg: "bg-cyan-50" },
