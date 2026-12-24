@@ -19,7 +19,10 @@ function imageContentType(bytes: Buffer): string {
 }
 
 // Versioned LinkedIn REST APIs (documents + posts) require this month header.
-const LINKEDIN_VERSION = "202601";
+// LinkedIn retires each version after about a year: 202610 ends on 15 Oct 2027
+// (202601, used before, ends on 15 Jan 2027). Once it is retired, carousels and
+// PDFs stop publishing. LINKEDIN_API_VERSION overrides it without a new build.
+const LINKEDIN_VERSION = process.env.LINKEDIN_API_VERSION || "202610";
 
 /**
  * Escape the Posts API "little text" reserved characters so literal post text can
