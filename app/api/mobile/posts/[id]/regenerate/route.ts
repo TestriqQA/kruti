@@ -16,6 +16,9 @@
  * `humanMode` is sticky: an explicit true/false is persisted as the post's
  * humanModeOverride, so a later call with no body reuses it. Omitted, it falls
  * back to the post's override, then the user's Settings default.
+ *
+ * 409 when the post is already on LinkedIn (alreadyPublished: true) or is being
+ * published right now (inFlight: true). Its text is not changed.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -29,6 +32,7 @@ import { formatPostBody } from "@/lib/format";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { PUBLISH_IN_FLIGHT_MESSAGE, rewritableNow, rewriteRefusal } from "@/lib/publish-lock";
 
 export async function POST(
   req: NextRequest,
@@ -81,11 +85,19 @@ export async function POST(
         postType: true,
         weekNumber: true,
         humanModeOverride: true,
+        status: true,
+        updatedAt: true,
+        postedToLinkedIn: true,
         plan: { select: { strategy: true } },
       },
     });
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    }
+
+    const refusal = rewriteRefusal(post);
+    if (refusal) {
+      return NextResponse.json(refusal, { status: 409 });
     }
 
     const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -154,13 +166,32 @@ export async function POST(
 
     // One write, not two: persisting the mode separately left a window where
     // the override had moved but the body had not.
-    const updated = await prisma.post.update({
-      where: { id: post.id },
-      data: {
-        body: formatPostBody(generated.body),
-        ...(requested !== null ? { humanModeOverride: requested } : {}),
-      },
-    });
+    // rewritableNow: a publish may have started while the model was writing.
+    const updated = await prisma.post
+      .update({
+        where: { id: post.id, ...rewritableNow() },
+        data: {
+          body: formatPostBody(generated.body),
+          ...(requested !== null ? { humanModeOverride: requested } : {}),
+        },
+      })
+      .catch((err: { code?: string }) => {
+        if (err?.code === "P2025") return null;
+        throw err;
+      });
+    if (!updated) {
+      const now = await prisma.post.findUnique({
+        where: { id: post.id },
+        select: { status: true, updatedAt: true, postedToLinkedIn: true },
+      });
+      if (!now) {
+        return NextResponse.json({ error: "Post not found" }, { status: 404 });
+      }
+      return NextResponse.json(
+        rewriteRefusal(now) ?? { error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true },
+        { status: 409 },
+      );
+    }
 
     return NextResponse.json(updated);
   } catch (err) {

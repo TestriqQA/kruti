@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { isStorableImageStyle } from "@/lib/image-categories";
-import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
+import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE, rewritableNow, rewriteRefusal } from "@/lib/publish-lock";
 import { armsInPast, PAST_TIME_MESSAGE, PUBLISHED_BY_HAND_MESSAGE } from "@/lib/post-schedule";
 import { mediaLinksAllowed } from "@/lib/post-media";
 import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage, parseStoredHashtags } from "@/lib/post-text";
@@ -79,6 +79,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  // The editor saving an AI rewrite (see /api/generate/post). Unlike a plain
+  // edit it is refused while the post is live or being published.
+  const isRewrite = body.rewrite === true;
+  const refusal = isRewrite ? rewriteRefusal(existing) : null;
+  if (refusal) return NextResponse.json(refusal, { status: 409 });
+
   if (!mediaLinksAllowed(body, existing)) {
     return NextResponse.json({ error: "That image or file link is not one of this post's files." }, { status: 400 });
   }
@@ -142,7 +148,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const write = (freeze: boolean) => prisma.post.update({
     where: {
       id: params.id,
-      ...(rearms ? notPublishingNow() : {}),
+      ...(isRewrite ? rewritableNow() : rearms ? notPublishingNow() : {}),
       ...(freeze ? { status: "publishing", updatedAt: existing.updatedAt } : {}),
     },
     data: {
@@ -177,7 +183,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     },
   });
   const heldByPublish = (err: { code?: string }) => {
-    if (rearms && err?.code === "P2025") return null; // held by a live publish
+    if ((rearms || isRewrite) && err?.code === "P2025") return null; // held by a live publish
     throw err;
   };
   const freeze = existing.status === "publishing";
