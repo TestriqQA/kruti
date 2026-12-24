@@ -6,6 +6,8 @@ import { AnalyticsConsent } from "@/components/AnalyticsConsent";
 import { cn } from "@/lib/utils";
 import { SITE_URL, OG_IMAGE_PATH, absoluteUrl } from "@/lib/site-url";
 
+// Font files come from lib/web-fonts, not from Google at build time. After
+// changing a font or weight here, see lib/web-fonts/google-fonts.cjs.
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 const display = Plus_Jakarta_Sans({
   subsets: ["latin"],

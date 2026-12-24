@@ -278,12 +278,17 @@ export default function PostEditorClient({
   const imageCategory = PREVIEW_TOOLS_ENABLED ? getImageCategory(post.imageStyle) : null;
   const imageStyleIsFallback = Boolean(imageCategory) && !isResolvableImageStyle(post.imageStyle);
   const [posting, setPosting] = useState(false);
+  // True for the whole publish: the save it makes first, then the post itself.
+  const [publishing, setPublishing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   // unknown: the request may or may not have reached LinkedIn (dropped
   // connection, a proxy error page). Shown as a warning, never as a failure:
   // "Failed" invites a retry, and a retry could post it twice.
   const [postResult, setPostResult] = useState<{ success: boolean; error?: string; unknown?: boolean } | null>(null);
+  // No rewrite during a publish, nor right after one: until the refresh marks
+  // the post as published, its text would still be replaced under a live post.
+  const rewriteLocked = publishing || postResult?.success === true;
   /**
    * Why the last save was refused, when it was.
    *
@@ -409,6 +414,7 @@ export default function PostEditorClient({
 
   /** Regenerates the post's text. True only when a new version arrived and is on screen. */
   async function handleRegenerate(): Promise<boolean> {
+    if (rewriteLocked) return false;
     setRegenerating(true);
     try {
       const res = await fetch("/api/generate/post", {
@@ -641,8 +647,23 @@ export default function PostEditorClient({
     setShowPublishChecklist(true);
   }
 
+  /**
+   * A publish and a rewrite never overlap. The publish sends the text stored on
+   * the server, and a rewrite replaces that text while it runs, so LinkedIn
+   * could receive words the user has not seen.
+   */
   async function handlePostToLinkedIn() {
     setShowPublishChecklist(false);
+    if (regenerating || publishing) return;
+    setPublishing(true);
+    try {
+      await publishPost();
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function publishPost() {
     // Save first, then post. A refused save stops here: publishing would send
     // the text as last saved, without what is on screen.
     if (!(await savePost(true))) return;
@@ -720,7 +741,7 @@ export default function PostEditorClient({
   /** Runs from the confirmation: switching the mode rewrites the whole post. */
   async function handleToggleHumanMode() {
     setShowModeConfirm(false);
-    if (isPublished || regenerating) return;
+    if (isPublished || regenerating || rewriteLocked) return;
     const next = !humanMode;
     setHumanMode(next);
     // Busy from here, not only once the rewrite starts: a second regenerate
@@ -1276,9 +1297,9 @@ export default function PostEditorClient({
         {!post.postedToLinkedIn ? (
           <button
             onClick={handlePublishClick}
-            disabled={posting || isTrialExpired}
+            disabled={posting || regenerating || isTrialExpired}
             className="btn-brand ring-focus flex h-9 items-center gap-2 rounded-control px-4 text-sm font-semibold disabled:cursor-not-allowed"
-            title={isTrialExpired ? "Subscribe to post to LinkedIn" : "Publish this post to LinkedIn now"}
+            title={isTrialExpired ? "Subscribe to post to LinkedIn" : regenerating ? "Wait for the new text before posting" : "Publish this post to LinkedIn now"}
           >
             {posting ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1514,7 +1535,7 @@ export default function PostEditorClient({
             <div className="flex items-center gap-3 flex-wrap">
               <button
                 onClick={handleRegenerate}
-                disabled={regenerating}
+                disabled={regenerating || rewriteLocked}
                 className="flex items-center gap-2 text-sm px-4 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
               >
                 {regenerating ? (
@@ -2098,11 +2119,11 @@ export default function PostEditorClient({
               </div>
               <button
                 onClick={() => setShowModeConfirm(true)}
-                disabled={isPublished || regenerating}
+                disabled={isPublished || regenerating || rewriteLocked}
                 className={cn(
                   "w-12 h-6 rounded-full transition-colors relative flex items-center",
                   humanModeBg,
-                  (isPublished || regenerating) && "opacity-50 cursor-not-allowed"
+                  (isPublished || regenerating || rewriteLocked) && "opacity-50 cursor-not-allowed"
                 )}
                 title="Toggle Human / AI mode (regenerates this post)"
               >
