@@ -9,6 +9,7 @@ import {
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { MAX_BULK_IMAGE_POSTS } from "@/lib/post-quota";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
 import { appendImageHistory } from "@/lib/image-history";
