@@ -100,7 +100,7 @@ export default function TermsOfUsePage() {
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong>Content Pro:</strong> &#8377;999/month for customers in India, or US$19/month
+            <strong>Content Pro:</strong> &#8377;1,299/month for customers in India, or US$19/month
             for international customers. It includes up to 30 AI-generated posts per 30-day
             cycle.
           </li>
@@ -125,6 +125,14 @@ export default function TermsOfUsePage() {
           <li>
             The price shown is the full amount charged at checkout. Any taxes that apply are
             included in it; nothing is added on top.
+          </li>
+          <li>
+            <strong>Prices may change.</strong> The prices above are the current prices. They
+            are not fixed for the life of your subscription, and we may increase or otherwise
+            change them in the future. A new price applies to new subscriptions from the day it
+            is shown on our pricing page. If the price of a subscription you already have is
+            going to change, we will tell you by email before the renewal it first applies to,
+            so that you can cancel beforehand if you do not agree.
           </li>
         </ul>
         <p>

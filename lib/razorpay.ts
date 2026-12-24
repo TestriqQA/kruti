@@ -48,7 +48,7 @@ export function getPlanId(currency: "INR" | "USD"): string {
 
 /** Price label used in the UI */
 export function priceLabel(currency: "INR" | "USD"): string {
-  return currency === "USD" ? "$19/month" : "\u20B9999/month";
+  return currency === "USD" ? "$19/month" : "\u20B91,299/month";
 }
 
 // ── Signature Verification ──────────────────────────────────────────────────────

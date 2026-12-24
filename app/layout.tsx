@@ -44,7 +44,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: "AI LinkedIn Post Generator & Scheduler - Free Plan | Kruti.io",
   description:
-    "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start on the Free plan, or go Pro at ₹999/month.",
+    "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start on the Free plan, or go Pro at ₹1,299/month.",
   alternates: {
     canonical: "/",
   },
@@ -53,7 +53,7 @@ export const metadata: Metadata = {
     siteName: "Kruti.io",
     title: "AI LinkedIn Post Generator & Scheduler - Free Plan | Kruti.io",
     description:
-      "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start on the Free plan, or go Pro at ₹999/month.",
+      "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start on the Free plan, or go Pro at ₹1,299/month.",
     url: "/",
     locale: "en_IN",
     // Absolute on purpose: a relative og:image resolved against the dev origin
@@ -67,7 +67,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "AI LinkedIn Post Generator & Scheduler - Free Plan | Kruti.io",
     description:
-      "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start on the Free plan, or go Pro at ₹999/month.",
+      "Personalized content strategy, AI-written LinkedIn posts with images and carousels, and automatic publishing. Start on the Free plan, or go Pro at ₹1,299/month.",
     images: [absoluteUrl(OG_IMAGE_PATH)],
   },
   verification: {

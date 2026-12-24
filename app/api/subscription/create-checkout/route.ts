@@ -3,8 +3,11 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { startOfCycle } from "@/lib/post-quota";
-import { checkCanStartWebCheckout } from "@/lib/billing";
+import { checkCanStartWebCheckout, ORDER_AMOUNTS } from "@/lib/billing";
 import { PAYMENTS_UNAVAILABLE_MESSAGE, paymentsBypassed, razorpayConfigured } from "@/lib/razorpay";
+
+/** Razorpay plan ids whose amount has been checked against the listed price. */
+const verifiedPlans = new Set<string>();
 
 
 export async function POST(req: NextRequest) {
@@ -117,6 +120,32 @@ export async function POST(req: NextRequest) {
 
     // Create Razorpay Subscription
     const planId = getPlanId(currency);
+
+    // The amount charged comes from the Razorpay plan, not from this code, and
+    // every page quotes the price in ORDER_AMOUNTS. If the two disagree (the
+    // price was changed here but the plan id still points at the old plan, or
+    // the other way round) the customer would be shown one amount and charged
+    // another. Refuse instead. Checked once per plan per process: a match is
+    // remembered, so later checkouts make no extra call. If Razorpay cannot be
+    // asked, checkout goes ahead as it always did.
+    if (!verifiedPlans.has(planId)) {
+      let planAmount: number | null = null;
+      try {
+        const plan = await razorpay.plans.fetch(planId);
+        planAmount = Number((plan as { item?: { amount?: number | string } })?.item?.amount);
+      } catch (err) {
+        console.error(`[Checkout] could not read plan ${planId} to check its amount:`, (err as Error).message);
+      }
+      if (planAmount !== null && Number.isFinite(planAmount)) {
+        if (planAmount !== ORDER_AMOUNTS[currency]) {
+          console.error(
+            `[Checkout] plan ${planId} charges ${planAmount} but the listed ${currency} price is ${ORDER_AMOUNTS[currency]} - checkout refused. Point RAZORPAY_PLAN_ID_${currency} at a plan with the listed price.`
+          );
+          return NextResponse.json({ error: PAYMENTS_UNAVAILABLE_MESSAGE }, { status: 503 });
+        }
+        verifiedPlans.add(planId);
+      }
+    }
     console.log(`[Checkout] Creating subscription with planId=${planId}, customerId=${customerId}, currency=${currency}`);
 
     // customer_id is NOT a valid input to subscriptions.create - Razorpay links the

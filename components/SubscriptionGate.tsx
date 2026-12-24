@@ -29,7 +29,7 @@ import { useToast } from "@/components/Toast";
 type Currency = "INR" | "USD";
 
 const PRICE: Record<Currency, { symbol: string; amount: number }> = {
-  INR: { symbol: "\u20B9", amount: 999 },
+  INR: { symbol: "\u20B9", amount: 1299 },
   USD: { symbol: "$", amount: 19 },
 };
 
@@ -159,7 +159,7 @@ export default function SubscriptionGate() {
         key: data.keyId,
         subscription_id: data.subscriptionId,
         name: "LinkedIn Content Platform",
-        description: `Content Pro - ${PRICE[currency].symbol}${PRICE[currency].amount}/month`,
+        description: `Content Pro - ${PRICE[currency].symbol}${PRICE[currency].amount.toLocaleString("en-IN")}/month`,
         handler: async (response: {
           razorpay_subscription_id: string;
           razorpay_payment_id: string;
@@ -317,7 +317,7 @@ export default function SubscriptionGate() {
               <div className="px-6 pb-4">
                 <div className="flex items-baseline gap-1">
                   <span className="text-4xl font-bold text-slate-900 dark:text-white">
-                    {price === 0 ? "Free" : `${PRICE[currency].symbol}${price}`}
+                    {price === 0 ? "Free" : `${PRICE[currency].symbol}${price.toLocaleString("en-IN")}`}
                   </span>
                   {price > 0 && <span className="text-slate-500 dark:text-slate-400">/month</span>}
                 </div>
@@ -378,7 +378,7 @@ export default function SubscriptionGate() {
                         Processing...
                       </>
                     ) : (
-                      `${plan.cta} - ${PRICE[currency].symbol}${price}/mo`
+                      `${plan.cta} - ${PRICE[currency].symbol}${price.toLocaleString("en-IN")}/mo`
                     )}
                   </button>
                 ) : (
@@ -410,6 +410,7 @@ export default function SubscriptionGate() {
       <div className="text-center mt-6 space-y-2">
         <p className="text-xs text-slate-400 dark:text-slate-500">
           Secure payment via Razorpay. Cancel anytime from your account settings.
+          {" "}This is the current price; it may change in the future.
         </p>
         <nav className="flex justify-center gap-3">
           <a href="/privacy" className="text-xs text-slate-400 dark:text-slate-500 hover:text-blue-700 dark:hover:text-blue-400 transition-colors">Privacy</a>

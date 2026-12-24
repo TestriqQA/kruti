@@ -185,7 +185,7 @@ function UpgradeDialogBody({ what, onClose }: { what: string | null; onClose: ()
             <div className="mt-3 flex items-baseline gap-1.5">
               <span className="font-display text-2xl font-bold text-text">
                 {PRICE[currency].symbol}
-                {PRICE[currency].amount}
+                {PRICE[currency].amount.toLocaleString("en-IN")}
               </span>
               <span className="text-sm text-text-2">/month</span>
             </div>
@@ -213,7 +213,7 @@ function UpgradeDialogBody({ what, onClose }: { what: string | null; onClose: ()
         </div>
 
         <p className="mt-3 text-center text-xs text-text-3">
-          Secure payment via Razorpay. Cancel anytime.
+          Secure payment via Razorpay. Cancel anytime. This is the current price; it may change in the future.
         </p>
       </div>
     </div>

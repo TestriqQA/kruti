@@ -255,7 +255,9 @@ export function Pricing({ onStart }: { onStart: () => void }) {
                     <PrimaryButton onClick={onStart} onDark>
                       Start on the Free plan
                     </PrimaryButton>
-                    <p className="text-[13px] text-kx-deep-muted">You are charged only when you subscribe.</p>
+                    <p className="text-[13px] text-kx-deep-muted">
+                      You are charged only when you subscribe. This is the current price; it may change in the future.
+                    </p>
                   </div>
                 </div>
               </div>

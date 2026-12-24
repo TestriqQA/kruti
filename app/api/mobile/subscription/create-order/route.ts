@@ -2,7 +2,7 @@
  * POST /api/mobile/subscription/create-order
  *
  * Creates a Razorpay ONE-TIME ORDER (not a recurring Subscription) for
- * ₹999 / $19. The user pays once. The verify route then activates the
+ * ₹1,299 / $19. The user pays once. The verify route then activates the
  * DB subscription for 1 month. After that month, the user must come
  * back and pay again manually — there is NO auto-charge. This matches
  * the product decision: "user khudse renew karega, auto cut nahi hai".
