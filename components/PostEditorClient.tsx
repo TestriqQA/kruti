@@ -323,7 +323,7 @@ export default function PostEditorClient({
     post.hashtags ? JSON.parse(post.hashtags) : []
   );
   // Version history - stores previous content before regeneration
-  const [previousVersion, setPreviousVersion] = useState<{ title: string; body: string; hashtags: string[] } | null>(null);
+  const [previousVersion, setPreviousVersion] = useState<{ title: string; body: string; hashtags: string[]; humanMode: boolean } | null>(null);
   // The text on screen right now. A regenerate takes many seconds, so what Undo
   // restores is read when the new text arrives, not when the request started.
   const latestTextRef = useRef({ title, body, hashtags });
@@ -546,7 +546,7 @@ export default function PostEditorClient({
       } finally {
         setSaving(false);
       }
-      setPreviousVersion({ ...latestTextRef.current });
+      setPreviousVersion({ ...latestTextRef.current, humanMode });
       markSaved(newText);
       if (newMode !== undefined) setHumanMode(newMode);
       setTitle(newText.title);
@@ -565,13 +565,52 @@ export default function PostEditorClient({
     }
   }
 
-  function handleUndoRegenerate() {
-    if (!previousVersion) return;
-    setTitle(previousVersion.title);
-    setBody(previousVersion.body);
-    setHashtags(previousVersion.hashtags);
+  /**
+   * Puts the previous version back, on screen and on the server: text, hashtags
+   * and writing mode together. Autosave sends no hashtags, so an Undo that only
+   * changed the screen left the old text stored with the new version's hashtags.
+   */
+  async function handleUndo() {
+    if (!previousVersion || saving || regenerating || rewriteLocked) return;
+    const prev = previousVersion;
+    const modeChanged = prev.humanMode !== humanMode;
+    setTitle(prev.title);
+    setBody(prev.body);
+    setHashtags(prev.hashtags);
+    setHumanMode(prev.humanMode);
     setPreviousVersion(null);
-    toast("Previous version restored - save to keep changes", "info");
+    try {
+      // An older save still on its way goes first, so it cannot land on top.
+      await flushAutoSave();
+      await manualSaveRef.current;
+      setSaving(true);
+      const request = fetch(`/api/content/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: prev.title,
+          body: prev.body,
+          hashtags: prev.hashtags,
+          ...(modeChanged && { humanModeOverride: prev.humanMode }),
+          rewrite: true,
+        }),
+      }).catch(() => null);
+      manualSaveRef.current = request;
+      const res = await request;
+      if (res?.ok) {
+        markSaved({ title: prev.title, body: prev.body });
+        toast("Previous version restored", "success");
+        router.refresh();
+      } else if (res?.status === 409) {
+        const refused = await res.json().catch(() => ({}));
+        toast(refused.error || "This post is being published, so its text was not changed.", "error");
+        router.refresh();
+      } else {
+        toast("Previous version restored - save to keep changes", "info");
+      }
+    } finally {
+      setSaving(false);
+    }
   }
 
   // Add a newly produced image set to the in-session gallery (server already
@@ -1664,8 +1703,9 @@ export default function PostEditorClient({
               </button>
               {previousVersion && (
                 <button
-                  onClick={handleUndoRegenerate}
-                  className="flex items-center gap-1.5 text-sm px-3 py-2 border border-warn/30 text-warn rounded-control hover:bg-warn-tint transition-colors"
+                  onClick={handleUndo}
+                  disabled={saving || regenerating || rewriteLocked}
+                  className="flex items-center gap-1.5 text-sm px-3 py-2 border border-warn/30 text-warn rounded-control hover:bg-warn-tint disabled:opacity-70 transition-colors"
                   title="Restore previous version"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -2407,7 +2447,7 @@ export default function PostEditorClient({
             </h3>
             <p className="text-sm text-text-2">
               This rewrites the hook, body and hashtags of this post in {humanMode ? "AI" : "Human"} Mode.
-              To get your current text back, click Undo and then Save before you leave this page.
+              To get your current text back, click Undo before you leave this page.
             </p>
             <div className="flex justify-end gap-2">
               <button
