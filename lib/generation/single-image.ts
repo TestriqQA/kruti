@@ -308,6 +308,7 @@ export async function runSingleImageGeneration(
         imageUrl,
         remaining: IMAGE_GEN_LIMIT_PER_POST - row.imageGenCount,
         limit: IMAGE_GEN_LIMIT_PER_POST,
+        ...(isAdmin && { unlimited: true }),
       });
       return;
     }

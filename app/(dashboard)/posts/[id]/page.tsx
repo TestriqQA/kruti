@@ -72,6 +72,7 @@ export default async function PostEditorPage({ params }: { params: { id: string 
       postTotal={siblings.length}
       profileComplete={profile.ready}
       entitled={entitled}
+      isAdmin={user?.role === "admin"}
     />
   );
 }

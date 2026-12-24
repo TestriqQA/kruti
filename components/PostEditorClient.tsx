@@ -106,6 +106,7 @@ export default function PostEditorClient({
   postTotal = 0,
   profileComplete = true,
   entitled = true,
+  isAdmin = false,
 }: {
   post: Post;
   postSignature: string | null;
@@ -124,6 +125,8 @@ export default function PostEditorClient({
    */
   profileComplete?: boolean;
   entitled?: boolean;
+  /** From the server: the client session arrives after the first render. */
+  isAdmin?: boolean;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -248,12 +251,12 @@ export default function PostEditorClient({
     initDate ? formatInTimeZone(initDate, userTimezone, "HH:mm") : "09:00"
   );
 
-  const { data: session } = useSession();
-  const isAdmin = session?.user?.role === "admin";
-  const IMAGE_GEN_LIMIT: number = isAdmin ? Infinity : 2;
-  const [imageGenRemaining, setImageGenRemaining] = useState(
-    isAdmin ? Infinity : Math.max(0, IMAGE_GEN_LIMIT - (post.imageGenCount || 0))
+  const IMAGE_GEN_LIMIT: number = 2;
+  const [generationsLeft, setGenerationsLeft] = useState(
+    Math.max(0, IMAGE_GEN_LIMIT - (post.imageGenCount || 0))
   );
+  // The server puts no limit on admins, so neither does this screen.
+  const imageGenRemaining = isAdmin ? Infinity : generationsLeft;
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   // Image generation runs in GenerationProvider, which sits above every page.
@@ -682,7 +685,7 @@ export default function PostEditorClient({
       setDocumentUrl(null);
       setDocumentName(null);
     }
-    setImageGenRemaining(lastSingleImage.remaining);
+    setGenerationsLeft(lastSingleImage.remaining);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastSingleImage, post.id]);
 
@@ -709,7 +712,7 @@ export default function PostEditorClient({
       setDocumentUrl(null);
       setDocumentName(null);
     }
-    if (lastCarousel.remaining !== null) setImageGenRemaining(lastCarousel.remaining);
+    if (lastCarousel.remaining !== null) setGenerationsLeft(lastCarousel.remaining);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastCarousel, post.id]);
 
