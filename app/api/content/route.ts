@@ -13,6 +13,16 @@ export async function GET(req: NextRequest) {
   const weekStart = searchParams.get("weekStart"); // ISO date string, e.g. "2026-03-09"
   const status = searchParams.get("status");
 
+  // Post text only, for the search box on the Posts page, which loads older
+  // posts without it.
+  if (searchParams.get("fields") === "text") {
+    const texts = await prisma.post.findMany({
+      where: { plan: { userId: session.user.id } },
+      select: { id: true, body: true },
+    });
+    return NextResponse.json(texts);
+  }
+
   const plans = await prisma.contentPlan.findMany({
     where: {
       userId: session.user.id,
