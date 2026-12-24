@@ -7,7 +7,7 @@ import { useToast } from "@/components/Toast";
 export type Currency = "INR" | "USD";
 
 export const PRICE: Record<Currency, { symbol: string; amount: number }> = {
-  INR: { symbol: "₹", amount: 999 },
+  INR: { symbol: "₹", amount: 1299 },
   USD: { symbol: "$", amount: 19 },
 };
 
@@ -90,7 +90,7 @@ export function useCheckout(defaultCurrency: Currency = "INR") {
         key: data.keyId,
         subscription_id: data.subscriptionId,
         name: "Kruti.io",
-        description: `Content Pro - ${PRICE[currency].symbol}${PRICE[currency].amount}/month`,
+        description: `Content Pro - ${PRICE[currency].symbol}${PRICE[currency].amount.toLocaleString("en-IN")}/month`,
         handler: async (response: {
           razorpay_subscription_id: string;
           razorpay_payment_id: string;

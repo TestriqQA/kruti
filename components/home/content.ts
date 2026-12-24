@@ -118,7 +118,7 @@ export const compareRows = [
 export const free = {
   name: "Free plan",
   price: "₹0",
-  period: "forever, no credit card needed",
+  period: "no credit card needed",
   features: [
     "Personalized content strategy based on your LinkedIn profile and inputs",
     "30 AI-written text posts every 30 days",
@@ -130,7 +130,7 @@ export const free = {
 
 export const pro = {
   name: "Content Pro",
-  priceIndia: "₹999",
+  priceIndia: "₹1,299",
   priceWorld: "$19",
   period: "/month",
   features: [
@@ -148,7 +148,7 @@ export const pro = {
 export const faqs = [
   {
     q: "Is Kruti free?",
-    a: "Kruti has a Free plan - no credit card needed. It gives you a personalized content strategy and 30 AI-written text posts every 30 days, with scheduling and automatic publishing to LinkedIn. Content Pro adds images, carousels, uploads, AI rewrites, post variants, analytics and newsletters for ₹999/month in India or $19/month for international customers.",
+    a: "Kruti has a Free plan - no credit card needed. It gives you a personalized content strategy and 30 AI-written text posts every 30 days, with scheduling and automatic publishing to LinkedIn. Content Pro adds images, carousels, uploads, AI rewrites, post variants, analytics and newsletters for ₹1,299/month in India or $19/month for international customers. These are the current prices and may change in the future.",
   },
   {
     q: "What does Kruti use to decide what I should post?",

@@ -820,7 +820,7 @@ export default function SettingsClient({ user }: { user: User | null }) {
                     "bg-bad-tint text-bad"
                   )}>
                     {subStatus === "active"
-                      ? `Active - ${sub.currency === "USD" ? "$19" : "\u20B9999"}/month`
+                      ? `Active - ${sub.currency === "USD" ? "$19" : "\u20B91,299"}/month`
                       : subStatus === "expired"
                       ? "Plan expired"
                       : STATUS_LABEL[sub.status] ?? sub.status}

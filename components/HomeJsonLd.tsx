@@ -73,7 +73,7 @@ const softwareApplication = {
     "AI tool that plans, writes, schedules and publishes LinkedIn posts, images and newsletter drafts.",
   publisher: { "@type": "Organization", name: "Kruti.io", legalName: COMPANY.name },
   // The Free plan plus the one paid plan, in both currencies the homepage shows
-  // (₹999 and $19, from hooks/useCheckout.ts PRICE). Keep in step with `free`
+  // (₹1,299 and $19, from hooks/useCheckout.ts PRICE). Keep in step with `free`
   // and `pro` in components/home/content.ts (rendered by Pricing() in
   // components/home/Closing.tsx).
   offers: [
@@ -88,7 +88,7 @@ const softwareApplication = {
     {
       "@type": "Offer",
       name: "Content Pro (India)",
-      price: "999",
+      price: "1299",
       priceCurrency: "INR",
       description:
         "Monthly subscription: up to 30 AI-generated posts every 30 days, content strategy, images and carousels, scheduling and automatic publishing, and newsletter drafts.",

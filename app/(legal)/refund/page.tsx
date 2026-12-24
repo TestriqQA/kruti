@@ -38,10 +38,14 @@ export default function RefundPolicyPage() {
             <strong>Free plan:</strong> &#8377;0 (<strong>no payment is taken</strong>)
           </li>
           <li>
-            <strong>Content Pro:</strong> &#8377;999 per month for customers in India, or US$19
+            <strong>Content Pro:</strong> &#8377;1,299 per month for customers in India, or US$19
             per month for international customers, billed monthly
           </li>
         </ul>
+        <p>
+          These are the current prices. They are not fixed for the life of a subscription and
+          may change in the future, as described in our Terms of Service.
+        </p>
         <p>
           Because no payment is taken on the Free plan, this policy applies only to
           Content Pro subscription payments. Please read it carefully before subscribing. By

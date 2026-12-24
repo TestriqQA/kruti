@@ -31,7 +31,7 @@ import { PERIOD_GRACE_MS, isEntitledNow, isPaidPeriodRunning } from "@/lib/entit
 
 /** What one month of Content Pro costs as a one-time order. */
 export const ORDER_AMOUNTS: Record<"INR" | "USD", number> = {
-  INR: 99900, // ₹999.00
+  INR: 129900, // ₹1,299.00
   USD: 1900, //  $19.00
 };
 
