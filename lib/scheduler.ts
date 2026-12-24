@@ -19,6 +19,7 @@ import { PROFILE_SELECT } from "@/lib/profile-guard";
 import { AUTO_POST_STALE_MS } from "@/lib/post-schedule";
 import { PUBLISH_LOCK_MS } from "@/lib/publish-lock";
 import { NEWSLETTER_STALE_MS } from "@/lib/newsletter-schedule";
+import { toZonedDayKey, utcToLocalTime } from "@/lib/timezone";
 // One rule for "may a job act for this account", shared with the request-time
 // check. Spelling the status list out in each job is what hid an admin's posts.
 import { entitledUserFilter } from "@/lib/subscription-check";
@@ -470,6 +471,9 @@ export async function runNewsletterSend(): Promise<{ sent: number; failed: numbe
 // Sends trial reminder emails at 3-day, 1-day, and 0-day milestones.
 // Runs every hour. Once a day, "ends tomorrow" could arrive an hour before the
 // end, and "ended" up to a day after access had stopped.
+const REMINDER_FROM_HOUR = 8;
+const REMINDER_TO_HOUR = 21;
+
 export async function runTrialReminders(): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
@@ -481,15 +485,31 @@ export async function runTrialReminders(): Promise<{ sent: number; failed: numbe
       // Only trials a reminder can still be due for: ending within three days,
       // or ended and not yet told so.
       trialEnd: { not: null, lte: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000) },
-      OR: [{ trialEnd: { gt: now } }, { NOT: { trialRemindersSent: { contains: "0d" } } }],
+      // (within three days, so an address that is always refused is not retried for good)
+      OR: [
+        { trialEnd: { gt: now } },
+        {
+          trialEnd: { gte: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000) },
+          NOT: { trialRemindersSent: { contains: "0d" } },
+        },
+      ],
     },
     include: {
-      user: { select: { email: true, name: true } },
+      user: { select: { email: true, name: true, timezone: true } },
     },
   });
 
   for (const sub of trialingSubs) {
     if (!sub.trialEnd || !sub.user.email) continue;
+
+    // Only by day, where the user is: the run is hourly and trials end at any hour.
+    const timezone = sub.user.timezone || "Asia/Kolkata";
+    const localHour = Number(utcToLocalTime(now, timezone, "H"));
+    if (localHour < REMINDER_FROM_HOUR || localHour >= REMINDER_TO_HOUR) continue;
+    // "Ends tomorrow", by the calendar. Counting 24 hours back from the end, with
+    // the night left out, could say it on the last day itself.
+    const endsTomorrow =
+      toZonedDayKey(sub.trialEnd, timezone) === toZonedDayKey(new Date(now.getTime() + 24 * 60 * 60 * 1000), timezone);
 
     const daysLeft = Math.ceil(
       (sub.trialEnd.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)
@@ -502,10 +522,10 @@ export async function runTrialReminders(): Promise<{ sent: number; failed: numbe
     if (daysLeft <= 0 && !alreadySent.includes("0d")) {
       reminderTag = "0d";
       daysRemaining = 0;
-    } else if (daysLeft === 1 && !alreadySent.includes("1d")) {
+    } else if (daysLeft > 0 && endsTomorrow && !alreadySent.includes("1d")) {
       reminderTag = "1d";
       daysRemaining = 1;
-    } else if (daysLeft <= 3 && daysLeft > 1 && !alreadySent.includes("3d")) {
+    } else if (daysLeft <= 3 && daysLeft > 1 && !endsTomorrow && !alreadySent.includes("3d")) {
       reminderTag = "3d";
       daysRemaining = 3;
     }

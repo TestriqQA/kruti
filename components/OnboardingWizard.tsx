@@ -380,17 +380,20 @@ export default function OnboardingWizard({ userId, user, isTopUp = false }: Onbo
   // restored into this wizard would silently drop the user's audience text and
   // leave them staring at an empty required field they thought they had filled.
   // Bumping the key discards those drafts instead.
-  const STORAGE_KEY = "kruti_onboarding_draft_v2";
+  //
+  // One draft per account: a second person signing in on this browser neither
+  // sees nor overwrites the first one's.
+  const SHARED_KEY = "kruti_onboarding_draft_v2"; // before drafts had an owner
+  const STORAGE_KEY = `${SHARED_KEY}:${userId}`;
   const [draftRestored, setDraftRestored] = useState(false);
 
   // Restore draft from localStorage on mount
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(SHARED_KEY);
+      localStorage.removeItem(SHARED_KEY);
       if (!saved) return;
       const draft = JSON.parse(saved);
-      // Someone else's, left after they signed out here. Replaced by the save below.
-      if (draft.owner && draft.owner !== userId) return;
       if (draft.step) setStep(draft.step);
       if (draft.headline) setHeadline(draft.headline);
       if (draft.industry) setIndustry(draft.industry);
@@ -410,7 +413,7 @@ export default function OnboardingWizard({ userId, user, isTopUp = false }: Onbo
     } catch {
       /* ignore corrupt localStorage */
     }
-  }, [userId]);
+  }, [STORAGE_KEY]);
 
   // Auto-save draft to localStorage whenever form changes
   const saveDraft = useCallback(() => {
@@ -418,7 +421,6 @@ export default function OnboardingWizard({ userId, user, isTopUp = false }: Onbo
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          owner: userId,
           step, headline, industry, summary, skills, positioning, tone,
           contentGoals, contentStyles,
           audienceWho, audiencePain, audienceOutcome, audienceText, audienceTouched,
@@ -428,7 +430,7 @@ export default function OnboardingWizard({ userId, user, isTopUp = false }: Onbo
       /* storage full - ignore */
     }
   }, [
-    userId, step, headline, industry, summary, skills, positioning, tone,
+    STORAGE_KEY, step, headline, industry, summary, skills, positioning, tone,
     contentGoals, contentStyles,
     audienceWho, audiencePain, audienceOutcome, audienceText, audienceTouched,
   ]);

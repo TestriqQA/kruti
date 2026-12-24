@@ -195,6 +195,7 @@ export async function runSingleImageGeneration(
   // Set once the image is on the post; until then the reservation is refunded.
   let saved = false;
   let refunded = false;
+  let paidDraw = false;
   /**
    * Give the reserved slot back - a run that saved nothing must not cost the
    * user one of the post's generations (degraded, failed, out of time,
@@ -236,7 +237,11 @@ export async function runSingleImageGeneration(
       author: { name: post.plan.user.name, headline: post.plan.user.headline },
       deadline,
       signal,
-      onStage: (e) => send({ ...base, ...e }),
+      onStage: (e) => {
+        // The model only reaches its check with a picture that was paid for.
+        if (e.status === "verifying" && e.renderer === "model") paidDraw = true;
+        send({ ...base, ...e });
+      },
     });
 
     // A degraded spec means the text model was unavailable, so it knows nothing
@@ -331,10 +336,10 @@ export async function runSingleImageGeneration(
       error: result.message,
     });
   } finally {
-    // A run that failed does not use up the five-minute limit either. A cancelled
-    // one does: it gets its generation back, so this limit is the only thing that
-    // stops paid draws from being started and cancelled in a loop.
-    if (!saved && !signal?.aborted) refundRateLimit(userId, "image-gen");
+    // A run that failed does not use up the five-minute limit either, unless it
+    // was cancelled or had already paid for a picture: both get their generation
+    // back, so this limit is the only thing that stops paid draws in a loop.
+    if (!saved && !signal?.aborted && !paidDraw) refundRateLimit(userId, "image-gen");
     await refundReservation();
   }
 }

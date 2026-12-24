@@ -43,7 +43,7 @@ import { useAutoSave } from "@/hooks/useAutoSave";
 import { useSession } from "next-auth/react";
 import { formatInTimeZone } from "date-fns-tz";
 import { fromZonedTime } from "date-fns-tz";
-import { assemblePostText, LINKEDIN_TEXT_LIMIT, WATERMARK_TEXT } from "@/lib/post-text";
+import { assemblePostText, LINKEDIN_TEXT_LIMIT, WATERMARK_TEXT, parseStoredHashtags } from "@/lib/post-text";
 import { parseImageHistory } from "@/lib/image-history";
 import { raiseProfileGate } from "@/lib/profile-gate";
 import {
@@ -323,7 +323,14 @@ export default function PostEditorClient({
     post.hashtags ? JSON.parse(post.hashtags) : []
   );
   // Version history - stores previous content before regeneration
-  const [previousVersion, setPreviousVersion] = useState<{ title: string; body: string; hashtags: string[]; humanMode: boolean } | null>(null);
+  // Newest last. More than one, because a variant applied after a regenerate must
+  // not cost the user the text they had before both.
+  const [undoStack, setUndoStack] = useState<{ title: string; body: string; hashtags: string[]; humanMode: boolean }[]>([]);
+  const previousVersion = undoStack[undoStack.length - 1] ?? null;
+  function keepForUndo() {
+    const current = { ...latestTextRef.current, humanMode };
+    setUndoStack((stack) => [...stack.slice(-4), current]);
+  }
   // The text on screen right now. A regenerate takes many seconds, so what Undo
   // restores is read when the new text arrives, not when the request started.
   const latestTextRef = useRef({ title, body, hashtags });
@@ -546,7 +553,7 @@ export default function PostEditorClient({
       } finally {
         setSaving(false);
       }
-      setPreviousVersion({ ...latestTextRef.current, humanMode });
+      keepForUndo();
       markSaved(newText);
       if (newMode !== undefined) setHumanMode(newMode);
       setTitle(newText.title);
@@ -569,21 +576,17 @@ export default function PostEditorClient({
    * Puts the previous version back, on screen and on the server: text, hashtags
    * and writing mode together. Autosave sends no hashtags, so an Undo that only
    * changed the screen left the old text stored with the new version's hashtags.
+   *
+   * The server goes first: if the post is being published, nothing changes here
+   * either, and the Undo is still there.
    */
   async function handleUndo() {
     if (!previousVersion || saving || regenerating || rewriteLocked) return;
     const prev = previousVersion;
-    const modeChanged = prev.humanMode !== humanMode;
-    setTitle(prev.title);
-    setBody(prev.body);
-    setHashtags(prev.hashtags);
-    setHumanMode(prev.humanMode);
-    setPreviousVersion(null);
+    setSaving(true);
     try {
-      // An older save still on its way goes first, so it cannot land on top.
+      // An autosave still on its way goes first, so it cannot land on top.
       await flushAutoSave();
-      await manualSaveRef.current;
-      setSaving(true);
       const request = fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -591,19 +594,26 @@ export default function PostEditorClient({
           title: prev.title,
           body: prev.body,
           hashtags: prev.hashtags,
-          ...(modeChanged && { humanModeOverride: prev.humanMode }),
+          ...(prev.humanMode !== humanMode && { humanModeOverride: prev.humanMode }),
           rewrite: true,
         }),
       }).catch(() => null);
       manualSaveRef.current = request;
       const res = await request;
-      if (res?.ok) {
-        markSaved({ title: prev.title, body: prev.body });
-        toast("Previous version restored", "success");
-        router.refresh();
-      } else if (res?.status === 409) {
+      if (res?.status === 409) {
         const refused = await res.json().catch(() => ({}));
         toast(refused.error || "This post is being published, so its text was not changed.", "error");
+        router.refresh();
+        return;
+      }
+      if (res?.ok) markSaved({ title: prev.title, body: prev.body });
+      setTitle(prev.title);
+      setBody(prev.body);
+      setHashtags(prev.hashtags);
+      setHumanMode(prev.humanMode);
+      setUndoStack((stack) => stack.slice(0, -1));
+      if (res?.ok) {
+        toast("Previous version restored", "success");
         router.refresh();
       } else {
         toast("Previous version restored - save to keep changes", "info");
@@ -1122,7 +1132,7 @@ export default function PostEditorClient({
   }
 
   function handleVariantSelect(variant: Variant) {
-    setPreviousVersion({ ...latestTextRef.current, humanMode });
+    keepForUndo();
     setTitle(variant.title);
     setBody(variant.body);
     setHashtags(variant.hashtags);
@@ -1179,7 +1189,24 @@ export default function PostEditorClient({
     body,
     customSignature: signature === (postSignature || "") ? null : signature,
     isPublished,
+    onAlreadyPublished: (message) => {
+      toast(message, "error");
+      router.refresh();
+    },
   });
+
+  // Published while this page was open, here or from somewhere else: show the
+  // text that went out, not an edit that came too late to be part of it.
+  const wasPublishedRef = useRef(isPublished);
+  useEffect(() => {
+    if (isPublished && !wasPublishedRef.current) {
+      setTitle(post.title);
+      setBody(post.body);
+      setHashtags(parseStoredHashtags(post.hashtags));
+      setSignature(post.customSignature !== null ? post.customSignature || "" : postSignature || "");
+    }
+    wasPublishedRef.current = isPublished;
+  }, [isPublished, post, postSignature]);
 
   const humanModeBg = shownMode ? "bg-brand" : "bg-edge";
 

@@ -99,13 +99,6 @@ const CONTENT_STYLES = [
 
 const DAYS_OF_WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-/**
- * Below-field note: the server's reason when a save was rejected, otherwise a
- * live count against the minimum the AI prompts need.
- *
- * Thresholds come from lib/profile-completeness.ts, the same module the profile
- * route validates with, so this can never promise a value the save will refuse.
- */
 /** Subscription states in the user's words. The rest are worded where they are shown. */
 const STATUS_LABEL: Record<string, string> = {
   cancel_pending: "Cancelled",
@@ -115,6 +108,13 @@ const STATUS_LABEL: Record<string, string> = {
   none: "No active plan",
 };
 
+/**
+ * Below-field note: the server's reason when a save was rejected, otherwise a
+ * live count against the minimum the AI prompts need.
+ *
+ * Thresholds come from lib/profile-completeness.ts, the same module the profile
+ * route validates with, so this can never promise a value the save will refuse.
+ */
 function FieldNote({
   error,
   count,

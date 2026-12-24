@@ -109,7 +109,9 @@ export default function AdminUsersClient({
         res = await fetch(`/api/admin/users/${userId}?mode=full`, { method: "DELETE" });
       }
       if (!res) return;
-      if (!res.ok) {
+      // Redirected: this browser is no longer signed in as an admin, and the
+      // answer is some other page's.
+      if (!res.ok || res.redirected) {
         // Not "nothing was changed": a full delete can stop part of the way.
         const data = await res.json().catch(() => ({}));
         toast(data.error || `The action did not finish (HTTP ${res.status}). Reload the page to check this user.`, "error");

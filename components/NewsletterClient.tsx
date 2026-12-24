@@ -40,6 +40,8 @@ interface Props {
   newsletters: Newsletter[];
   currentMonth: number;
   currentYear: number;
+  /** When the server read the list. */
+  loadedAt: string;
 }
 
 function statusBadge(status: string) {
@@ -50,7 +52,7 @@ function statusBadge(status: string) {
   return <span className="px-2 py-0.5 rounded-full text-xs bg-card-muted text-text-2 font-medium">Draft</span>;
 }
 
-export default function NewsletterClient({ newsletters: initial, currentMonth, currentYear }: Props) {
+export default function NewsletterClient({ newsletters: initial, currentMonth, currentYear, loadedAt }: Props) {
   const router = useRouter();
   const { data: sessionData } = useSession();
   const isTrialExpired = sessionData?.user?.subscriptionStatus === "trialing" &&
@@ -200,6 +202,7 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
             <NewsletterCard
               key={nl.id}
               newsletter={nl}
+              loadedAt={loadedAt}
               expanded={expandedId === nl.id}
               onToggle={() => setExpandedId(expandedId === nl.id ? null : nl.id)}
               onUpdate={updateNewsletter}
@@ -216,12 +219,14 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
 
 function NewsletterCard({
   newsletter,
+  loadedAt,
   expanded,
   onToggle,
   onUpdate,
   onDelete,
 }: {
   newsletter: Newsletter;
+  loadedAt: string;
   expanded: boolean;
   onToggle: () => void;
   onUpdate: (n: Newsletter) => void;
@@ -343,8 +348,9 @@ function NewsletterCard({
   }
 
   const isSent = newsletter.status === "sent";
-  // Reads the clock, so not in the hydration render.
-  const delay = hydrated ? newsletterDelay(newsletter) : null;
+  // As of when the list was read, not now: in a page left open, one that has gone
+  // out since would still read "scheduled" here and be called not sent.
+  const delay = newsletterDelay(newsletter, new Date(loadedAt));
 
   return (
     <>

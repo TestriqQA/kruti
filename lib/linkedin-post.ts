@@ -292,7 +292,9 @@ async function publishToLinkedIn(
     const failed = "The PDF could not be added, so nothing was posted to LinkedIn. Try again, or upload the PDF again.";
     let documentUrn: string | null;
     try {
-      documentUrn = await uploadDocumentToLinkedIn(accessToken, linkedinId, docUrl);
+      const pdf = await readStoredPdf(docUrl);
+      if (!pdf) return { ...mediaFailure(null, failed), notSent: true };
+      documentUrn = await uploadDocumentBufferToLinkedIn(accessToken, linkedinId, pdf);
     } catch (docErr) {
       console.error("Document upload to LinkedIn failed, nothing posted:", docErr);
       return mediaFailure(docErr, failed);
@@ -307,13 +309,12 @@ async function publishToLinkedIn(
     // versioned Documents + Posts APIs (ugcPosts cannot reference document URNs).
     const failed = "The carousel could not be added, so nothing was posted to LinkedIn. Try again, or create the carousel again.";
     // Every slide or none: a deck with a slide missing is not what was approved.
-    if (carousel.length !== slides) return mediaFailure(null, failed);
+    if (carousel.length !== slides) return { ...mediaFailure(null, failed), notSent: true };
     let documentUrn: string | null;
     try {
       const pdfBytes = await imagesToPdf(carousel);
-      documentUrn = pdfBytes
-        ? await uploadDocumentBufferToLinkedIn(accessToken, linkedinId, pdfBytes)
-        : null;
+      if (!pdfBytes) return { ...mediaFailure(null, failed), notSent: true };
+      documentUrn = await uploadDocumentBufferToLinkedIn(accessToken, linkedinId, pdfBytes);
     } catch (carErr) {
       console.error("Carousel PDF build/upload failed, nothing posted:", carErr);
       return mediaFailure(carErr, failed);
@@ -632,19 +633,13 @@ async function createDocumentPost(
   return { success: true, linkedinPostId: postId ?? undefined };
 }
 
-/** Fetch a PDF from a Blob URL and upload it as a LinkedIn document. */
-async function uploadDocumentToLinkedIn(
-  accessToken: string,
-  linkedinId: string,
-  documentUrl: string
-): Promise<string | null> {
-  let docBuffer: Buffer;
+/** The post's PDF from our storage, or null when it cannot be read. */
+async function readStoredPdf(documentUrl: string): Promise<Buffer | null> {
   try {
     // Only our own stored files: documentUrl is user-writable.
-    docBuffer = await readLinkedFile(documentUrl, MAX_DOCUMENT_BYTES);
+    return await readLinkedFile(documentUrl, MAX_DOCUMENT_BYTES);
   } catch (err) {
     console.error("Could not read the post PDF from storage:", documentUrl, (err as Error).message);
     return null;
   }
-  return uploadDocumentBufferToLinkedIn(accessToken, linkedinId, docBuffer);
 }
