@@ -174,10 +174,13 @@ export default function PostsClient({
   posts: initialPosts,
   recentPlan,
   postsRemaining,
+  initialStatus = "all",
 }: {
   posts: Post[];
   recentPlan: { strategy: string; weekStart: Date | string } | null;
   postsRemaining: number;
+  /** Status filter to start with, from /posts?status=... */
+  initialStatus?: string;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -209,7 +212,7 @@ export default function PostsClient({
   }, [lastImageBatch]);
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("all");
-  const [filterStatus, setFilterStatus] = useState("all");
+  const [filterStatus, setFilterStatus] = useState(initialStatus);
   // Rows drawn: never fewer than the posts that came with text, which is what
   // this page always showed, plus what "Show more" has added.
   const [extraRows, setExtraRows] = useState(0);
@@ -585,7 +588,7 @@ export default function PostsClient({
           }
           icon={CheckCircle}
           tone={attentionPosts.length > 0 ? "warn" : "ok"}
-          href="/posts"
+          href="/posts?status=ready"
         />
         <StatCard
           label="Published"
@@ -593,7 +596,7 @@ export default function PostsClient({
           note="live on LinkedIn"
           icon={Linkedin}
           tone="violet"
-          href="/posts"
+          href="/posts?status=published"
         />
         <StatCard
           label="Drafts"
@@ -601,7 +604,7 @@ export default function PostsClient({
           note={draftPosts.length > 0 ? "waiting for your review" : "nothing waiting"}
           icon={Clock}
           tone="warn"
-          href="/posts"
+          href="/posts?status=draft"
         />
       </div>
 
