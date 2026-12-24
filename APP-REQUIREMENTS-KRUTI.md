@@ -81,6 +81,6 @@ Ye form me nahi pucha gaya, par code se nikla hai:
 3. **Crons `vercel.json` me hai** — wo AWS pe apne aap nahi chalenge. EventBridge Scheduler → HTTP endpoints, aur routes pe auth add karna padega (abhi Vercel ka cron header bharosa hai).
 4. **Dockerfile banana padega**, aur `sharp` ke liye platform-matching binary chahiye (`--platform=linuxmusl` ya glibc image).
 5. **Timeout ≥ 60s chahiye.** Image generation naapa hua 33–43 sec. ALB ka default idle timeout 60s hai — badhana padega, warna carousel beech me kat jayega.
-6. **Build ke waqt internet chahiye** — `next/font` Google Fonts (`fonts.gstatic.com`) se Inter fetch karta hai. Is build me 2 baar wo request fail hui (fallback se build pass ho gaya), par closed network me ye problem banegi. Fonts self-host karna behtar hoga.
+6. **Fonts ke liye build ko internet nahi chahiye** — `next/font` ki files repo me hai (`lib/web-fonts`), Google Fonts se download nahi hoti.
 7. **Database abhi bhi Supabase pe rahega** jab tak aap RDS pe shift na karo. Achhi baat — Supabase bhi **AWS ap-south-1** pe hai, to app ko usi region me rakhoge to latency kam rahegi.
 8. **Prisma me migrations folder nahi hai** (`db push` workflow). Production pe schema change karne ka tareeka tay karna hoga.
