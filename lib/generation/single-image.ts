@@ -4,7 +4,7 @@ import { resolveImageCategory } from "@/lib/image-categories";
 import { produceVerifiedImage, WEB_IMAGE_BUDGET_MS } from "@/lib/generation/image-pipeline";
 import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
 import { checkActiveSubscription } from "@/lib/subscription-check";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
@@ -99,6 +99,7 @@ export async function runSingleImageGeneration(
 
   // Validate customPrompt to prevent prompt injection / resource exhaustion
   if (customPrompt && (typeof customPrompt !== "string" || customPrompt.length > 2000)) {
+    refundRateLimit(userId, "image-gen");
     const message = "Image prompt must be under 2000 characters";
     send({ type: "preflight", key: "input", status: "error", message });
     send({ type: "error", message, status: 400 });
@@ -116,6 +117,7 @@ export async function runSingleImageGeneration(
     include: { plan: { include: { user: true } } },
   });
   if (!post) {
+    refundRateLimit(userId, "image-gen");
     const message = "Post not found";
     send({ type: "preflight", key: "post", status: "error", message });
     send({ type: "error", message, status: 404 });
@@ -126,6 +128,7 @@ export async function runSingleImageGeneration(
   // Enforce per-post image generation limit (Admins have no limits)
   const isAdmin = post.plan.user.role === "admin";
   const sendLimitReached = () => {
+    refundRateLimit(userId, "image-gen");
     const message = `Image generation limit reached (${IMAGE_GEN_LIMIT_PER_POST} per post). You can still upload a custom image.`;
     send({ type: "preflight", key: "quota", status: "error", message });
     send({
@@ -327,6 +330,10 @@ export async function runSingleImageGeneration(
       error: result.message,
     });
   } finally {
+    // A run that failed does not use up the five-minute limit either. A cancelled
+    // one does: it gets its generation back, so this limit is the only thing that
+    // stops paid draws from being started and cancelled in a loop.
+    if (!saved && !signal?.aborted) refundRateLimit(userId, "image-gen");
     await refundReservation();
   }
 }
