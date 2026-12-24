@@ -18,6 +18,7 @@ import { PROFILE_SELECT } from "@/lib/profile-guard";
 // or a surface would promise a publish the cron has already given up on.
 import { AUTO_POST_STALE_MS } from "@/lib/post-schedule";
 import { PUBLISH_LOCK_MS } from "@/lib/publish-lock";
+import { NEWSLETTER_STALE_MS } from "@/lib/newsletter-schedule";
 // One rule for "may a job act for this account", shared with the request-time
 // check. Spelling the status list out in each job is what hid an admin's posts.
 import { entitledUserFilter } from "@/lib/subscription-check";
@@ -326,7 +327,7 @@ export async function runAutoPost(): Promise<{
 // newsletters were silently never sent). A failed send stays "scheduled" with
 // its past time, so the next run retries it. Newsletters more than 72 hours
 // overdue are left alone rather than surprising a reader days late.
-const NEWSLETTER_STALE_MS = 72 * 60 * 60 * 1000;
+// (NEWSLETTER_STALE_MS, in lib/newsletter-schedule.ts: the page uses it too.)
 // Slack between a schedule's scheduledAt and the write that saved it.
 const SCHEDULE_SAVE_MARGIN_MS = 5 * 1000;
 

@@ -12,6 +12,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import { useHydrated } from "@/hooks/useHydrated";
 import { StatCard, StatusBadge } from "@/components/dashboard/bits";
 import { raiseProfileGate } from "@/lib/profile-gate";
+import { newsletterDelay } from "@/lib/newsletter-schedule";
 import { useToast } from "@/components/Toast";
 import { useSession } from "next-auth/react";
 
@@ -328,6 +329,8 @@ function NewsletterCard({
   }
 
   const isSent = newsletter.status === "sent";
+  // Reads the clock, so not in the hydration render.
+  const delay = hydrated ? newsletterDelay(newsletter) : null;
 
   return (
     <>
@@ -359,6 +362,13 @@ function NewsletterCard({
                   </span>
                 )}
               </p>
+              {delay && (
+                <p className="mt-1 text-[12px] text-bad">
+                  {delay === "late"
+                    ? "This has not been sent yet. We will keep trying, or you can press Send Now."
+                    : "This could not be sent and we have stopped trying. Press Send Now or pick a new time."}
+                </p>
+              )}
             </div>
           </div>
 
