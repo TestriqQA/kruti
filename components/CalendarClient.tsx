@@ -235,7 +235,9 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
           </p>
         </div>
 
-        <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
+        {/* Allowed to shrink, so on a phone the controls wrap instead of running
+            off the right edge. */}
+        <div className="flex flex-wrap items-center gap-2">
           {rescheduling && (
             <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-brand">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
