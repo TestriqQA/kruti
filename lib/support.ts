@@ -14,6 +14,9 @@ import { formatInTimeZone } from "date-fns-tz";
  */
 export const SUPPORT_BLOB_PREFIX = "support/";
 
+/** Tickets a user's own list loads, on the website and in the app. */
+export const USER_TICKETS_LIMIT = 200;
+
 export const MAX_SCREENSHOTS = 5;
 
 /** Total budget across all screenshots on one ticket. */

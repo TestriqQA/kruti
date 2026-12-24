@@ -15,6 +15,7 @@ import {
   parseAttachments,
   replyCutoff,
   type TicketAttachment,
+  USER_TICKETS_LIMIT,
 } from "@/lib/support";
 
 export const maxDuration = 60;
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
     const tickets = await prisma.supportTicket.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: USER_TICKETS_LIMIT,
       select: {
         id: true,
         description: true,
