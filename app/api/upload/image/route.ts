@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { putFile } from "@/lib/storage";
 import { appendImageHistory } from "@/lib/image-history";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proFeatureMessage, proRequiredBody } from "@/lib/subscription-check";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import sharp from "sharp";
 
@@ -22,11 +22,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Same gates as every other paid action: a lapsed account cannot keep
-  // filling storage, and nobody can upload in a loop.
-  const sub = await checkActiveSubscription(session.user.id);
+  // Same gates as every other Content Pro feature: the Free plan cannot
+  // fill storage, and nobody can upload in a loop.
+  const sub = await checkProAccess(session.user.id, "Image upload");
   if (!sub.allowed) {
-    return NextResponse.json({ error: sub.reason, subscriptionRequired: true }, { status: 403 });
+    return NextResponse.json(proRequiredBody(sub.reason ?? proFeatureMessage("Image upload")), { status: 403 });
   }
   const rl = checkRateLimit(session.user.id, "upload", RATE_LIMITS.upload);
   if (!rl.allowed) {

@@ -40,12 +40,13 @@ import {
 } from "@/lib/image-categories";
 import LinkedInPostPreview from "@/components/LinkedInPostPreview";
 import { useAutoSave } from "@/hooks/useAutoSave";
-import { useSession } from "next-auth/react";
 import { formatInTimeZone } from "date-fns-tz";
 import { fromZonedTime } from "date-fns-tz";
 import { assemblePostText, LINKEDIN_TEXT_LIMIT, WATERMARK_TEXT, parseStoredHashtags } from "@/lib/post-text";
 import { parseImageHistory } from "@/lib/image-history";
 import { raiseProfileGate } from "@/lib/profile-gate";
+import { openUpgradeDialog, raiseProGate } from "@/lib/pro-gate";
+import { usePlan } from "@/components/PlanProvider";
 import {
   postScheduleKind,
   scheduleNote,
@@ -105,7 +106,6 @@ export default function PostEditorClient({
   postIndex = null,
   postTotal = 0,
   profileComplete = true,
-  entitled = true,
   isAdmin = false,
 }: {
   post: Post;
@@ -119,12 +119,11 @@ export default function PostEditorClient({
   postIndex?: number | null;
   postTotal?: number;
   /**
-   * The two conditions this screen cannot work out for itself, both of which
-   * decide whether auto-publish will ever touch the post. They default to true
-   * so a caller that does not pass them shows nothing rather than a false alarm.
+   * The one condition this screen cannot work out for itself, which decides
+   * whether auto-publish will ever touch the post. It defaults to true so a
+   * caller that does not pass it shows nothing rather than a false alarm.
    */
   profileComplete?: boolean;
-  entitled?: boolean;
   /** From the server: the client session arrives after the first render. */
   isAdmin?: boolean;
 }) {
@@ -176,9 +175,12 @@ export default function PostEditorClient({
       window.removeEventListener("resize", measure);
     };
   }, []);
-  const { data: sessionData } = useSession();
-  const isTrialExpired = sessionData?.user?.subscriptionStatus === "trialing" &&
-    sessionData?.user?.trialEnd != null && new Date(sessionData.user.trialEnd) < new Date();
+  // The account's plan, read from the database by the dashboard layout. On the
+  // Free plan the text, schedule and publish controls work as they do on
+  // Content Pro; the AI rewrite, variant, repurpose and media controls are
+  // replaced by a notice, and their handlers open the upgrade dialog. The
+  // server refuses each of those on its own, so this is presentation only.
+  const { isFree } = usePlan();
   const [title, setTitle] = useState(post.title);
   const [body, setBody] = useState(post.body);
   const [status, setStatus] = useState(post.status);
@@ -237,7 +239,7 @@ export default function PostEditorClient({
   // Everything auto-publish needs that this post does not have yet. Empty when
   // it is genuinely good to go, which is the only time the user should be left
   // to assume it is.
-  const blockers = unmetRequirements(post, { profileComplete, entitled });
+  const blockers = unmetRequirements(post, { profileComplete });
   // The stored failure, said in plain language, with LinkedIn's own words kept
   // behind a disclosure rather than shown to someone who cannot use them.
   const publishError = describePublishError(post.postError);
@@ -467,6 +469,10 @@ export default function PostEditorClient({
    * True only when a new version arrived and is on screen.
    */
   async function handleRegenerate(newMode?: boolean): Promise<boolean> {
+    if (isFree) {
+      openUpgradeDialog("AI rewrite");
+      return false;
+    }
     if (rewriteLocked) return false;
     editorOpenRef.current = true; // a click that led nowhere does not count as leaving
     setRegenerating(true);
@@ -480,8 +486,10 @@ export default function PostEditorClient({
       const updated = await res.json().catch(() => ({}));
       // Refused for an incomplete profile: the popup explains it.
       if (raiseProfileGate(updated)) return false;
+      // Refused for the Free plan: the upgrade dialog explains it.
+      if (raiseProGate(updated, "AI rewrite")) return false;
       if (!res.ok || !updated.title || !updated.body) {
-        // Rate limit, subscription, or the model failed: nothing changed, so
+        // Rate limit, or the model failed: nothing changed, so
         // there is no new version to undo back from.
         toast(updated.error || "Couldn't regenerate this post. Please try again.", "error");
         return false;
@@ -667,6 +675,10 @@ export default function PostEditorClient({
   // Reuse a previous generation (single image or full carousel). This is FREE -
   // no new generation is consumed - and it persists so the choice survives reload.
   async function restoreGeneration(group: string[]) {
+    if (isFree) {
+      openUpgradeDialog("Images and attachments");
+      return;
+    }
     const isCarousel = group.length > 1;
     setImageUrl(group[0]);
     setCarouselImages(isCarousel ? group : []);
@@ -687,7 +699,9 @@ export default function PostEditorClient({
       if (!res.ok) {
         // Nothing was saved: show the post as it really is.
         const data = await res.json().catch(() => ({}));
-        toast(data.error || "Couldn't save that selection", "error");
+        if (!raiseProGate(data, "Images and attachments")) {
+          toast(data.error || "Couldn't save that selection", "error");
+        }
         router.refresh();
         return;
       }
@@ -720,6 +734,10 @@ export default function PostEditorClient({
   }
 
   function handleGenerateImage() {
+    if (isFree) {
+      openUpgradeDialog("Image generation");
+      return;
+    }
     if (otherMediaRunBusy("image")) return;
     startSingleImageGeneration(post.id);
   }
@@ -749,6 +767,10 @@ export default function PostEditorClient({
   // Same arrangement as the image run: the provider owns the stream, the
   // progress modal and the toast, so none of it dies when this page unmounts.
   function handleGenerateCarousel() {
+    if (isFree) {
+      openUpgradeDialog("Image generation");
+      return;
+    }
     if (otherMediaRunBusy("carousel")) return;
     startCarouselGeneration(post.id);
   }
@@ -777,6 +799,10 @@ export default function PostEditorClient({
   // C2PA / Content-Credentials metadata so the LinkedIn "CR" AI-content tag is gone.
   // Cropping is free - it never consumes an image generation.
   async function handleCropImages() {
+    if (isFree) {
+      openUpgradeDialog("Images and attachments");
+      return;
+    }
     setCropping(true);
     try {
       const res = await fetch("/api/images/crop", {
@@ -786,6 +812,7 @@ export default function PostEditorClient({
       });
       const data = await res.json();
       if (!res.ok || data.error) {
+        if (raiseProGate(data, "Images and attachments")) return;
         toast(data.error || "Couldn't crop the image", "error");
         return;
       }
@@ -825,7 +852,9 @@ export default function PostEditorClient({
     return [
       { label: "Post body has content", passed: body.trim().length > 20 },
       { label: `Within LinkedIn's ${charLimit.toLocaleString("en-IN")} characters (${charCount.toLocaleString("en-IN")} now)`, passed: !overLimit },
-      { label: "Image attached", passed: !!imageUrl, optional: true },
+      // Not on the Free plan: images are part of Content Pro, so the line
+      // would only ask for something the account cannot add.
+      ...(isFree ? [] : [{ label: "Image attached", passed: !!imageUrl, optional: true }]),
       { label: "Hashtags added", passed: hashtags.length > 0, optional: true },
       { label: "Schedule date set", passed: !!scheduledDate, optional: true },
     ];
@@ -929,6 +958,10 @@ export default function PostEditorClient({
   /** Runs from the confirmation: switching the mode rewrites the whole post. */
   async function handleToggleHumanMode() {
     setShowModeConfirm(false);
+    if (isFree) {
+      openUpgradeDialog("AI rewrite");
+      return;
+    }
     if (isPublished || regenerating || rewriteLocked) return;
     // The mode is saved together with the new text, so a rewrite that fails or
     // is abandoned leaves both as they were.
@@ -939,6 +972,10 @@ export default function PostEditorClient({
   }
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    if (isFree) {
+      openUpgradeDialog("Image upload");
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -961,7 +998,7 @@ export default function PostEditorClient({
         setDocumentName(null);
         toast("Image uploaded", "success");
         router.refresh();
-      } else {
+      } else if (!raiseProGate(data, "Image upload")) {
         toast(data.error || "Upload failed", "error");
       }
     } catch {
@@ -980,6 +1017,10 @@ export default function PostEditorClient({
   const hasUploadedPhoto = (imageUrl ?? "").includes(uploadMark) || generations.some((g) => g.some((u) => u.includes(uploadMark)));
 
   async function handleFramePhoto() {
+    if (isFree) {
+      openUpgradeDialog("Image generation");
+      return;
+    }
     setFraming(true);
     try {
       const res = await fetch("/api/generate/photo-frame", {
@@ -997,7 +1038,7 @@ export default function PostEditorClient({
         setDocumentName(null);
         toast("Photo framed - click again for another design", "success");
         router.refresh();
-      } else if (!raiseProfileGate(data)) {
+      } else if (!raiseProfileGate(data) && !raiseProGate(data, "Image generation")) {
         toast(data.error || "Couldn't frame the photo", "error");
       }
     } catch {
@@ -1030,6 +1071,10 @@ export default function PostEditorClient({
   }
 
   async function handleUploadDocument(e: React.ChangeEvent<HTMLInputElement>) {
+    if (isFree) {
+      openUpgradeDialog("PDF upload");
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingDoc(true);
@@ -1048,7 +1093,7 @@ export default function PostEditorClient({
         setCarouselIndex(0);
         toast("PDF uploaded", "success");
         router.refresh();
-      } else {
+      } else if (!raiseProGate(data, "PDF upload")) {
         toast(data.error || "PDF upload failed", "error");
       }
     } catch {
@@ -1111,6 +1156,10 @@ export default function PostEditorClient({
   }
 
   async function handleGenerateVariants() {
+    if (isFree) {
+      openUpgradeDialog("Post variants");
+      return;
+    }
     setGeneratingVariants(true);
     setShowVariants(true);
     setVariants([]);
@@ -1121,7 +1170,7 @@ export default function PostEditorClient({
         body: JSON.stringify({ postId: post.id }),
       });
       const data = await res.json();
-      if (raiseProfileGate(data)) {
+      if (raiseProfileGate(data) || raiseProGate(data, "Post variants")) {
         setShowVariants(false);
         return;
       }
@@ -1149,6 +1198,10 @@ export default function PostEditorClient({
   }
 
   async function handleRepurpose() {
+    if (isFree) {
+      openUpgradeDialog("Repurposing");
+      return;
+    }
     setGeneratingRepurpose(true);
     setShowRepurpose(true);
     setRepurposeResults([]);
@@ -1159,7 +1212,7 @@ export default function PostEditorClient({
         body: JSON.stringify({ postId: post.id }),
       });
       const data = await res.json();
-      if (raiseProfileGate(data)) {
+      if (raiseProfileGate(data) || raiseProGate(data, "Repurposing")) {
         setShowRepurpose(false);
         return;
       }
@@ -1420,7 +1473,7 @@ export default function PostEditorClient({
           onClick={handleRepurpose}
           disabled={generatingRepurpose}
           className="ring-focus flex h-9 items-center gap-1.5 rounded-control border border-edge px-3 text-sm text-text-2 transition-colors hover:border-brand-edge hover:text-text disabled:opacity-70"
-          title="Rewrite this post for other platforms"
+          title={isFree ? "Repurposing is part of Content Pro" : "Rewrite this post for other platforms"}
         >
           {generatingRepurpose ? (
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -1428,6 +1481,11 @@ export default function PostEditorClient({
             <Repeat2 className="w-4 h-4" />
           )}
           Repurpose
+          {isFree && (
+            <span className="rounded-full bg-brand-tint px-1.5 py-0.5 text-[10px] font-semibold text-brand">
+              Pro
+            </span>
+          )}
         </button>
 
         {/* Mirrors the Post Details dropdown - same state, so both stay in sync. */}
@@ -1439,7 +1497,7 @@ export default function PostEditorClient({
             id="toolbar-status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            disabled={post.postedToLinkedIn || isTrialExpired}
+            disabled={post.postedToLinkedIn}
             className="select-field h-9 rounded-control border border-edge bg-card pl-3 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:cursor-not-allowed disabled:opacity-50"
             title={
               post.postedToLinkedIn
@@ -1496,9 +1554,9 @@ export default function PostEditorClient({
         {!post.postedToLinkedIn ? (
           <button
             onClick={handlePublishClick}
-            disabled={posting || regenerating || undoing || isTrialExpired}
+            disabled={posting || regenerating || undoing}
             className="btn-brand ring-focus flex h-9 items-center gap-2 rounded-control px-4 text-sm font-semibold disabled:cursor-not-allowed"
-            title={isTrialExpired ? "Subscribe to post to LinkedIn" : regenerating ? "Wait for the new text before posting" : "Publish this post to LinkedIn now"}
+            title={regenerating ? "Wait for the new text before posting" : "Publish this post to LinkedIn now"}
           >
             {posting ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1721,14 +1779,19 @@ export default function PostEditorClient({
 
           {/* Actions - hidden for published posts */}
           {!isPublished && (
-            isTrialExpired ? (
-              <div className="flex items-center gap-3 p-3 bg-card-muted rounded-control border border-edge">
+            isFree ? (
+              <div className="flex flex-wrap items-center gap-3 p-3 bg-card-muted rounded-control border border-edge">
                 <AlertCircle className="w-4 h-4 text-text-3 flex-shrink-0" />
-                <p className="text-sm text-text-2">
-                  Your trial has ended.{" "}
-                  <a href="/subscribe" className="text-brand font-semibold hover:underline">Subscribe</a>
-                  {" "}to regenerate posts, generate images, and create variants.
+                <p className="min-w-0 flex-1 text-sm text-text-2">
+                  AI rewrites, variants and images are part of Content Pro.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => openUpgradeDialog()}
+                  className="ring-focus flex-shrink-0 rounded-control border border-brand-edge bg-brand-tint px-3 py-1.5 text-sm font-semibold text-brand transition-colors hover:bg-brand/15"
+                >
+                  See Content Pro
+                </button>
               </div>
             ) : (
             <div className="flex items-center gap-3 flex-wrap">
@@ -1923,7 +1986,7 @@ export default function PostEditorClient({
                     <ZoomIn className="w-6 h-6 text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow-lift-lg" />
                   </div>
                 </div>
-              ) : (
+              ) : isFree ? null : (
                 <div
                   className={cn(
                     "aspect-square rounded-control bg-card-muted border-2 border-dashed border-edge flex flex-col items-center justify-center transition-colors",
@@ -1954,8 +2017,33 @@ export default function PostEditorClient({
                 </div>
               )}
 
+              {/* Free plan: no dropzone and none of the controls below. Media
+                  already on the post keeps its preview and its Remove control
+                  above; this notice sits under it, or stands in for the body
+                  when the post has none. */}
+              {isFree && (
+                <div
+                  className={cn(
+                    "flex flex-col items-start gap-2.5 p-3 bg-card-muted rounded-control border border-edge",
+                    (documentUrl || carouselImages.length > 0 || imageUrl) && "mt-3"
+                  )}
+                >
+                  <p className="flex items-start gap-2 text-sm text-text-2">
+                    <AlertCircle className="mt-0.5 w-4 h-4 text-text-3 flex-shrink-0" />
+                    <span>Images, carousels and PDF attachments are part of Content Pro.</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openUpgradeDialog("Images and attachments")}
+                    className="ring-focus flex-shrink-0 rounded-control border border-brand-edge bg-brand-tint px-3 py-1.5 text-sm font-semibold text-brand transition-colors hover:bg-brand/15"
+                  >
+                    See Content Pro
+                  </button>
+                </div>
+              )}
+
               {/* Previously generated images - reuse any past result for free */}
-              {!isPublished && generations.length > 0 && (
+              {!isFree && !isPublished && generations.length > 0 && (
                 <div className="mt-3">
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-text-3 mb-1.5">
                     Previously generated &middot; tap to reuse (free)
@@ -1997,8 +2085,9 @@ export default function PostEditorClient({
                 </div>
               )}
 
-              {/* Upload / Replace buttons - hidden for published posts */}
-              {!isPublished && (
+              {/* Upload / Replace buttons - hidden for published posts, and on
+                  the Free plan (Content Pro features) */}
+              {!isFree && !isPublished && (
                 <>
                   <div className="mt-3 flex gap-2">
                     <input
@@ -2203,7 +2292,7 @@ export default function PostEditorClient({
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
                 className="select-field w-full pl-3 pr-10 py-2 text-sm border border-edge rounded-control focus:outline-none focus:ring-2 focus:ring-brand/25 bg-card"
-                disabled={post.postedToLinkedIn || isTrialExpired}
+                disabled={post.postedToLinkedIn}
               >
                 <option value="draft">Draft</option>
                 <option value="ready">Ready (auto-post)</option>
@@ -2306,7 +2395,10 @@ export default function PostEditorClient({
             )}
           </div>
 
-          {/* Content mode toggle: Human (default) ↔ AI */}
+          {/* Content mode toggle: Human (default) ↔ AI. Not on the Free plan:
+              all it does is start an AI rewrite, which is part of Content Pro.
+              The stored mode is still sent with every save. */}
+          {!isFree && (
           <div className="card p-4">
             <div className="flex items-center justify-between">
               <div>
@@ -2341,6 +2433,7 @@ export default function PostEditorClient({
                 : "Toggling regenerates this post in the selected mode."}
             </p>
           </div>
+          )}
         </div>
       </div>
 
@@ -2378,6 +2471,8 @@ export default function PostEditorClient({
               <ExternalLink className="w-4 h-4" />
               Open in New Tab
             </a>
+            {/* Not on the Free plan: image upload is part of Content Pro. */}
+            {!isFree && (
             <button
               onClick={() => {
                 fileInputRef.current?.click();
@@ -2388,6 +2483,7 @@ export default function PostEditorClient({
               <Upload className="w-4 h-4" />
               Upload New
             </button>
+            )}
           </div>
         </div>
       )}

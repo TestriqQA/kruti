@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import AdminOverviewClient from "@/components/AdminOverviewClient";
+import { proUserFilter } from "@/lib/subscription-check";
 
 export default async function AdminOverviewPage() {
   const now = new Date();
@@ -15,6 +16,7 @@ export default async function AdminOverviewPage() {
     totalNewsletters,
     totalPlans,
     recentSignups,
+    proUsers,
   ] = await Promise.all([
     prisma.user.count(),
     prisma.user.count({ where: { createdAt: { gte: sevenDaysAgo } } }),
@@ -29,6 +31,9 @@ export default async function AdminOverviewPage() {
       take: 5,
       select: { id: true, name: true, email: true, image: true, role: true, createdAt: true },
     }),
+    // Accounts on Content Pro right now: a paid row inside its period (the
+    // rule every gate uses) or an admin. One count; everyone else is Free.
+    prisma.user.count({ where: proUserFilter(now) }),
   ]);
 
   const subStatusMap: Record<string, number> = {};
@@ -47,7 +52,8 @@ export default async function AdminOverviewPage() {
         totalUsers,
         newUsersThisWeek,
         activeSubs: subStatusMap["active"] ?? 0,
-        trialingSubs: subStatusMap["trialing"] ?? 0,
+        // Every account that is not on Content Pro now, with or without a row.
+        freeUsers: totalUsers - proUsers,
         canceledSubs: subStatusMap["canceled"] ?? 0,
         totalPosts,
         postsByStatus: postStatusMap,

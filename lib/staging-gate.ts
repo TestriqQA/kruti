@@ -42,12 +42,12 @@ const PRODUCTION_HOSTS = new Set(["kruti.io", "www.kruti.io"]);
  * Vercel Cron is the same one-header problem, and it was missed. The platform
  * calls these routes itself with `Authorization: Bearer ${CRON_SECRET}` and
  * there is no setting anywhere that makes it send Basic instead, so every one
- * of the seven crons answered 401 at the middleware and the route never ran:
+ * of the crons answered 401 at the middleware and the route never ran:
  *
  *   GET /api/cron/auto-post   401   vercel-cron/1.0   Middleware: 401   36ms
  *
  * Nothing scheduled happened on a locked deployment - posts did not publish at
- * their time, newsletters did not send, trial reminders did not go out, and
+ * their time, newsletters did not send, profile alert emails did not go out, and
  * LinkedIn tokens stopped being refreshed, which then breaks publishing for
  * real and long after anyone would connect it to a password prompt. The
  * failure is also invisible: a 401 at the middleware writes no function log,

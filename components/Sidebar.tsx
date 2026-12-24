@@ -23,17 +23,19 @@ import {
 import { cn } from "@/lib/utils";
 import ProfileCompletionRing from "@/components/ProfileCompletionRing";
 import { useTheme } from "@/components/ThemeProvider";
+import { usePlan } from "@/components/PlanProvider";
+import { openUpgradeDialog } from "@/lib/pro-gate";
 
 const navItems = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/calendar", label: "Content Calendar", icon: Calendar },
   { href: "/posts", label: "Posts", icon: FileText },
-  { href: "/analytics", label: "Analytics", icon: BarChart3 },
-  { href: "/newsletter", label: "Newsletter", icon: Mail },
+  // pro: a Content Pro page. A Free account still opens it (the page explains
+  // the plan), so the link is only tagged, never disabled.
+  { href: "/analytics", label: "Analytics", icon: BarChart3, pro: true },
+  { href: "/newsletter", label: "Newsletter", icon: Mail, pro: true },
   { href: "/settings", label: "Settings", icon: Settings },
-  // allowWhenLocked: a user whose trial ended is exactly the user who needs to
-  // raise a ticket, so this link must survive the paywall lock.
-  { href: "/support", label: "Help & Support", icon: LifeBuoy, allowWhenLocked: true },
+  { href: "/support", label: "Help & Support", icon: LifeBuoy },
 ];
 
 interface SidebarProps {
@@ -52,6 +54,9 @@ interface SidebarProps {
 export default function Sidebar({ user, supportUnread = 0, profileCompletion = 100 }: SidebarProps) {
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
+  // From the dashboard layout's PlanProvider. Everything plan-related below is
+  // drawn for a Free account only; on Content Pro the sidebar is unchanged.
+  const { isFree } = usePlan();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   // Below lg the sidebar is a drawer behind a menu button in a top bar; a
@@ -159,7 +164,6 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
             <Link
               key={item.href}
               href={item.href}
-              {...(item.allowWhenLocked ? { "data-allow-when-locked": "" } : {})}
               className={cn(
                 "ring-focus relative flex h-10 items-center gap-3 rounded-control px-3 text-[13.5px] font-medium transition-colors",
                 active
@@ -175,6 +179,11 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
               )}
               <item.icon className="h-[17px] w-[17px] flex-shrink-0" />
               {item.label}
+              {isFree && item.pro && (
+                <span className="ml-auto rounded-full bg-brand-tint px-1.5 py-0.5 text-[10px] font-bold text-brand">
+                  Pro
+                </span>
+              )}
               {item.href === "/support" && supportUnread > 0 && (
                 <span className="nums ml-auto min-w-[18px] rounded-full bg-brand px-1.5 py-0.5 text-center text-[10px] font-bold text-white">
                   {supportUnread}
@@ -204,6 +213,27 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
         )}
       </nav>
 
+      {/* Free plan only: which plan this is, and the way to Content Pro. */}
+      {isFree && (
+        <div className="flex-shrink-0 border-t border-edge-soft px-3 py-2.5">
+          <div className="rounded-control bg-card-muted px-3 py-2.5">
+            <p className="text-[12.5px] font-semibold text-text">Free plan</p>
+            <button
+              type="button"
+              onClick={() => {
+                // Close the phone drawer first: left open under the dialog, one
+                // Escape would close both and leave page scrolling locked.
+                setDrawerOpen(false);
+                openUpgradeDialog();
+              }}
+              className="ring-focus mt-2 flex h-9 w-full items-center justify-center rounded-control bg-brand px-3 text-[13px] font-semibold text-white transition-colors hover:bg-brand-hover"
+            >
+              Upgrade to Content Pro
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bottom section: Dark mode + Sign out */}
       <div className="flex-shrink-0 space-y-1 border-t border-edge-soft px-3 py-2.5">
         <button
@@ -213,10 +243,7 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
           {theme === "dark" ? <Sun className="h-[17px] w-[17px]" /> : <Moon className="h-[17px] w-[17px]" />}
           {theme === "dark" ? "Light Mode" : "Dark Mode"}
         </button>
-        {/* Exempt from the subscription lock: a locked user must always be able
-            to leave. See SubscriptionLock / ALLOW_WHEN_LOCKED. */}
         <button
-          data-allow-when-locked=""
           onClick={() => setConfirmSignOut(true)}
           className="ring-focus flex h-10 w-full items-center gap-3 rounded-control px-3 text-[13.5px] font-medium text-text-2 transition-colors hover:bg-card-muted hover:text-text"
         >
@@ -235,12 +262,9 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="Kruti.io" className="h-auto w-[120px]" />
         </Link>
-        {/* Exempt from the subscription lock, like Sign Out and Support: a
-            locked user on a phone reaches those only through this menu. */}
         <button
           ref={menuButton}
           type="button"
-          data-allow-when-locked=""
           onClick={() => setDrawerOpen(true)}
           aria-label="Open menu"
           aria-expanded={drawerOpen}
@@ -274,17 +298,13 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
             aria-label="Menu"
             className="relative flex h-full w-[288px] max-w-[85vw] flex-col border-r border-edge bg-card shadow-lift-lg"
             // A link to the page already open (Posts while on a filtered Posts
-            // view) does not change the path, so close on any link tap too. A
-            // tap the subscription lock swallows never reaches here.
+            // view) does not change the path, so close on any link tap too.
             onClick={(e) => {
               if ((e.target as Element).closest("a")) setDrawerOpen(false);
             }}
           >
-            {/* Exempt so a locked user can always close it. The nav links inside
-                keep the lock's normal rules (Support and Sign Out mark their own). */}
             <button
               type="button"
-              data-allow-when-locked=""
               onClick={() => setDrawerOpen(false)}
               aria-label="Close menu"
               autoFocus
@@ -298,11 +318,9 @@ export default function Sidebar({ user, supportUnread = 0, profileCompletion = 1
       )}
 
       {/* Signing out took one click and there is no undo - LinkedIn is the only
-          way back in. Carries the lock exemption too, or a locked user could
-          open this and not be able to answer it. */}
+          way back in. */}
       {confirmSignOut && (
         <div
-          data-allow-when-locked=""
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4"
           onClick={() => !signingOut && setConfirmSignOut(false)}
           role="presentation"

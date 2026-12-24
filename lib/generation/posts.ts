@@ -124,7 +124,7 @@ export async function runPostsGeneration(
   // ── Allowance ───────────────────────────────────────────────────────────
   //
   // Settled BEFORE the batch size, because the batch now shrinks to fit what
-  // is left rather than being refused outright. A trial with 2 posts to spare
+  // is left rather than being refused outright. An account with 2 posts to spare
   // was told the limit was reached while the dashboard said 2 remaining.
   const subscription = user.subscription;
   const isAdmin = user.role === "admin";

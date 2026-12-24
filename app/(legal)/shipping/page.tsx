@@ -25,7 +25,7 @@ export default function ShippingPolicyPage() {
           Shipping &amp; Delivery Policy
         </h1>
         <p className="text-sm text-kx-muted">
-          Last Updated: December 11, 2026 &middot; Effective Date: December 11, 2026
+          Last Updated: December 24, 2026 &middot; Effective Date: December 11, 2026
         </p>
       </div>
 
@@ -41,7 +41,7 @@ export default function ShippingPolicyPage() {
       <LegalSection id="delivery" title="2. How Access Is Delivered">
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong>Free trial:</strong> your 7-day free trial starts as soon as you sign in to
+            <strong>Free plan:</strong> your Free plan access starts as soon as you sign in to
             kruti.io with LinkedIn for the first time. No payment is needed.
           </li>
           <li>

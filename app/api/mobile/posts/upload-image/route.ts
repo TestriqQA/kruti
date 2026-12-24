@@ -4,6 +4,7 @@ import { putFile } from "@/lib/storage";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { appendImageHistory } from "@/lib/image-history";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 
 export const maxDuration = 60;
 
@@ -26,6 +27,9 @@ export const maxDuration = 60;
  *    above any real editing session and keeps a stuck client from filling blob
  *    storage. It reports rateLimited and retryAfterSecs, like the other mobile
  *    routes.
+ *
+ * Image upload is a Content Pro feature: the Free plan is refused with the
+ * same 403 body every paid feature answers (proRequiredBody).
  */
 
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
@@ -36,6 +40,13 @@ export async function POST(req: NextRequest) {
     const userId = await getMobileUserId(req);
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // Before the rate limit, so a refused Free-plan call does not use up an
+    // upload from the hourly budget.
+    const sub = await checkProAccess(userId, "Image upload");
+    if (!sub.allowed) {
+      return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
     }
 
     const rl = checkRateLimit(userId, "mobile-image-upload", {

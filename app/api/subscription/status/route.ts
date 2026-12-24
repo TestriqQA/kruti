@@ -15,27 +15,24 @@ export async function GET() {
   });
 
   if (!sub) {
+    // No row yet: the Free plan (subscriptionView adds `plan`).
     return NextResponse.json({ status: "none", ...subscriptionView(session.user), daysRemaining: 0 });
   }
 
   const now = new Date();
-  let daysRemaining = 0;
-  if (sub.status === "trialing" && sub.trialEnd) {
-    daysRemaining = Math.max(
-      0,
-      Math.ceil((sub.trialEnd.getTime() - now.getTime()) / 86400000)
-    );
-  }
 
   return NextResponse.json({
     // `status` stays the stored value for existing readers; effectiveStatus /
-    // hasAccess apply the gate's rule (a lapsed paid row reads "expired").
+    // hasAccess / plan apply the gate's rule (a lapsed paid row reads
+    // "expired", and its plan is "free").
     status: sub.status,
     // role/email come from the session - no extra query for the bypass.
     ...subscriptionView({ ...session.user, subscription: sub }, now),
-    trialEnd: sub.trialEnd?.toISOString() ?? null,
+    // Kept for older clients only. Nothing counts down any more: every account
+    // that is not paid is on the Free plan, which has no end date.
+    trialEnd: null,
     currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
-    daysRemaining,
+    daysRemaining: 0,
     razorpayCustomerId: sub.razorpayCustomerId ?? null,
     razorpaySubscriptionId: sub.razorpaySubscriptionId ?? null,
     currency: sub.currency ?? "INR",

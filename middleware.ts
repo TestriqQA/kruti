@@ -1,8 +1,6 @@
 import { withAuth } from "next-auth/middleware";
 import { NextRequest, NextResponse } from "next/server";
 import { checkStagingGate } from "@/lib/staging-gate";
-// Edge-safe (no prisma): the same rule the DB guards and crons use.
-import { isEntitledNow } from "@/lib/entitlement";
 
 /**
  * Crawler-facing files that must answer 200 to an anonymous request.
@@ -113,43 +111,16 @@ const authMiddleware = withAuth(
       return NextResponse.next();
     }
 
-    // For all dashboard routes, enforce onboarding and subscription gates
+    // For all dashboard routes, enforce the onboarding gate.
+    //
+    // There is no subscription gate here any more. Every signed-in account is
+    // on the Free plan or on Content Pro, and both use the whole app; a page or
+    // API route for a Content Pro feature refuses a Free account on its own
+    // (checkProAccess in lib/subscription-check.ts), so nothing is redirected
+    // by plan.
     if (token) {
       if (!token.onboardingCompleted) {
         return NextResponse.redirect(new URL("/onboarding", req.url));
-      }
-
-      // Super admins bypass all subscription checks - lifetime access
-      if (token.role === "admin") {
-        return NextResponse.next();
-      }
-
-      // Entitlement, from the cookie claims. These can lag the database, so this
-      // is only the coarse routing rule - the dashboard layout re-checks against
-      // the DB and is what actually decides whether to lock the UI.
-      // A trial with no end date is treated as running, and a paid period with
-      // no end date as live - see isEntitledNow. A cookie minted before the
-      // currentPeriodEnd claim existed reads as "no end date" until its next
-      // refresh, which only ever errs towards letting a paying user in.
-      const entitled = isEntitledNow({
-        status: token.subscriptionStatus as string | undefined,
-        trialEnd: (token.trialEnd as string | null | undefined) ?? null,
-        currentPeriodEnd: (token.currentPeriodEnd as string | null | undefined) ?? null,
-      });
-
-      // Not entitled: /dashboard still renders (it shows the paywall lock), but
-      // every other page funnels back to it so there is nowhere to navigate.
-      // API routes are deliberately excluded - they must answer with JSON from
-      // their own guard, not an HTML redirect that would break fetch().
-      // /support is exempt alongside /dashboard: a lapsed user still needs a way
-      // to reach support. Exact match keeps any /support/* subroute closed.
-      if (
-        !entitled &&
-        !pathname.startsWith("/api/") &&
-        pathname !== "/dashboard" &&
-        pathname !== "/support"
-      ) {
-        return NextResponse.redirect(new URL("/dashboard", req.url));
       }
     }
 

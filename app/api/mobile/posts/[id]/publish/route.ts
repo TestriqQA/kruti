@@ -27,9 +27,10 @@ export async function POST(
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  // Same gate as the website's publish route, in the same order: a lapsed
-  // subscription must not keep publishing from the app, and the "linkedin-post"
-  // budget is shared across web + app so neither surface doubles it.
+  // Same gate as the website's publish route, in the same order
+  // (lib/publish-gate.ts - publishing is open to the Free plan too), and the
+  // "linkedin-post" budget is shared across web + app so neither surface
+  // doubles it.
   const gate = await checkPublishGate(userId, "mobile");
   if (!gate.ok) {
     return NextResponse.json(gate.body, { status: gate.status, headers: gate.headers });

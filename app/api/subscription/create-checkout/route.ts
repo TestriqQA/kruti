@@ -102,14 +102,13 @@ export async function POST(req: NextRequest) {
           data: { razorpayCustomerId: customerId, currency },
         });
       } else {
-        const trialEnd = new Date();
-        trialEnd.setDate(trialEnd.getDate() + 7);
+        // No row yet: the account is on the Free plan until the payment
+        // arrives (verify-payment / the webhook move it to "active").
         await prisma.subscription.create({
           data: {
             userId: session.user.id,
             razorpayCustomerId: customerId,
-            status: "trialing",
-            trialEnd,
+            status: "free",
             currency,
           },
         });

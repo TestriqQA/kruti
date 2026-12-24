@@ -46,7 +46,8 @@ export async function GET(req: NextRequest) {
 
   const sub = user.subscription;
   // Both numbers come from lib/post-quota so the app, the website and the
-  // generation route cannot disagree. It also handles the rollover: a cycle
+  // generation route cannot disagree (postLimitFor gives the Free plan its
+  // own cap, FREE_POST_LIMIT). It also handles the rollover: a cycle
   // older than 30 days has already rolled, and reporting the stale count here
   // showed "limit reached" for a batch the backend would happily allow.
   const POST_LIMIT_PER_CYCLE = postLimitFor(sub);
@@ -97,7 +98,8 @@ export async function GET(req: NextRequest) {
     },
     subscription: {
       status: sub?.status ?? "none",
-      trialEnd: sub?.trialEnd ?? null,
+      // The trial was removed. Key kept for older app builds, always null.
+      trialEnd: null,
       currentPeriodEnd: sub?.currentPeriodEnd ?? null,
       postsLimit: POST_LIMIT_PER_CYCLE,
       postsRemaining,

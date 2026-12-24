@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import {
+  checkActiveSubscription,
+  checkProAccess,
+  proFeatureMessage,
+  proRequiredBody,
+} from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import {
   applyNewsletterPatch,
@@ -20,10 +25,12 @@ export async function PATCH(
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const sub = await checkActiveSubscription(session.user.id);
+  // Content Pro feature: the Free plan cannot edit or schedule a newsletter.
+  // Deleting one (below) stays open to every plan.
+  const sub = await checkProAccess(session.user.id, "Newsletters");
   if (!sub.allowed) {
     return NextResponse.json(
-      { error: sub.reason, subscriptionRequired: true },
+      proRequiredBody(sub.reason ?? proFeatureMessage("Newsletters")),
       { status: 403 }
     );
   }

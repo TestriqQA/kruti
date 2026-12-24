@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Info, Mail, PenLine, Plus, Sparkles, X } from "lucide-react";
-import { compareRows, faqs, pro, sampleDays, trial } from "./content";
+import { compareRows, faqs, free, pro, sampleDays } from "./content";
 import { CARD, FOCUS, PrimaryButton, Reveal, SECTION, SectionHeading, StageChip, WRAP } from "./ui";
 
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
@@ -183,17 +183,17 @@ export function Pricing({ onStart }: { onStart: () => void }) {
       <div className={WRAP}>
         <SectionHeading
           eyebrow="Pricing"
-          title="Seven days free, then one simple plan."
+          title="Start free, upgrade when you want more."
           lead="No credit card to start. Cancel anytime. Payments are handled by Razorpay."
         />
         <div className="mx-auto mt-14 grid max-w-5xl items-stretch gap-6 lg:grid-cols-[0.85fr_1.15fr] lg:gap-8">
           <Reveal className="h-full">
             <div className={`${CARD} flex h-full flex-col bg-gradient-to-b from-kx-cobalt-tint/60 via-kx-surface to-kx-surface p-8`}>
-              <h3 className="font-kxd text-xl font-semibold tracking-tight text-kx-head">{trial.name}</h3>
-              <p className="mt-5 font-kxd text-6xl font-semibold tabular-nums tracking-[-0.03em] text-kx-head">{trial.price}</p>
-              <p className="mt-2 text-[15px] text-kx-muted">{trial.period}</p>
+              <h3 className="font-kxd text-xl font-semibold tracking-tight text-kx-head">{free.name}</h3>
+              <p className="mt-5 font-kxd text-6xl font-semibold tabular-nums tracking-[-0.03em] text-kx-head">{free.price}</p>
+              <p className="mt-2 text-[15px] text-kx-muted">{free.period}</p>
               <ul className="mt-7 space-y-3.5 border-t border-kx-line pt-7">
-                {trial.features.map((f) => (
+                {free.features.map((f) => (
                   <li key={f} className="flex items-start gap-3 text-[15px] leading-snug text-kx-ink">
                     <span className="mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-full bg-kx-leaf-tint text-kx-leaf">
                       <Check className="h-3 w-3" strokeWidth={3} />
@@ -204,7 +204,7 @@ export function Pricing({ onStart }: { onStart: () => void }) {
               </ul>
               <p className="mt-6 flex items-start gap-2 text-[13px] leading-snug text-kx-muted">
                 <Info className="mt-px h-4 w-4 flex-none" />
-                {trial.note}
+                {free.note}
               </p>
               <div className="mt-auto pt-8">
                 <PrimaryButton onClick={onStart} full />
@@ -222,7 +222,7 @@ export function Pricing({ onStart }: { onStart: () => void }) {
                 <div className="relative flex h-full flex-col">
                   <span className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[13px] font-semibold">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#7AA5FF]" />
-                    After your trial
+                    Everything included
                   </span>
                   <h3 className="mt-5 font-kxd text-2xl font-semibold tracking-tight">{pro.name}</h3>
                   <div className="mt-5 flex flex-col gap-5 sm:flex-row sm:items-end sm:gap-8">
@@ -253,7 +253,7 @@ export function Pricing({ onStart }: { onStart: () => void }) {
                   </ul>
                   <div className="mt-auto flex flex-col items-start gap-4 pt-9 sm:flex-row sm:items-center">
                     <PrimaryButton onClick={onStart} onDark>
-                      Start with the free trial
+                      Start on the Free plan
                     </PrimaryButton>
                     <p className="text-[13px] text-kx-deep-muted">You are charged only when you subscribe.</p>
                   </div>
@@ -366,7 +366,7 @@ export function FinalCta({ onStart }: { onStart: () => void }) {
               <div className="mt-9">
                 <PrimaryButton onClick={onStart} onDark />
               </div>
-              <p className="mt-5 text-sm text-kx-deep-muted">7 days free. No credit card needed.</p>
+              <p className="mt-5 text-sm text-kx-deep-muted">Free plan. No credit card needed.</p>
             </div>
           </div>
         </Reveal>

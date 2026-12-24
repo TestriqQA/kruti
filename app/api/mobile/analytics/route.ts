@@ -21,11 +21,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { buildActivity } from "@/lib/activity-stats";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 
 export async function GET(req: NextRequest) {
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Analytics is a Content Pro feature; the Free plan is refused before any of
+  // the queries below run.
+  const sub = await checkProAccess(userId, "Analytics");
+  if (!sub.allowed) {
+    return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
+  }
 
   const now = new Date();
   const eightWeeksAgo = new Date(now.getTime() - 8 * 7 * 24 * 60 * 60 * 1000);

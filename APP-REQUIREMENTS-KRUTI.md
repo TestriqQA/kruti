@@ -12,7 +12,7 @@
 | App ka naam | **Kruti.io** (repo/package naam: `linkedin-content-platform`) |
 | GitHub repo URL | **https://github.com/TestriqQA/kruti** (private) |
 | Abhi kahan live hai + URL | **Vercel** — https://kruti.io (HTTP 200, header `Server: Vercel`, `X-Vercel-Id: bom1::iad1` = Mumbai edge, US-East function region) |
-| Type | **Web app (SaaS)** + **admin panel** (`/admin/*`) + **REST API** (60 route handlers) + **7 scheduled cron jobs**. Teeno ek hi Next.js deployment me hai. |
+| Type | **Web app (SaaS)** + **admin panel** (`/admin/*`) + **REST API** (60 route handlers) + **6 scheduled cron jobs**. Teeno ek hi Next.js deployment me hai. |
 | Agar backend hai: kis mobile app ke liye | **Haan** — ek companion mobile app hai. Custom URL scheme `krutimobile://oauth-callback`. Do dedicated endpoints: `/api/auth/mobile-callback` (LinkedIn OAuth → NextAuth-compatible JWT) aur `/api/auth/me` (Bearer JWT validate karke user data). App ka naam/repo alag hai — `?` |
 
 ## 2. Tech stack
@@ -41,11 +41,11 @@
 
 | Sawaal | Jawab |
 |---|---|
-| Cron jobs / scheduled tasks | **7**, abhi `vercel.json` se chalte hai (HTTP routes hai, alag worker nahi):<br>• `/api/cron/auto-post` — **har 5 min** (due posts LinkedIn pe publish, ek run me 1)<br>• `/api/cron/newsletter` — **har 15 min**<br>• `/api/cron/trial-reminders` — har ghante<br>• `/api/cron/profile-alerts` — roz 09:00<br>• `/api/cron/image-cleanup` — roz 03:00<br>• `/api/cron/token-refresh` — roz 06:00<br>• `/api/cron/support-cleanup` — roz 04:00<br>**AWS pe EventBridge Scheduler (ya cron + curl) se replace karna padega** |
+| Cron jobs / scheduled tasks | **6**, abhi `vercel.json` se chalte hai (HTTP routes hai, alag worker nahi):<br>• `/api/cron/auto-post` — **har 5 min** (due posts LinkedIn pe publish, ek run me 1)<br>• `/api/cron/newsletter` — **har 15 min**<br>• `/api/cron/profile-alerts` — roz 09:00<br>• `/api/cron/image-cleanup` — roz 03:00<br>• `/api/cron/token-refresh` — roz 06:00<br>• `/api/cron/support-cleanup` — roz 04:00<br>**AWS pe EventBridge Scheduler (ya cron + curl) se replace karna padega** |
 | Background / queue workers | **Koi alag worker nahi.** Lamba kaam HTTP request ke andar hi hota hai, NDJSON stream se progress bhejta hai. Generation routes pe `maxDuration = 60` set hai |
 | WebSockets / real-time | **Nahi.** Progress NDJSON streaming se jaata hai (plain HTTP), socket.io/ws kuch nahi |
 | Heavy kaam | **Haan, kaafi:**<br>• **AI image generation** — har image ek external model call, **naapa hua 33–43 sec**<br>• **`sharp` 0.34.5** — image resize/composite (native binary, platform-specific build chahiye)<br>• **`satori` 0.51.0** — JSX → SVG render (fallback path)<br>• **`pdf-lib` 1.17.1** — carousel ko PDF banakar LinkedIn pe post karna<br>• Puppeteer / headless Chrome / video processing — **nahi hai** |
-| Third-party services | • **Google Gemini API** (`@google/genai`) — text + image generation<br>• **LinkedIn API** — OAuth login + posting (`api.linkedin.com`, 7 jagah)<br>• **Razorpay** — subscriptions/payments + webhook<br>• **Resend** — transactional email (newsletters, trial reminders)<br>• **Vercel Blob** — file storage<br>• **NextAuth v4** — auth (LinkedIn OIDC only)<br>• Recraft API — code me integrate hai par abhi band (`IMAGE_PROVIDER` se switch hota hai) |
+| Third-party services | • **Google Gemini API** (`@google/genai`) — text + image generation<br>• **LinkedIn API** — OAuth login + posting (`api.linkedin.com`, 7 jagah)<br>• **Razorpay** — subscriptions/payments + webhook<br>• **Resend** — transactional email (newsletters, profile alerts)<br>• **Vercel Blob** — file storage<br>• **NextAuth v4** — auth (LinkedIn OIDC only)<br>• Recraft API — code me integrate hai par abhi band (`IMAGE_PROVIDER` se switch hota hai) |
 
 ## 5. Domain aur traffic
 
@@ -53,7 +53,7 @@
 |---|---|
 | Domain / subdomain | **kruti.io** (apex). Koi alag `api.` subdomain nahi — API usi domain pe `/api/*` par hai |
 | DNS kahan manage hota hai | **?** — repo se pata nahi chalta. Abhi Vercel serve kar raha hai, par registrar/DNS provider confirm karna padega |
-| Roz ke users / visitors | **Registered users: 10** (7 pichle 30 din me active). Subscriptions: 7 active, 3 trialing.<br>**Daily visitors: ?** — app me analytics nahi hai, ye Vercel Analytics se lena padega |
+| Roz ke users / visitors | **Registered users: 10** (7 pichle 30 din me active). Subscriptions: 7 active (Content Pro), 3 Free plan (purane `trialing` rows, ab Free padhe jaate hai).<br>**Daily visitors: ?** — app me analytics nahi hai, ye Vercel Analytics se lena padega |
 | Mobile app API ko kaise call karti hai | **Domain se** — `kruti.io/api/*`. OAuth callback custom scheme `krutimobile://oauth-callback` pe return karta hai. (Code comment me ngrok ka zikr hai, yaani dev me tunnel use hota tha) |
 
 ## 6. Resource usage

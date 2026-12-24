@@ -17,7 +17,7 @@ import { eraseUserCompletely } from "@/lib/account-deletion";
  * must not destroy an account. Google Play requires the deletion route to
  * exist, not that it fire on an empty body.
  *
- * Not subscription-gated, same as the website: a lapsed trial cannot be a
+ * Not plan-gated, same as the website: being on the Free plan cannot be a
  * reason to hold someone's personal data (DPDP s.12(3)).
  */
 

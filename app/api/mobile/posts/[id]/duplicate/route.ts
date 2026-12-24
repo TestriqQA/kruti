@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 import { claimPostAllowance } from "@/lib/post-allowance";
 
 export async function POST(
@@ -22,14 +22,11 @@ export async function POST(
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  // Same entitlement gate as the website's duplicate route: a copy is new
-  // content, so a lapsed account should not be able to create it from the app.
-  const sub = await checkActiveSubscription(userId);
+  // Same gate as the website's duplicate route: duplicating a post is a
+  // Content Pro feature, so the Free plan is refused here too.
+  const sub = await checkProAccess(userId, "Duplicating posts");
   if (!sub.allowed) {
-    return NextResponse.json(
-      { error: sub.reason, subscriptionRequired: true },
-      { status: 403 },
-    );
+    return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
   }
 
   const original = await prisma.post.findFirst({

@@ -6,6 +6,10 @@
  * documentName. The post then publishes to LinkedIn as a document/carousel
  * post (swipeable PDF), same as LinkedIn's native document posts.
  *
+ * PDF upload is a Content Pro feature, so POST refuses the Free plan. DELETE
+ * (further down) stays open to everyone: a Free account may always remove a
+ * PDF that is already on one of its posts.
+ *
  * Place at: app/api/mobile/posts/upload-document/route.ts
  */
 
@@ -13,6 +17,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { putFile } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 
 const MAX_BYTES = 25 * 1024 * 1024; // 25MB (LinkedIn document limit is ~100MB)
 
@@ -20,6 +25,11 @@ export async function POST(req: NextRequest) {
   const userId = await getMobileUserId(req);
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const sub = await checkProAccess(userId, "PDF upload");
+  if (!sub.allowed) {
+    return NextResponse.json(proRequiredBody(sub.reason!), { status: 403 });
+  }
 
   try {
     const formData = await req.formData();
@@ -75,7 +85,8 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// Remove the attached document from a post.
+// Remove the attached document from a post. No plan check on purpose: removing
+// media is allowed on the Free plan.
 export async function DELETE(req: NextRequest) {
   const userId = await getMobileUserId(req);
   if (!userId)

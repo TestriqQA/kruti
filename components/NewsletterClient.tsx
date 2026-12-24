@@ -12,9 +12,9 @@ import { formatInTimeZone } from "date-fns-tz";
 import { useHydrated } from "@/hooks/useHydrated";
 import { StatCard, StatusBadge } from "@/components/dashboard/bits";
 import { raiseProfileGate } from "@/lib/profile-gate";
+import { raiseProGate } from "@/lib/pro-gate";
 import { newsletterDelay } from "@/lib/newsletter-schedule";
 import { useToast } from "@/components/Toast";
-import { useSession } from "next-auth/react";
 
 interface Newsletter {
   id: string;
@@ -54,9 +54,6 @@ function statusBadge(status: string) {
 
 export default function NewsletterClient({ newsletters: initial, currentMonth, currentYear, loadedAt }: Props) {
   const router = useRouter();
-  const { data: sessionData } = useSession();
-  const isTrialExpired = sessionData?.user?.subscriptionStatus === "trialing" &&
-    sessionData?.user?.trialEnd != null && new Date(sessionData.user.trialEnd) < new Date();
   const { toast } = useToast();
   const [newsletters, setNewsletters] = useState<Newsletter[]>(initial);
   // Goes with the list above, which is read once: a refresh brings a newer time
@@ -90,9 +87,11 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        // The profile gate shows its own popup; anything else (rate limit, AI
-        // error, an expired trial) used to leave the button looking broken.
-        if (!raiseProfileGate(data)) {
+        // The profile gate shows its own popup, and so does a Content Pro
+        // refusal (the page keeps a Free account out, but the plan can change
+        // while it is open); anything else (rate limit, AI error) used to
+        // leave the button looking broken.
+        if (!raiseProfileGate(data) && !raiseProGate(data, "Newsletters")) {
           toast((data && data.error) || "Could not generate the newsletter. Please try again.", "error");
         }
         return;
@@ -137,12 +136,11 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
         </div>
         <button
           onClick={handleGenerate}
-          disabled={generating || isTrialExpired}
+          disabled={generating}
           className="btn-brand ring-focus flex h-12 flex-shrink-0 items-center gap-2.5 rounded-control px-6 text-[14.5px] font-semibold disabled:cursor-not-allowed"
-          title={isTrialExpired ? "Subscribe to generate newsletters" : undefined}
         >
           {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-          {isTrialExpired ? "Subscribe to Generate" : `Generate ${monthName} issue`}
+          {`Generate ${monthName} issue`}
         </button>
       </div>
 
@@ -192,11 +190,11 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
           </p>
           <button
             onClick={handleGenerate}
-            disabled={generating || isTrialExpired}
+            disabled={generating}
             className="btn-brand ring-focus inline-flex h-11 items-center gap-2 rounded-control px-5 text-[14px] font-semibold"
           >
             {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {isTrialExpired ? "Subscribe to Generate" : "Generate Newsletter"}
+            Generate Newsletter
           </button>
         </div>
       ) : (
@@ -287,7 +285,9 @@ function NewsletterCard({
         // it (409). Say so and stay in edit mode, so the edits are not lost to
         // a Save that silently did nothing.
         const data = await res.json().catch(() => ({}));
-        setSendError(data.error ?? "Could not save changes");
+        if (!raiseProGate(data, "Newsletters")) {
+          setSendError(data.error ?? "Could not save changes");
+        }
       }
     } catch {
       setSendError("Could not reach the server. Please try again.");
@@ -318,7 +318,9 @@ function NewsletterCard({
       const res = await fetch(`/api/newsletter/${newsletter.id}/send`, { method: "POST" });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.newsletter) {
-        setSendError(data?.error ?? "Send failed");
+        if (!raiseProGate(data, "Newsletters")) {
+          setSendError(data?.error ?? "Send failed");
+        }
       } else {
         onUpdate(data.newsletter as Newsletter);
       }
@@ -711,7 +713,9 @@ function ScheduleModal({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data) {
-        setError(data?.error ?? "Failed to schedule");
+        if (!raiseProGate(data, "Newsletters")) {
+          setError(data?.error ?? "Failed to schedule");
+        }
       } else {
         onSaved(data as Newsletter);
         onClose();
@@ -737,7 +741,9 @@ function ScheduleModal({
         onSaved(data as Newsletter);
         onClose();
       } else {
-        setError(data?.error ?? "Could not unschedule. Please try again.");
+        if (!raiseProGate(data, "Newsletters")) {
+          setError(data?.error ?? "Could not unschedule. Please try again.");
+        }
       }
     } catch {
       setError("Could not reach the server. Please try again.");

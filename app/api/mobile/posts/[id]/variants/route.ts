@@ -13,7 +13,7 @@ import { cleanGeneratedTitle } from "@/lib/format";
 import { SINGLE_POST_SCHEMA } from "@/lib/text-schemas";
 import { buildVariantPostPrompt, VARIANT_STYLE_NAMES } from "@/lib/prompts";
 import { buildProfileContext } from "@/lib/linkedin";
-import { checkActiveSubscription } from "@/lib/subscription-check";
+import { checkProAccess, proRequiredBody } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { getMobileUserId } from "@/lib/mobileAuth";
@@ -35,12 +35,10 @@ export async function POST(
   if (!userId)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { allowed, reason } = await checkActiveSubscription(userId);
+  // Variants are a Content Pro feature; the Free plan is refused here.
+  const { allowed, reason } = await checkProAccess(userId, "Post variants");
   if (!allowed) {
-    return NextResponse.json(
-      { error: reason, subscriptionRequired: true },
-      { status: 403 },
-    );
+    return NextResponse.json(proRequiredBody(reason!), { status: 403 });
   }
 
   // Content-quality gate, same as the website's route. This route writes from

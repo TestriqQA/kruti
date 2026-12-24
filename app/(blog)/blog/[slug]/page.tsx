@@ -319,7 +319,7 @@ export default function BlogPostPage({ params }: Props) {
               <SignInButton
                 className="inline-flex items-center justify-center gap-2.5 rounded-full bg-white px-7 py-3.5 text-[15px] font-semibold text-[#0B1226] shadow-[0_10px_30px_-10px_rgb(255_255_255/0.5)] transition-colors hover:bg-[#EAF1FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
-                Start your 7-day free trial
+                Start on the Free plan
               </SignInButton>
             </div>
           </div>

@@ -17,8 +17,8 @@ import {
  * Razorpay's website review asks for a test account's username and password,
  * but Kruti only signs people in through LinkedIn - a reviewer cannot be handed
  * a LinkedIn login. This adds ONE email+password account, configured entirely
- * from env, that lands on the paywall so the reviewer can see pricing and open
- * the Razorpay checkout.
+ * from env, that signs in on the Free plan: the reviewer lands in the app, and
+ * reaches the plans and the Razorpay checkout on /subscribe.
  *
  * Off by default. When REVIEW_LOGIN_EMAIL / REVIEW_LOGIN_PASSWORD are unset the
  * provider is never registered, so NextAuth has nothing extra to route, the
@@ -89,10 +89,11 @@ function readConfig(): ReviewConfig | null {
     console.warn(`[review-login] Disabled: REVIEW_LOGIN_PASSWORD must use at least ${MIN_DISTINCT_CHARS} different characters.`);
     return null;
   }
-  // A lifetime-free domain would be auto-upgraded to free access by the jwt
-  // callback, and the reviewer would never see the paywall they came to check.
+  // A lifetime-free domain is given Content Pro for life by the jwt callback,
+  // so the reviewer would have nothing to buy on /subscribe - and the checkout
+  // is what they came to check.
   if (isLifetimeFreeEmail(email)) {
-    console.warn("[review-login] Disabled: REVIEW_LOGIN_EMAIL is on a lifetime-free domain, so it would never reach the paywall. Use another address.");
+    console.warn("[review-login] Disabled: REVIEW_LOGIN_EMAIL is on a lifetime-free domain, so it would already be on Content Pro with nothing to buy. Use another address.");
     return null;
   }
   return { email, passwordDigest: sha256(password) };
@@ -108,7 +109,7 @@ export function isReviewLoginEnabled(): boolean {
 /**
  * A complete profile for a fictional QA consultant. It has to clear every
  * threshold in lib/profile-completeness.ts, or middleware sends the reviewer
- * to /onboarding instead of the paywall. The content is realistic on purpose:
+ * to /onboarding instead of the app. The content is realistic on purpose:
  * if the account is ever paid for and used, generation reads a real-looking
  * profile rather than placeholder text.
  */
@@ -135,19 +136,15 @@ const REVIEW_PROFILE = {
 };
 
 /**
- * Create or refresh the single reviewer account and its expired trial.
+ * Create or refresh the single reviewer account and its Free plan row.
  *
  * Writes nothing a LinkedIn user would have: no Account row, no linkedinId. The
- * Subscription row is created HERE, not left to the jwt callback, because that
- * callback hands any user without one a fresh 7-day trial - and an entitled
- * reviewer would skip straight past the paywall.
+ * Subscription row is created HERE, as status "free" with no end date, so the
+ * account is complete from its first request: the reviewer is on the Free plan,
+ * moves around the app, and upgrades to Content Pro on /subscribe. There is no
+ * trial to give or to expire.
  */
 async function ensureReviewAccount(email: string): Promise<{ id: string; email: string; name: string | null }> {
-  // Long past, so every gate (middleware, layout, API) reads the trial as over.
-  const expiredTrialEnd = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  // All three tags pre-set so the trial-reminder cron never emails this inbox.
-  const remindersSent = "3d,1d,0d";
-
   const existing = await prisma.user.findFirst({
     where: { email: { equals: email, mode: "insensitive" } },
     include: { _count: { select: { accounts: true, contentPlans: true } } },
@@ -184,10 +181,8 @@ async function ensureReviewAccount(email: string): Promise<{ id: string; email: 
         ...REVIEW_PROFILE,
         subscription: {
           create: {
-            status: "trialing",
-            trialEnd: expiredTrialEnd,
+            status: "free",
             currency: "INR",
-            trialRemindersSent: remindersSent,
           },
         },
       },
@@ -201,27 +196,18 @@ async function ensureReviewAccount(email: string): Promise<{ id: string; email: 
       data: { onboardingCompleted: true, ...refill },
     });
 
+    // Only a missing row is created. An existing one is kept exactly as it is:
+    // active, cancel_pending or past_due means the reviewer actually paid (or
+    // Razorpay has a say) and the webhook owns that row, and every other
+    // status already reads as the Free plan.
     await prisma.subscription.upsert({
       where: { userId: existing.id },
       create: {
         userId: existing.id,
-        status: "trialing",
-        trialEnd: expiredTrialEnd,
+        status: "free",
         currency: "INR",
-        trialRemindersSent: remindersSent,
       },
       update: {},
-    });
-    // Only a still-running trial is expired again. Any other status - active,
-    // cancel_pending, past_due - means the reviewer actually paid (or Razorpay
-    // has a say), and the webhook's row is kept exactly as it is.
-    await prisma.subscription.updateMany({
-      where: {
-        userId: existing.id,
-        status: "trialing",
-        OR: [{ trialEnd: null }, { trialEnd: { gt: new Date() } }],
-      },
-      data: { trialEnd: expiredTrialEnd, trialRemindersSent: remindersSent },
     });
   }
 
@@ -289,8 +275,9 @@ export function reviewLoginProviders(): Provider[] {
         try {
           return await ensureReviewAccount(config.email);
         } catch (err) {
-          // Fail closed: without the expired Subscription row the jwt callback
-          // would grant a fresh trial, so no session is issued at all.
+          // Fail closed: a session for an account that was not fully prepared
+          // (wrong owner, no profile, no plan row) is worse than none, so no
+          // session is issued at all.
           console.error("[review-login] Could not prepare the reviewer account:", err);
           throw new Error(UNAVAILABLE_MESSAGE);
         }

@@ -89,10 +89,10 @@ export default async function DashboardPage() {
       },
       select: { scheduledAt: true },
     }),
-    // Get subscription for billing cycle post count
+    // The plan row, for the 30-day post count (Free and Content Pro both have one)
     prisma.subscription.findUnique({
       where: { userId: session.user.id },
-      select: { postsGeneratedThisCycle: true, currentPeriodEnd: true, status: true, createdAt: true, cyclePostsResetAt: true, trialEnd: true },
+      select: { postsGeneratedThisCycle: true, currentPeriodEnd: true, status: true, createdAt: true, cyclePostsResetAt: true },
     }),
     // Publishing writes the row, so a post published this month was updated this month.
     prisma.post.findMany({
@@ -122,11 +122,8 @@ export default async function DashboardPage() {
     occupiedDays
   );
 
-  // Check if trial is expired
-  const isTrialExpired = subscription?.status === "trialing" &&
-    subscription.trialEnd != null && subscription.trialEnd < now;
-
-  // Posts remaining in the billing cycle (same rule the posts page uses).
+  // Posts remaining in the 30-day cycle (same rule the posts page uses). The
+  // Free plan has an allowance too, so nothing here depends on being paid.
   const postsRemaining = postsRemainingInCycle(user?.role, subscription, now);
 
   // Build stats from grouped counts
@@ -210,7 +207,6 @@ export default async function DashboardPage() {
       batchDates={batchDates.map((d) => d.toISOString())}
       postsRemaining={postsRemaining}
       postsLimit={postLimitFor(subscription)}
-      isTrialExpired={isTrialExpired}
       postsPerBatch={postsPerBatch}
       cycleResetDate={subscription?.cyclePostsResetAt
         ? new Date(subscription.cyclePostsResetAt.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()

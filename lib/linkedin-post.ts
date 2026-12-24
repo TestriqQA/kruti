@@ -248,9 +248,12 @@ async function publishToLinkedIn(
     body: post.body,
     hashtags,
     signature,
-    // Kruti.io watermark for trial and lifetime-free-domain users
+    // Kruti.io watermark for Free plan and lifetime-free-domain users.
+    // currentPeriodEnd goes along so a paid row whose period has ended is
+    // judged as Free here, the way every other gate judges it.
     watermark: shouldShowWatermark({
       subscriptionStatus: user?.subscription?.status,
+      currentPeriodEnd: user?.subscription?.currentPeriodEnd,
       email: user?.email,
       role: user?.role,
     }),

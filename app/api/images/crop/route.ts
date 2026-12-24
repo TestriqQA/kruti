@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { isPostUpload, putFile, readLinkedFile } from "@/lib/storage";
 import { cropOnePixelBorder } from "@/lib/image-edit";
 import { replaceImageHistoryGroup } from "@/lib/image-history";
+import { checkProAccess, proFeatureMessage, proRequiredBody } from "@/lib/subscription-check";
 
 // Cropping fetches + re-encodes up to several images (carousels are up to 4), so
 // give it room beyond the default serverless limit.
@@ -41,12 +42,22 @@ export async function POST(req: NextRequest) {
   }
 
   // Cropping only re-encodes images the user already has - it never calls the image
-  // model, so it does NOT consume a generation and needs no rate/subscription gate
-  // beyond ownership.
+  // model, so it does NOT consume a generation and needs no rate limit.
   const post = await prisma.post.findFirst({
     where: { id: postId, plan: { userId: session.user.id } },
   });
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+
+  // Content Pro feature. A crop writes a new image onto the post, and the Free
+  // plan may only remove the media a post already has. Asked after the
+  // ownership check, so the answer says nothing about somebody else's post.
+  const sub = await checkProAccess(session.user.id, "Image cropping");
+  if (!sub.allowed) {
+    return NextResponse.json(
+      proRequiredBody(sub.reason ?? proFeatureMessage("Image cropping")),
+      { status: 403 }
+    );
+  }
 
   // Carousel takes precedence over the single image (same rule as the editor).
   let carousel: string[] = [];

@@ -9,7 +9,7 @@ import { changesPublishedText, notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE, rewr
 import { armsInPast, PAST_TIME_MESSAGE, PUBLISHED_BY_HAND_MESSAGE } from "@/lib/post-schedule";
 import { mediaLinksAllowed } from "@/lib/post-media";
 import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage, parseStoredHashtags } from "@/lib/post-text";
-import { shouldShowWatermark } from "@/lib/subscription-check";
+import { proFeatureMessage, proRequiredBody, shouldShowWatermark } from "@/lib/subscription-check";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions);
@@ -79,6 +79,48 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  // The Free plan saves text, status and schedule through this handler, but it
+  // may not ADD or CHANGE media, or save an AI rewrite - those are Content Pro
+  // features, and each has its own gated route (generate, upload, crop) that
+  // this write would otherwise get around: restoring an old image from
+  // history, for one, is nothing but a PATCH of imageUrl.
+  //
+  // Removing is always allowed (null / empty), so legacy media can be taken
+  // off a post. A value equal to what is stored is not a change: the editor
+  // sends fields it did not touch. humanModeOverride is only a flag and stays
+  // open. Asked after the ownership check, so the answer says nothing about a
+  // post that belongs to somebody else.
+  if (sub.plan === "free") {
+    const storedCarousel = (() => {
+      try {
+        const parsed = existing.carouselImages ? JSON.parse(existing.carouselImages) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    })();
+    const addsValue = (key: string, stored: string | null) =>
+      key in body && body[key] !== null && body[key] !== undefined && body[key] !== "" && body[key] !== stored;
+    const changesCarousel =
+      "carouselImages" in body &&
+      Array.isArray(body.carouselImages) &&
+      body.carouselImages.length > 0 &&
+      JSON.stringify(body.carouselImages) !== JSON.stringify(storedCarousel);
+    const proFeature =
+      body.rewrite === true
+        ? "AI rewrite"
+        : addsValue("imageUrl", existing.imageUrl) || changesCarousel
+          ? "Adding or changing images"
+          : addsValue("documentUrl", existing.documentUrl) || addsValue("documentName", existing.documentName)
+            ? "PDF upload"
+            : addsValue("imagePrompt", existing.imagePrompt) || addsValue("imageStyle", existing.imageStyle)
+              ? "Image generation"
+              : null;
+    if (proFeature) {
+      return NextResponse.json(proRequiredBody(proFeatureMessage(proFeature)), { status: 403 });
+    }
+  }
+
   // The editor saving an AI rewrite (see /api/generate/post). Unlike a plain
   // edit it is refused while the post is live or being published.
   const isRewrite = body.rewrite === true;
@@ -124,7 +166,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (armsSchedule && afterStatus === "ready" && !existing.postedToLinkedIn) {
     const owner = await prisma.user.findUnique({
       where: { id: session.user.id },
-      select: { postSignature: true, email: true, role: true, subscription: { select: { status: true } } },
+      select: { postSignature: true, email: true, role: true, subscription: { select: { status: true, currentPeriodEnd: true } } },
     });
     const pick = <T,>(key: string, current: T): T => (key in body ? (body[key] as T) : current);
     const customSignature = pick<string | null>("customSignature", existing.customSignature);
@@ -134,7 +176,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       body: pick<string | null>("body", existing.body),
       hashtags: Array.isArray(hashtagsRaw) ? hashtagsRaw : [],
       signature: customSignature !== null && customSignature !== undefined ? customSignature : owner?.postSignature,
-      watermark: shouldShowWatermark({ subscriptionStatus: owner?.subscription?.status, email: owner?.email, role: owner?.role }),
+      watermark: shouldShowWatermark({
+        subscriptionStatus: owner?.subscription?.status,
+        currentPeriodEnd: owner?.subscription?.currentPeriodEnd,
+        email: owner?.email,
+        role: owner?.role,
+      }),
     }).length;
     if (length > LINKEDIN_TEXT_LIMIT) {
       return NextResponse.json({ error: overLimitMessage(length), overLimit: true }, { status: 400 });
@@ -221,11 +268,11 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   // Deliberately NOT subscription-gated.
   //
   // This used to call checkActiveSubscription and 403 before deleting, which
-  // meant a user whose trial had lapsed could not delete their own posts. That
-  // is a direct defect under DPDP s.12(3) (right to erasure) - a lapsed
-  // subscription cannot be a reason to hold someone's data hostage - and it is
-  // user-hostile regardless of the law. The paywall belongs on CREATING
-  // content, not on removing it. Ownership is still enforced below.
+  // meant a user without a running subscription could not delete their own
+  // posts. That is a direct defect under DPDP s.12(3) (right to erasure) - the
+  // plan an account is on cannot be a reason to hold someone's data hostage -
+  // and it is user-hostile regardless of the law. A plan gate belongs on
+  // CREATING content, not on removing it. Ownership is still enforced below.
 
   const existing = await prisma.post.findFirst({
     where: { id: params.id, plan: { userId: session.user.id } },

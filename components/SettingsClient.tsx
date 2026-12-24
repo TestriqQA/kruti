@@ -22,16 +22,16 @@ import {
 
 interface Subscription {
   status: string;
-  trialEnd: Date | string | null;
   currentPeriodEnd: Date | string | null;
   razorpayCustomerId: string | null;
   razorpaySubscriptionId: string | null;
   currency: string | null;
   /**
-   * The status to show, from subscriptionView() on the server: the
-   * stored status, or "expired" once a paid/trial row is past its end (plus
-   * grace). Every branch of the subscription card reads this, never `status`,
-   * so the card agrees with the gates.
+   * The status to show, from subscriptionView() on the server: "active" or
+   * "cancel_pending" while a paid row is running, "expired" once it is past
+   * its end (plus grace), "past_due" / "unpaid" / "canceled" as stored, and
+   * "free" for everything else. Every branch of the subscription card reads
+   * this, never `status`, so the card agrees with the gates.
    */
   displayStatus: string;
 }
@@ -55,6 +55,11 @@ interface User {
   postSignature?: string | null;
   timezone?: string | null;
   subscription?: Subscription | null;
+  /**
+   * The plan the account is on, from subscriptionView() on the server. An
+   * admin or lifetime account is "pro" whatever its row says.
+   */
+  plan?: "free" | "pro";
 }
 
 const INDUSTRIES = [
@@ -105,7 +110,6 @@ const STATUS_LABEL: Record<string, string> = {
   canceled: "Cancelled",
   past_due: "Payment failed",
   unpaid: "Payment failed",
-  none: "No active plan",
 };
 
 /**
@@ -382,9 +386,12 @@ export default function SettingsClient({ user }: { user: User | null }) {
   const sub = user?.subscription;
   const subStatus = sub?.displayStatus;
   const now = new Date();
-  const trialDaysLeft = sub?.trialEnd
-    ? Math.max(0, Math.ceil((new Date(sub.trialEnd).getTime() - now.getTime()) / 86400000))
-    : 0;
+  // Content Pro without a paid row to show: an admin, whom the gates let
+  // through whatever the row says. Nothing to renew, cancel or upgrade.
+  const proIncluded =
+    user?.plan === "pro" && subStatus !== "active" && subStatus !== "cancel_pending";
+  // The Free plan with no paid history to explain: a "free" row, or no row yet.
+  const onFreePlan = !proIncluded && (!sub || subStatus === "free");
 
   return (
     <div className="space-y-5">
@@ -782,21 +789,40 @@ export default function SettingsClient({ user }: { user: User | null }) {
               <CreditCard className="w-5 h-5 text-text-3" />
               Subscription
             </h2>
-            {sub ? (
+            {proIncluded ? (
+              <div className="mt-2 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-ok-tint text-ok">
+                    Content Pro
+                  </span>
+                </div>
+                <p className="text-xs text-text-2">
+                  Content Pro is included with this account.
+                </p>
+              </div>
+            ) : onFreePlan || !sub ? (
+              <div className="mt-2 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-card-muted text-text-2">
+                    Free plan
+                  </span>
+                </div>
+                <p className="text-xs text-text-2">
+                  30 AI-written text posts every 30 days, with scheduling and auto-posting to LinkedIn.
+                </p>
+              </div>
+            ) : (
               <div className="mt-2 space-y-1">
                 <div className="flex items-center gap-2">
                   <span className={cn(
                     "text-xs px-2 py-0.5 rounded-full font-medium",
                     subStatus === "active" ? "bg-ok-tint text-ok" :
-                    subStatus === "trialing" ? "bg-warn-tint text-warn" :
                     "bg-bad-tint text-bad"
                   )}>
-                    {subStatus === "trialing"
-                      ? `Free Trial - ${trialDaysLeft} day${trialDaysLeft !== 1 ? "s" : ""} left`
-                      : subStatus === "active"
+                    {subStatus === "active"
                       ? `Active - ${sub.currency === "USD" ? "$19" : "\u20B9999"}/month`
                       : subStatus === "expired"
-                      ? (sub.status === "trialing" ? "Trial ended" : "Plan expired")
+                      ? "Plan expired"
                       : STATUS_LABEL[sub.status] ?? sub.status}
                   </span>
                 </div>
@@ -810,19 +836,24 @@ export default function SettingsClient({ user }: { user: User | null }) {
                     You keep access until {localDate(sub.currentPeriodEnd)}
                   </p>
                 )}
-                {sub.trialEnd && subStatus === "trialing" && (
+                {subStatus === "expired" && sub.currentPeriodEnd && (
                   <p className="text-xs text-text-2">
-                    Trial ends {localDate(sub.trialEnd)}
+                    Ended {localDate(sub.currentPeriodEnd)} - renew to get Content Pro back
                   </p>
                 )}
-                {subStatus === "expired" && sub.status !== "trialing" && sub.currentPeriodEnd && (
+                {/* Why the Content Pro features stopped, and that the account
+                    still works: it is on the Free plan meanwhile. */}
+                {(subStatus === "expired" || subStatus === "canceled") && (
                   <p className="text-xs text-text-2">
-                    Ended {localDate(sub.currentPeriodEnd)} - renew to keep creating posts
+                    Your account is on the Free plan now.
+                  </p>
+                )}
+                {(subStatus === "past_due" || subStatus === "unpaid") && (
+                  <p className="text-xs text-text-2">
+                    Your account is on the Free plan until the payment goes through.
                   </p>
                 )}
               </div>
-            ) : (
-              <p className="text-sm text-text-2 mt-1">No subscription found</p>
             )}
           </div>
 
@@ -864,12 +895,16 @@ export default function SettingsClient({ user }: { user: User | null }) {
                 </div>
               )}
             </div>
-          ) : subStatus !== "active" ? (
+          ) : proIncluded ? null : subStatus !== "active" ? (
             <a
               href="/subscribe"
               className="flex items-center gap-2 text-sm px-4 py-2 bg-brand text-white rounded-control hover:bg-brand-hover transition-colors"
             >
-              {subStatus === "expired" && sub?.status !== "trialing" ? "Renew Plan" : "Subscribe Now"}
+              {onFreePlan
+                ? "Upgrade to Content Pro"
+                : subStatus === "expired"
+                ? "Renew Plan"
+                : "Subscribe Now"}
             </a>
           ) : null}
         </div>
