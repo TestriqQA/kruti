@@ -122,28 +122,39 @@ function findDuplicateUrn(status: number, errText: string): string | undefined {
   return errText.match(/urn:li:(?:share|ugcPost):\d+/)?.[0];
 }
 
-/**
- * May a failed document post be retried as a different (text-only or
- * single-image) post? Only when LinkedIn gave a definite "no" that cannot
- * mean the document post was created anyway. A 429 or 5xx, a duplicate, a
- * revoked token, or no answer at all (network error, timeout) can each hide a
- * post LinkedIn did create - falling back then puts the same text on the
- * member's feed twice. So the fallback is an allow-list of refusals that
- * mean "nothing was created": a malformed or oversized request, and a 422
- * validation refusal that is not about a duplicate. A 422 that says
- * "duplicate" never falls back, even when no urn could be read from it.
- */
-function canFallBackFrom(result: LinkedInPostResult): boolean {
-  if (result.success || result.requiresReauth || result.duplicateOf) return false;
-  const status = result.linkedinStatus;
-  if (status === undefined) return false;
-  // describeLinkedInError read the full body and set DUPLICATE_MESSAGE when it
-  // mentions a duplicate (linkedinMessage is cut to 300 chars, so not that).
-  if (status === 422) return result.error !== DUPLICATE_MESSAGE;
-  return FALLBACK_SAFE_STATUSES.has(status);
+/** LinkedIn refused to start a media upload. Carries its answer, so the real cause is reported. */
+class MediaUploadError extends Error {
+  constructor(readonly status: number, readonly body: string) {
+    super(`LinkedIn refused the media upload (HTTP ${status})`);
+  }
 }
 
-const FALLBACK_SAFE_STATUSES = new Set([400, 403, 404, 413, 415]);
+/**
+ * The result when a post's image, carousel or PDF could not be attached.
+ *
+ * Nothing is posted in that case. It used to go out anyway - as bare text, or
+ * with only the first slide - and was recorded as a success, so the user found
+ * out from LinkedIn. An upload creates no post, so trying again is safe.
+ *
+ * A revoked token, a withdrawn permission, rate limiting or an outage keeps its
+ * own message: those need something else from the user than a new file.
+ */
+function mediaFailure(err: unknown, message: string): LinkedInPostResult {
+  if (err instanceof MediaUploadError) {
+    if (err.status === 401) {
+      return {
+        success: false,
+        error: "LinkedIn token was revoked. Please sign out and sign in again.",
+        requiresReauth: true,
+        linkedinStatus: 401,
+      };
+    }
+    if (err.status === 403 || err.status === 429 || err.status >= 500) {
+      return { success: false, ...describeLinkedInError(err.status, err.body) };
+    }
+  }
+  return { success: false, error: message };
+}
 
 /** Shown when LinkedIn refuses a post because another of the user's posts already has that text. */
 const SAME_AS_ANOTHER_MESSAGE =
@@ -268,80 +279,61 @@ async function publishToLinkedIn(
   const singleImage =
     post.imageUrl && post.imageUrl.startsWith("https://") ? post.imageUrl : carousel[0] ?? null;
 
-  // Attach a single image (the only image format the legacy UGC API reliably
-  // renders). Used for single-image posts and as a carousel fallback.
-  const attachSingleImage = async (url: string) => {
-    const asset = await uploadImageToLinkedIn(accessToken, linkedinId, url);
-    if (asset) {
-      ugcPost.specificContent = {
-        "com.linkedin.ugc.ShareContent": {
-          shareCommentary: { text: fullText },
-          shareMediaCategory: "IMAGE",
-          media: [{ status: "READY", media: asset }],
-        },
-      };
-    }
-  };
-
   if (docUrl) {
     // User-uploaded PDF document → versioned Documents + Posts APIs. The legacy
     // ugcPosts DOCUMENT recipe is not permitted for this app (the v2 assets
-    // registerUpload returns 403 for feedshare-document), which used to silently
-    // drop the PDF and fall back.
-    // Only the upload is inside the try: a failure there means no post exists
-    // yet, so the text-only fallback below is safe. The post call itself is
-    // outside it - see canFallBackFrom.
-    let documentUrn: string | null = null;
+    // registerUpload returns 403 for feedshare-document).
+    const failed = "The PDF could not be added, so nothing was posted to LinkedIn. Try again, or upload the PDF again.";
+    let documentUrn: string | null;
     try {
       documentUrn = await uploadDocumentToLinkedIn(accessToken, linkedinId, docUrl);
     } catch (docErr) {
-      console.error("Document upload to LinkedIn failed, posting without document:", docErr);
+      console.error("Document upload to LinkedIn failed, nothing posted:", docErr);
+      return mediaFailure(docErr, failed);
     }
-    if (documentUrn) {
-      const result = await createDocumentPost(
-        accessToken,
-        linkedinId,
-        fullText,
-        documentUrn,
-        post.documentName || "Document"
-      );
-      if (!canFallBackFrom(result)) return result;
-      // Definite refusal of the document post → publish the text-only post below.
-    }
-  } else if (carousel.length > 1) {
+    if (!documentUrn) return mediaFailure(null, failed);
+    return createDocumentPost(accessToken, linkedinId, fullText, documentUrn, post.documentName || "Document");
+  }
+
+  const slides = (post.carouselImages ?? []).length;
+  if (slides > 1) {
     // Multiple images → publish as a swipeable PDF carousel document via the
     // versioned Documents + Posts APIs (ugcPosts cannot reference document URNs).
-    let documentUrn: string | null = null;
+    const failed = "The carousel could not be added, so nothing was posted to LinkedIn. Try again, or create the carousel again.";
+    // Every slide or none: a deck with a slide missing is not what was approved.
+    if (carousel.length !== slides) return mediaFailure(null, failed);
+    let documentUrn: string | null;
     try {
       const pdfBytes = await imagesToPdf(carousel);
       documentUrn = pdfBytes
         ? await uploadDocumentBufferToLinkedIn(accessToken, linkedinId, pdfBytes)
         : null;
     } catch (carErr) {
-      console.error("Carousel PDF build/upload failed, falling back to a single image:", carErr);
+      console.error("Carousel PDF build/upload failed, nothing posted:", carErr);
+      return mediaFailure(carErr, failed);
     }
-    if (documentUrn) {
-      const result = await createDocumentPost(
-        accessToken,
-        linkedinId,
-        fullText,
-        documentUrn,
-        cleanInline(post.title) || "Carousel"
-      );
-      if (!canFallBackFrom(result)) return result;
-    }
-    // PDF build or upload failed, or a definite refusal → at least post the first image.
+    if (!documentUrn) return mediaFailure(null, failed);
+    return createDocumentPost(accessToken, linkedinId, fullText, documentUrn, cleanInline(post.title) || "Carousel");
+  }
+
+  if (singleImage) {
+    // A single image is the only image format the legacy UGC API reliably renders.
+    const failed = "The image could not be added, so nothing was posted to LinkedIn. Try again, or change the image.";
+    let asset: string | null;
     try {
-      await attachSingleImage(carousel[0]);
-    } catch (fallbackErr) {
-      console.error("Single-image fallback also failed:", fallbackErr);
-    }
-  } else if (singleImage) {
-    try {
-      await attachSingleImage(singleImage);
+      asset = await uploadImageToLinkedIn(accessToken, linkedinId, singleImage);
     } catch (imgErr) {
-      console.error("Image upload to LinkedIn failed, posting without image:", imgErr);
+      console.error("Image upload to LinkedIn failed, nothing posted:", imgErr);
+      return mediaFailure(imgErr, failed);
     }
+    if (!asset) return mediaFailure(null, failed);
+    ugcPost.specificContent = {
+      "com.linkedin.ugc.ShareContent": {
+        shareCommentary: { text: fullText },
+        shareMediaCategory: "IMAGE",
+        media: [{ status: "READY", media: asset }],
+      },
+    };
   }
 
   // Post to LinkedIn UGC API
@@ -463,8 +455,9 @@ async function uploadImageToLinkedIn(
   );
 
   if (!registerRes.ok) {
-    console.error("LinkedIn image register failed:", await registerRes.text());
-    return null;
+    const body = await registerRes.text();
+    console.error("LinkedIn image register failed:", registerRes.status, body);
+    throw new MediaUploadError(registerRes.status, body);
   }
 
   const registerData = await registerRes.json();
@@ -535,8 +528,9 @@ async function uploadDocumentBufferToLinkedIn(
   );
 
   if (!registerRes.ok) {
-    console.error("LinkedIn document initializeUpload failed:", await registerRes.text());
-    return null;
+    const body = await registerRes.text();
+    console.error("LinkedIn document initializeUpload failed:", registerRes.status, body);
+    throw new MediaUploadError(registerRes.status, body);
   }
 
   const registerData = await registerRes.json();
@@ -602,8 +596,7 @@ async function createDocumentPost(
       }),
     });
   } catch (err) {
-    // No answer: LinkedIn may or may not have created the post. No
-    // linkedinStatus, so the caller does not fall back to a second post.
+    // No answer: LinkedIn may or may not have created the post.
     console.error("LinkedIn document post request failed:", err);
     return {
       success: false,
