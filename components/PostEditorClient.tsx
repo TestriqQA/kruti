@@ -641,7 +641,26 @@ export default function PostEditorClient({
   // Fire and forget: the provider owns the run, the pipeline and the toast.
   // The result comes back through lastSingleImage, applied by the effect below,
   // which is what lets it survive this component unmounting.
+  /**
+   * One media run at a time for a post. An image, a carousel and a framed photo
+   * each replace the others when they are saved, so with two running together
+   * whichever finished last silently won, and both generations were spent.
+   */
+  function otherMediaRunBusy(starting: "image" | "carousel"): boolean {
+    const running = framing
+      ? "Your photo is being framed."
+      : starting === "image" && generatingCarousel
+        ? "A carousel is being generated for this post."
+        : starting === "carousel" && generatingImage
+          ? "An image is being generated for this post."
+          : null;
+    if (!running) return false;
+    toast(`${running} Wait for it to finish, then try again.`, "info");
+    return true;
+  }
+
   function handleGenerateImage() {
+    if (otherMediaRunBusy("image")) return;
     startSingleImageGeneration(post.id);
   }
 
@@ -670,6 +689,7 @@ export default function PostEditorClient({
   // Same arrangement as the image run: the provider owns the stream, the
   // progress modal and the toast, so none of it dies when this page unmounts.
   function handleGenerateCarousel() {
+    if (otherMediaRunBusy("carousel")) return;
     startCarouselGeneration(post.id);
   }
 
@@ -1655,7 +1675,7 @@ export default function PostEditorClient({
 
               <button
                 onClick={handleGenerateImage}
-                disabled={generatingImage || imageGenRemaining <= 0}
+                disabled={generatingImage || generatingCarousel || framing || imageGenRemaining <= 0}
                 className="flex items-center gap-2 text-sm px-4 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
                 title={imageGenRemaining <= 0 ? "Image generation limit reached for this post" : Number.isFinite(imageGenRemaining) ? `${imageGenRemaining} generation${imageGenRemaining === 1 ? "" : "s"} remaining` : "Generate a new AI image"}
               >
@@ -1906,7 +1926,7 @@ export default function PostEditorClient({
                     </button>
                     <button
                       onClick={handleGenerateImage}
-                      disabled={generatingImage || framing || imageGenRemaining <= 0}
+                      disabled={generatingImage || generatingCarousel || framing || imageGenRemaining <= 0}
                       className="flex-1 flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
                       title={imageGenRemaining <= 0 ? "Limit reached" : Number.isFinite(imageGenRemaining) ? `${imageGenRemaining} left` : "Regenerate image"}
                     >
@@ -1945,7 +1965,7 @@ export default function PostEditorClient({
                   )}
                   <button
                     onClick={handleGenerateCarousel}
-                    disabled={generatingCarousel || framing || imageGenRemaining <= 0}
+                    disabled={generatingCarousel || generatingImage || framing || imageGenRemaining <= 0}
                     className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-brand-edge bg-brand-tint text-brand rounded-control hover:bg-brand/15 disabled:opacity-70 transition-colors"
                     title={imageGenRemaining <= 0 ? "Generation limit reached" : "Generate 4 carousel images"}
                   >
