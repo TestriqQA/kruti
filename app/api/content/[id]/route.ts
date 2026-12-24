@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { isStorableImageStyle } from "@/lib/image-categories";
-import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE, rewritableNow, rewriteRefusal } from "@/lib/publish-lock";
+import { changesPublishedText, notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE, rewritableNow, rewriteRefusal } from "@/lib/publish-lock";
 import { armsInPast, PAST_TIME_MESSAGE, PUBLISHED_BY_HAND_MESSAGE } from "@/lib/post-schedule";
 import { mediaLinksAllowed } from "@/lib/post-media";
 import { assemblePostText, LINKEDIN_TEXT_LIMIT, overLimitMessage, parseStoredHashtags } from "@/lib/post-text";
@@ -82,7 +82,14 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   // The editor saving an AI rewrite (see /api/generate/post). Unlike a plain
   // edit it is refused while the post is live or being published.
   const isRewrite = body.rewrite === true;
-  const refusal = isRewrite ? rewriteRefusal(existing) : null;
+  // A plain edit is refused only when it would change text already on LinkedIn.
+  const textChanged = changesPublishedText(existing, {
+    ...("title" in body && { title: body.title }),
+    ...("body" in body && { body: body.body }),
+    ...("hashtags" in body && { hashtags: body.hashtags ? JSON.stringify(body.hashtags) : null }),
+    ...("customSignature" in body && { customSignature: body.customSignature ?? null }),
+  });
+  const refusal = isRewrite || (textChanged && existing.postedToLinkedIn) ? rewriteRefusal(existing) : null;
   if (refusal) return NextResponse.json(refusal, { status: 409 });
 
   if (!mediaLinksAllowed(body, existing)) {
@@ -149,6 +156,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     where: {
       id: params.id,
       ...(isRewrite ? rewritableNow() : rearms ? notPublishingNow() : {}),
+      ...(textChanged ? { postedToLinkedIn: false } : {}),
       ...(freeze ? { status: "publishing", updatedAt: existing.updatedAt } : {}),
     },
     data: {
@@ -183,7 +191,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     },
   });
   const heldByPublish = (err: { code?: string }) => {
-    if ((rearms || isRewrite) && err?.code === "P2025") return null; // held by a live publish
+    // Held by a live publish, or published since it was read above.
+    if ((rearms || isRewrite || textChanged) && err?.code === "P2025") return null;
     throw err;
   };
   const freeze = existing.status === "publishing";
@@ -191,7 +200,15 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     freeze && err?.code === "P2025" ? write(false).catch(heldByPublish) : heldByPublish(err)
   );
   if (!updated) {
-    return NextResponse.json({ error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true }, { status: 409 });
+    const now = await prisma.post.findUnique({
+      where: { id: params.id },
+      select: { status: true, updatedAt: true, postedToLinkedIn: true },
+    });
+    if (!now) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return NextResponse.json(
+      (textChanged && rewriteRefusal(now)) || { error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true },
+      { status: 409 }
+    );
   }
 
   return NextResponse.json(updated);

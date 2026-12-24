@@ -12,7 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { getMobileUserId } from "@/lib/mobileAuth";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { checkProfileReady } from "@/lib/profile-guard";
-import { notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE } from "@/lib/publish-lock";
+import { changesPublishedText, notPublishingNow, PUBLISH_IN_FLIGHT_MESSAGE, rewriteRefusal } from "@/lib/publish-lock";
 import { mediaLinksAllowed } from "@/lib/post-media";
 
 export async function GET(
@@ -102,6 +102,18 @@ export async function PATCH(
     }
   }
 
+  // Text that is already on LinkedIn cannot be changed here: Kruti would show
+  // something else than LinkedIn. Sending the same text back is fine.
+  const textChanged = changesPublishedText(existing, {
+    ...("title" in body && { title: body.title }),
+    ...("body" in body && { body: body.body }),
+    ...(hashtagsValue !== undefined && { hashtags: hashtagsValue }),
+    ...("customSignature" in body && { customSignature: body.customSignature ?? null }),
+  });
+  if (textChanged && existing.postedToLinkedIn) {
+    return NextResponse.json(rewriteRefusal(existing), { status: 409 });
+  }
+
   // Per-post Human Mode override: true | false | null (null = inherit user default).
   let humanOverride: boolean | null | undefined = undefined;
   if ("humanModeOverride" in body) {
@@ -124,6 +136,7 @@ export async function PATCH(
     where: {
       id: params.id,
       ...(rearms ? notPublishingNow() : {}),
+      ...(textChanged ? { postedToLinkedIn: false } : {}),
       ...(freeze ? { status: "publishing", updatedAt: existing.updatedAt } : {}),
     },
     data: {
@@ -150,7 +163,8 @@ export async function PATCH(
     },
   });
   const heldByPublish = (err: { code?: string }) => {
-    if (rearms && err?.code === "P2025") return null; // held by a live publish
+    // Held by a live publish, or published since it was read above.
+    if ((rearms || textChanged) && err?.code === "P2025") return null;
     throw err;
   };
   const freeze = existing.status === "publishing";
@@ -158,7 +172,15 @@ export async function PATCH(
     freeze && err?.code === "P2025" ? write(false).catch(heldByPublish) : heldByPublish(err)
   );
   if (!updated) {
-    return NextResponse.json({ error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true }, { status: 409 });
+    const now = await prisma.post.findUnique({
+      where: { id: params.id },
+      select: { status: true, updatedAt: true, postedToLinkedIn: true },
+    });
+    if (!now) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return NextResponse.json(
+      (textChanged && rewriteRefusal(now)) || { error: PUBLISH_IN_FLIGHT_MESSAGE, inFlight: true },
+      { status: 409 },
+    );
   }
 
   return NextResponse.json(updated);

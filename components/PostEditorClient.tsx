@@ -426,6 +426,9 @@ export default function PostEditorClient({
           gaps: Array.isArray(data.gaps) ? data.gaps : [],
         });
         toast(data.error || "Could not save this post", "error");
+        // Published from another tab or by auto-publish: load that state, which
+        // locks the text here.
+        if (data.alreadyPublished) router.refresh();
         return false;
       }
 
