@@ -106,6 +106,15 @@ const DAYS_OF_WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "S
  * Thresholds come from lib/profile-completeness.ts, the same module the profile
  * route validates with, so this can never promise a value the save will refuse.
  */
+/** Subscription states in the user's words. The rest are worded where they are shown. */
+const STATUS_LABEL: Record<string, string> = {
+  cancel_pending: "Cancelled",
+  canceled: "Cancelled",
+  past_due: "Payment failed",
+  unpaid: "Payment failed",
+  none: "No active plan",
+};
+
 function FieldNote({
   error,
   count,
@@ -788,12 +797,17 @@ export default function SettingsClient({ user }: { user: User | null }) {
                       ? `Active - ${sub.currency === "USD" ? "$19" : "\u20B9999"}/month`
                       : subStatus === "expired"
                       ? (sub.status === "trialing" ? "Trial ended" : "Plan expired")
-                      : sub.status}
+                      : STATUS_LABEL[sub.status] ?? sub.status}
                   </span>
                 </div>
                 {sub.currentPeriodEnd && subStatus === "active" && (
                   <p className="text-xs text-text-2">
                     Renews {localDate(sub.currentPeriodEnd)}
+                  </p>
+                )}
+                {subStatus === "cancel_pending" && sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now && (
+                  <p className="text-xs text-text-2">
+                    You keep access until {localDate(sub.currentPeriodEnd)}
                   </p>
                 )}
                 {sub.trialEnd && subStatus === "trialing" && (
