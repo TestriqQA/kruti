@@ -1115,11 +1115,12 @@ export default function PostEditorClient({
   }
 
   function handleVariantSelect(variant: Variant) {
+    setPreviousVersion({ ...latestTextRef.current, humanMode });
     setTitle(variant.title);
     setBody(variant.body);
     setHashtags(variant.hashtags);
     setShowVariants(false);
-    toast("Variant applied - review and save", "success");
+    toast("Variant applied - review and save, or click Undo to restore previous version", "success");
   }
 
   async function handleRepurpose() {
