@@ -1,4 +1,11 @@
+import { fileURLToPath } from "node:url";
 import { buildRedirects, buildCanonicalHostRedirect } from "./lib/redirects.mjs";
+
+// next/font/google reads its CSS and font files from lib/web-fonts instead of
+// downloading them, so a build does not depend on Google. See google-fonts.cjs.
+process.env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = fileURLToPath(
+  new URL("./lib/web-fonts/google-fonts.cjs", import.meta.url)
+);
 
 /**
  * Files the OCR verifier (lib/ocr.ts) needs at runtime that the tracer cannot
