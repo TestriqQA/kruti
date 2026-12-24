@@ -952,11 +952,16 @@ export default function PostEditorClient({
 
   async function handleRemoveImage() {
     try {
-      await fetch(`/api/content/${post.id}`, {
+      const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ imageUrl: null, carouselImages: null }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "Couldn't remove the image", "error");
+        return;
+      }
       setImageUrl(null);
       setCarouselImages([]);
       setCarouselIndex(0);
@@ -999,11 +1004,16 @@ export default function PostEditorClient({
 
   async function handleRemoveDocument() {
     try {
-      await fetch(`/api/content/${post.id}`, {
+      const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ documentUrl: null, documentName: null }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "Couldn't remove the PDF", "error");
+        return;
+      }
       setDocumentUrl(null);
       setDocumentName(null);
       toast("PDF removed", "info");
