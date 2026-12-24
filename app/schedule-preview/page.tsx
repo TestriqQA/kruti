@@ -9,7 +9,7 @@
  * unnoticed in the first place.
  *
  * This renders the real postScheduleKind(), the real scheduleNote() and the
- * real StatusBadge against fixed timestamps, so all six states are on one
+ * real StatusBadge against fixed timestamps, so all seven states are on one
  * screen at once.
  *
  * DEV ONLY. Not linked from anywhere, and 404s in production - same as
@@ -39,6 +39,7 @@ const CASES: Array<{ what: string; post: SchedulablePost }> = [
   { what: "Published to LinkedIn", post: { status: "published", postedToLinkedIn: true, scheduledAt: ago(100) } },
   { what: "Ready, due tomorrow", post: { status: "ready", postedToLinkedIn: false, scheduledAt: ahead(24) } },
   { what: "Ready, time passed an hour ago", post: { status: "ready", postedToLinkedIn: false, scheduledAt: ago(1) } },
+  { what: "Ready, time passed an hour ago and the attempt failed", post: { status: "ready", postedToLinkedIn: false, scheduledAt: ago(1), postError: "LinkedIn is having trouble right now. Try again in a few minutes." } },
   { what: `Ready, exactly ${AUTO_POST_STALE_HOURS}h ago (last moment the cron still has it)`, post: { status: "ready", postedToLinkedIn: false, scheduledAt: ago(AUTO_POST_STALE_HOURS) } },
   { what: `Ready, ${AUTO_POST_STALE_HOURS}h + 1ms ago (one millisecond too late)`, post: { status: "ready", postedToLinkedIn: false, scheduledAt: new Date(NOW.getTime() - AUTO_POST_STALE_MS - 1).toISOString() } },
   { what: "Ready, time passed 146 days ago (a real row in the dev database)", post: { status: "ready", postedToLinkedIn: false, scheduledAt: "2026-06-26T08:30:00Z" } },

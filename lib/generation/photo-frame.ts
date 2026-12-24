@@ -4,7 +4,7 @@ import { getImageCategory } from "@/lib/image-categories";
 import { produceVerifiedImage, WEB_IMAGE_BUDGET_MS } from "@/lib/generation/image-pipeline";
 import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
 import { checkActiveSubscription } from "@/lib/subscription-check";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
 import { isPostUpload, NotOurFileError, readFile, storageKey } from "@/lib/storage";
 import { PhotoError, preparePhoto } from "@/lib/render/photo";
@@ -74,7 +74,9 @@ export async function runPhotoFrame(
   }
   send({ type: "preflight", key: "profile", status: "done" });
 
-  const rl = checkRateLimit(userId, "image-gen", RATE_LIMITS.imageGeneration);
+  // Its own count, same size: framing a photo makes no paid image, and used to
+  // eat into the limit for generating one.
+  const rl = checkRateLimit(userId, "photo-frame", RATE_LIMITS.imageGeneration);
   if (!rl.allowed) {
     const message = `Too many requests. Try again in ${rl.retryAfterSecs}s.`;
     send({ type: "preflight", key: "ratelimit", status: "error", message });
@@ -151,6 +153,7 @@ export async function runPhotoFrame(
   if (stopIfCancelled(signal, send)) return;
 
   if (!result.ok) {
+    refundRateLimit(userId, "photo-frame");
     const message =
       result.reason === "degraded"
         ? "AI is temporarily unavailable, so the caption could not be written. Please try again shortly."

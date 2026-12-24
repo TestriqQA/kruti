@@ -12,7 +12,7 @@ import { DECK_VARIANTS } from "@/lib/render/templates/deck";
 import { layoutVariantFor } from "@/lib/image-themes";
 import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
 import { checkActiveSubscription } from "@/lib/subscription-check";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
@@ -98,6 +98,7 @@ export async function runCarouselGeneration(
     include: { plan: { include: { user: true } } },
   });
   if (!post) {
+    refundRateLimit(userId, "image-gen");
     send({ type: "preflight", key: "post", status: "error", message: "Post not found" });
     send({ type: "error", message: "Post not found" });
     return;
@@ -107,6 +108,7 @@ export async function runCarouselGeneration(
   // Per-post generation cap (a whole carousel consumes one; admins are exempt)
   const isAdmin = post.plan.user.role === "admin";
   const sendLimitReached = () => {
+    refundRateLimit(userId, "image-gen");
     const message = `Image generation limit reached (${IMAGE_GEN_LIMIT_PER_POST} per post). You can still upload custom images.`;
     send({ type: "preflight", key: "quota", status: "error", message, remaining: 0, limit: IMAGE_GEN_LIMIT_PER_POST });
     send({ type: "error", message, remaining: 0, limit: IMAGE_GEN_LIMIT_PER_POST });
@@ -490,6 +492,9 @@ export async function runCarouselGeneration(
   } finally {
     // Cancelled, empty deck, out of time or thrown: nothing was saved, so the
     // user keeps the generation.
+    // A failed run gives back its place in the five-minute limit too; a
+    // cancelled one does not (see the single-image run).
+    if (!saved && !signal?.aborted) refundRateLimit(userId, "image-gen");
     await refundReservation();
   }
 }

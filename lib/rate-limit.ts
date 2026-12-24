@@ -90,6 +90,40 @@ export function isRateLimited(
   return entry.timestamps.filter((t) => t > windowStart).length >= config.maxRequests;
 }
 
+/**
+ * Gives back the newest hit recorded for `key:action`. For work that turned out
+ * not to use the thing the limit protects. Reserving first and giving back
+ * afterwards means requests running at the same time can never exceed the limit.
+ */
+export function refundRateLimit(userId: string, action: string): void {
+  store.get(`${userId}:${action}`)?.timestamps.pop();
+}
+
+/** How long a finished strategy may be followed by its posts. */
+const POSTS_TICKET_MS = 15 * 60 * 1000;
+
+/**
+ * Generate is two requests, strategy and then posts, and both used to count
+ * against the text limit. Someone near the limit got the strategy and was then
+ * refused the posts. A finished strategy now carries one ticket for the posts
+ * step, so a Generate that starts is never refused half-way for its rate.
+ */
+export function grantPostsRun(userId: string): void {
+  const key = `${userId}:generate-posts-ticket`;
+  const entry = store.get(key) ?? { timestamps: [] };
+  entry.timestamps.push(Date.now());
+  store.set(key, entry);
+}
+
+/** Uses up one ticket. False when there is none, and the usual limit applies. */
+export function takePostsRun(userId: string): boolean {
+  const entry = store.get(`${userId}:generate-posts-ticket`);
+  if (!entry) return false;
+  const now = Date.now();
+  entry.timestamps = entry.timestamps.filter((t) => now - t < POSTS_TICKET_MS);
+  return entry.timestamps.shift() !== undefined;
+}
+
 // Preset configs for different endpoint types
 export const RATE_LIMITS = {
   /** AI generation endpoints (Gemini calls) - 10 requests per 5 minutes */

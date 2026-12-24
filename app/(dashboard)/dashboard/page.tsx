@@ -3,7 +3,8 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import DashboardClient from "@/components/DashboardClient";
-import { getNextScheduledSlots, toZonedDayKey } from "@/lib/timezone";
+import { getNextScheduledSlots, toZonedDayKey, localTimeToUTC } from "@/lib/timezone";
+import { publishedAt } from "@/lib/published-at";
 import { parsePostingSchedule, POSTS_PER_BATCH } from "@/lib/posting-schedule";
 import { postsRemainingInCycle, postLimitFor } from "@/lib/post-quota";
 import { assessProfile } from "@/lib/profile-completeness";
@@ -63,14 +64,19 @@ export default async function DashboardPage() {
         status: true,
         weekNumber: true,
         postedToLinkedIn: true,
+        postError: true,
         // The dashboard of a product that generates artwork showed none of it.
         imageUrl: true,
       },
     }),
   ]);
 
+  const timezone = user?.timezone || "Asia/Kolkata";
+  // The first moment of this month where the user is.
+  const startOfMonth = localTimeToUTC(`${toZonedDayKey(now, timezone).slice(0, 7)}-01`, "00:00", timezone);
+
   // Also count posts that are posted to LinkedIn (safety net for status mismatch)
-  const [linkedInPostedCount, alreadyScheduled, subscription] = await Promise.all([
+  const [linkedInPostedCount, alreadyScheduled, subscription, publishedLately] = await Promise.all([
     prisma.post.count({
       where: { plan: { userId: session.user.id }, postedToLinkedIn: true },
     }),
@@ -88,6 +94,15 @@ export default async function DashboardPage() {
       where: { userId: session.user.id },
       select: { postsGeneratedThisCycle: true, currentPeriodEnd: true, status: true, createdAt: true, cyclePostsResetAt: true, trialEnd: true },
     }),
+    // Publishing writes the row, so a post published this month was updated this month.
+    prisma.post.findMany({
+      where: {
+        plan: { userId: session.user.id },
+        updatedAt: { gte: startOfMonth },
+        OR: [{ postedToLinkedIn: true }, { status: "published" }],
+      },
+      select: { linkedinPostId: true, scheduledAt: true, createdAt: true },
+    }),
   ]);
 
   // Posts per batch, and the exact dates that batch will land on. This calls the
@@ -95,7 +110,6 @@ export default async function DashboardPage() {
   // here is the range the user actually gets.
   const postingSchedule = parsePostingSchedule(user?.postingSchedule);
   const postsPerBatch = POSTS_PER_BATCH;
-  const timezone = user?.timezone || "Asia/Kolkata";
   const occupiedDays = new Set(
     alreadyScheduled.map((p) => toZonedDayKey(p.scheduledAt as Date, timezone))
   );
@@ -142,6 +156,7 @@ export default async function DashboardPage() {
         status: true,
         weekNumber: true,
         postedToLinkedIn: true,
+        postError: true,
         imageUrl: true,
       },
     });
@@ -157,11 +172,9 @@ export default async function DashboardPage() {
   // numbers, not rows.
   // Each stat card says something only IT can say, rather than four copies of
   // the same sparkline. These are cheap derivations of rows the page already has.
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const madeThisMonth = trendRows.filter((r) => new Date(r.createdAt) >= startOfMonth).length;
-  const publishedThisMonth = trendRows.filter(
-    (r) => new Date(r.createdAt) >= startOfMonth && (r.postedToLinkedIn || r.status === "published")
-  ).length;
+  // By the day it went out, not the day it was written.
+  const publishedThisMonth = publishedLately.filter((p) => publishedAt(p, now) >= startOfMonth).length;
   const nextOut = postsToShow.find(
     (p) => !p.postedToLinkedIn && p.status === "ready" && p.scheduledAt
   );

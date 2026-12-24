@@ -5,7 +5,7 @@ import {
   Sparkles, FileText, ChevronLeft, ChevronRight, Linkedin, GripVertical,
   CalendarDays, CheckCircle, Clock, LayoutGrid, Loader2,
 } from "lucide-react";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/utils";
@@ -18,15 +18,11 @@ import { toZonedTime, formatInTimeZone, fromZonedTime } from "date-fns-tz";
 interface Post {
   id: string;
   title: string;
-  postType: string;
   style?: string | null;
   scheduledAt: Date | string | null;
   status: string;
-  body: string;
-  imageUrl?: string | null;
   postedToLinkedIn?: boolean;
-  linkedinPostId?: string | null;
-  weekStart: Date | string;
+  postError?: string | null;
 }
 
 interface Props {
@@ -68,8 +64,22 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
   const days = eachDayOfInterval({ start: startOfMonth(monthDate), end: endOfMonth(monthDate) });
   const startDay = getDay(startOfMonth(monthDate));
 
+  // The posts of the month on screen. Worked out once per month or change of
+  // posts: every day cell reads it, and dragging draws them all again.
+  const shownYear = currentDate.getFullYear();
+  const shownMonth = currentDate.getMonth();
+  const monthPosts = useMemo(
+    () =>
+      posts.filter((p) => {
+        if (!p.scheduledAt) return false;
+        const d = toZonedTime(new Date(p.scheduledAt), userTimezone);
+        return d.getFullYear() === shownYear && d.getMonth() === shownMonth;
+      }),
+    [posts, shownYear, shownMonth, userTimezone]
+  );
+
   function getPostsForDay(date: Date): Post[] {
-    return posts.filter((p) => {
+    return monthPosts.filter((p) => {
       if (!p.scheduledAt) return false;
       const postLocalDate = toZonedTime(new Date(p.scheduledAt), userTimezone);
       return isSameDay(postLocalDate, date);
@@ -151,13 +161,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
   function groupByWeek() {
     const weeks: Map<string, { weekLabel: string; weekStart: Date; posts: Post[] }> = new Map();
 
-    const filtered = posts.filter((p) => {
-      if (!p.scheduledAt) return false;
-      const d = toZonedTime(new Date(p.scheduledAt), userTimezone);
-      return d.getFullYear() === currentDate.getFullYear() && d.getMonth() === currentDate.getMonth();
-    });
-
-    filtered.forEach((post) => {
+    monthPosts.forEach((post) => {
       const d = toZonedTime(new Date(post.scheduledAt!), userTimezone);
       const weekMon = startOfWeek(d, { weekStartsOn: 1 });
       const key = weekMon.toISOString();
@@ -176,19 +180,10 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
 
   const weekGroups = groupByWeek();
   const hasAnyPosts = posts.length > 0;
-  const monthHasPosts = posts.some((p) => {
-    if (!p.scheduledAt) return false;
-    const d = toZonedTime(new Date(p.scheduledAt), userTimezone);
-    return d.getFullYear() === currentDate.getFullYear() && d.getMonth() === currentDate.getMonth();
-  });
+  const monthHasPosts = monthPosts.length > 0;
 
   /* ── Month readings. Each card says something only it can say, the same way
         the dashboard cards do. ─────────────────────────────────────────── */
-  const monthPosts = posts.filter((p) => {
-    if (!p.scheduledAt) return false;
-    const d = toZonedTime(new Date(p.scheduledAt), userTimezone);
-    return d.getFullYear() === currentDate.getFullYear() && d.getMonth() === currentDate.getMonth();
-  });
   const monthScheduled = monthPosts.filter((p) => !p.postedToLinkedIn && p.status === "ready");
   const monthPublished = monthPosts.filter((p) => p.postedToLinkedIn || p.status === "published");
   const monthDrafts = monthPosts.filter((p) => !p.postedToLinkedIn && p.status === "draft");
@@ -218,6 +213,7 @@ export default function CalendarClient({ posts: initialPosts, userTimezone = "As
     due: "bg-violet",
     draft: "bg-violet",
     published: "bg-ok",
+    failed: "bg-bad",
     missed: "bg-bad",
     unscheduled: "bg-bad",
   };

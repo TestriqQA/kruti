@@ -1,6 +1,9 @@
 /** Posts a paying user may generate per billing cycle. */
 export const POST_LIMIT_PER_CYCLE = 30;
 
+/** Posts one "Generate images" run takes, on the website and in the app. */
+export const MAX_BULK_IMAGE_POSTS = 10;
+
 /**
  * Posts a user may generate during the 7-day free trial.
  *

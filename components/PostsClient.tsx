@@ -17,6 +17,7 @@ import { postScheduleKind, needsAttention, type PostScheduleKind } from "@/lib/p
 import PostImage from "@/components/PostImage";
 import GeneratePostsButton from "@/components/GeneratePostsButton";
 import { useGeneration } from "@/components/GenerationProvider";
+import { MAX_BULK_IMAGE_POSTS } from "@/lib/post-quota";
 import { PREVIEW_TOOLS_ENABLED } from "@/lib/preview-tools";
 
 interface Post {
@@ -31,6 +32,7 @@ interface Post {
   imageUrl?: string | null;
   postedToLinkedIn?: boolean;
   linkedinPostId?: string | null;
+  postError?: string | null;
   weekLabel: string;
 }
 
@@ -172,10 +174,13 @@ export default function PostsClient({
   posts: initialPosts,
   recentPlan,
   postsRemaining,
+  initialStatus = "all",
 }: {
   posts: Post[];
   recentPlan: { strategy: string; weekStart: Date | string } | null;
   postsRemaining: number;
+  /** Status filter to start with, from /posts?status=... */
+  initialStatus?: string;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -207,7 +212,7 @@ export default function PostsClient({
   }, [lastImageBatch]);
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("all");
-  const [filterStatus, setFilterStatus] = useState("all");
+  const [filterStatus, setFilterStatus] = useState(initialStatus);
   // Rows drawn: never fewer than the posts that came with text, which is what
   // this page always showed, plus what "Show more" has added.
   const [extraRows, setExtraRows] = useState(0);
@@ -405,8 +410,12 @@ export default function PostsClient({
       if (!res.ok) throw new Error(data.error || "Action failed");
 
       if (action === "delete") {
-        setPosts((prev) => prev.filter((p) => !selected.has(p.id)));
-        showFeedback(`${data.deleted} post${data.deleted !== 1 ? "s" : ""} deleted`);
+        // Published posts are never deleted here, so they stay in the list.
+        setPosts((prev) => prev.filter((p) => !selected.has(p.id) || p.postedToLinkedIn));
+        showFeedback(
+          `${data.deleted} post${data.deleted !== 1 ? "s" : ""} deleted` +
+            (data.skippedPublished > 0 ? ` - ${data.skippedPublished} skipped (already on LinkedIn)` : "")
+        );
       } else if (action === "schedule-time") {
         // Update status to ready; actual date+time refreshed via router.refresh()
         setPosts((prev) =>
@@ -471,7 +480,25 @@ export default function PostsClient({
   }
 
   function handleBulkImageGen() {
-    startImageGeneration(Array.from(selected));
+    let ids = Array.from(selected);
+    if (ids.length > MAX_BULK_IMAGE_POSTS) {
+      // Posts that already have an image are skipped by the run anyway, so they
+      // must not use up its places.
+      const withImage = new Set(posts.filter((p) => p.imageUrl).map((p) => p.id));
+      ids = ids.filter((id) => !withImage.has(id));
+      if (ids.length === 0) {
+        toast("All the selected posts already have images.", "info");
+        return;
+      }
+      if (ids.length > MAX_BULK_IMAGE_POSTS) {
+        toast(
+          `You can generate images for up to ${MAX_BULK_IMAGE_POSTS} posts at a time. ${ids.length} of the selected posts have no image yet, so please select fewer.`,
+          "info"
+        );
+        return;
+      }
+    }
+    startImageGeneration(ids);
     // The run is detached now, so it can no longer clear this for us.
     clearSelection();
   }
@@ -500,8 +527,11 @@ export default function PostsClient({
   // Posts the cron will never take by itself: either their time ran out or they
   // have no time at all. Both are status "ready", which is exactly why the
   // reading below counted them as queued and could name a date in the PAST as
-  // the next one going out.
-  const strandedPosts = posts.filter((p) => needsAttention(postScheduleKind(p)));
+  // the next one going out. Posts whose last attempt failed are counted apart:
+  // they need a look, not a new date.
+  const attentionPosts = posts.filter((p) => needsAttention(postScheduleKind(p)));
+  const strandedPosts = attentionPosts.filter((p) => postScheduleKind(p) !== "failed");
+  const failedCount = attentionPosts.length - strandedPosts.length;
   const nextOut = [...readyPosts]
     .filter((p) => p.scheduledAt && !needsAttention(postScheduleKind(p)))
     .sort((a, b) => new Date(a.scheduledAt!).getTime() - new Date(b.scheduledAt!).getTime())[0];
@@ -550,13 +580,15 @@ export default function PostsClient({
           note={
             strandedPosts.length > 0
               ? `${strandedPosts.length} need${strandedPosts.length === 1 ? "s" : ""} a new date`
-              : nextOut?.scheduledAt
+              : failedCount > 0
+                ? `${failedCount} could not be published`
+                : nextOut?.scheduledAt
                 ? `next goes out ${shortDate(nextOut.scheduledAt)}`
                 : "nothing queued"
           }
           icon={CheckCircle}
-          tone={strandedPosts.length > 0 ? "warn" : "ok"}
-          href="/posts"
+          tone={attentionPosts.length > 0 ? "warn" : "ok"}
+          href="/posts?status=ready"
         />
         <StatCard
           label="Published"
@@ -564,7 +596,7 @@ export default function PostsClient({
           note="live on LinkedIn"
           icon={Linkedin}
           tone="violet"
-          href="/posts"
+          href="/posts?status=published"
         />
         <StatCard
           label="Drafts"
@@ -572,7 +604,7 @@ export default function PostsClient({
           note={draftPosts.length > 0 ? "waiting for your review" : "nothing waiting"}
           icon={Clock}
           tone="warn"
-          href="/posts"
+          href="/posts?status=draft"
         />
       </div>
 

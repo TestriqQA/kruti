@@ -135,6 +135,8 @@ const STATUS: Record<PostScheduleKind, { label: string; className: string }> = {
   scheduled: { label: "Scheduled", className: "bg-brand-tint text-brand" },
   // Its time has passed and the cron still has it, so this is reassurance.
   due: { label: "Publishing", className: "bg-violet-tint text-violet" },
+  // The last attempt failed; the cron still retries, but it usually needs the user.
+  failed: { label: "Failed", className: "bg-bad-tint text-bad" },
   // These two never go out on their own. Red, because only the user can fix them.
   missed: { label: "Missed", className: "bg-bad-tint text-bad" },
   unscheduled: { label: "No date", className: "bg-bad-tint text-bad" },

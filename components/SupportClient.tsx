@@ -244,6 +244,10 @@ export default function SupportClient({
     });
   }
 
+  // Screenshots already stored, so pressing "Raise ticket" again after a failure
+  // does not store them a second time.
+  const uploadedRef = useRef(new WeakMap<File, TicketAttachment>());
+
   async function handleSubmit() {
     if (!canSubmit) return;
     setSubmitting(true);
@@ -254,12 +258,18 @@ export default function SupportClient({
       // rejected by the platform before reaching our route.
       const attachments: TicketAttachment[] = [];
       for (const p of picked) {
+        const stored = uploadedRef.current.get(p.file);
+        if (stored) {
+          attachments.push(stored);
+          continue;
+        }
         const fd = new FormData();
         fd.append("file", p.file);
         const res = await fetch("/api/support/attachment", { method: "POST", body: fd });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `Could not upload "${p.file.name}".`);
         attachments.push(data as TicketAttachment);
+        if (data.url) uploadedRef.current.set(p.file, data as TicketAttachment);
       }
 
       const res = await fetch("/api/support", {
@@ -268,6 +278,8 @@ export default function SupportClient({
         body: JSON.stringify({ category, description: description.trim(), attachments }),
       });
       const data = await res.json().catch(() => ({}));
+      // Refused as sent: a stored file may be gone, so upload them afresh next time.
+      if (res.status === 400) picked.forEach((p) => uploadedRef.current.delete(p.file));
       if (!res.ok) throw new Error(data.error || "Could not raise the ticket.");
 
       picked.forEach((p) => URL.revokeObjectURL(p.preview));

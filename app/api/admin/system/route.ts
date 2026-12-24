@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin";
+import nextPackage from "next/package.json";
 import { prisma } from "@/lib/prisma";
 import { cleanupOldImages } from "@/lib/image-cleanup";
-import * as fs from "fs";
-import * as path from "path";
 
 export async function GET() {
   const { error } = await requireAdmin();
@@ -32,26 +31,6 @@ export async function GET() {
     }),
   ]);
 
-  // Image storage stats
-  let imageStats = { fileCount: 0, totalSizeMB: 0 };
-  try {
-    const generatedDir = path.join(process.cwd(), "public", "generated");
-    if (fs.existsSync(generatedDir)) {
-      const files = fs.readdirSync(generatedDir).filter((f) => f !== ".gitkeep");
-      let totalBytes = 0;
-      for (const file of files) {
-        const stat = fs.statSync(path.join(generatedDir, file));
-        totalBytes += stat.size;
-      }
-      imageStats = {
-        fileCount: files.length,
-        totalSizeMB: Math.round((totalBytes / (1024 * 1024)) * 100) / 100,
-      };
-    }
-  } catch {
-    // ignore
-  }
-
   return NextResponse.json({
     counts: {
       users: userCount,
@@ -61,12 +40,11 @@ export async function GET() {
       posts: postCount,
       newsletters: newsletterCount,
     },
-    imageStats,
     recentErrors,
     environment: {
       nodeVersion: process.version,
-      nextVersion: "14.2.5",
-      database: "SQLite",
+      nextVersion: nextPackage.version,
+      database: "PostgreSQL",
     },
   });
 }

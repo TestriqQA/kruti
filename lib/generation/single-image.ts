@@ -4,7 +4,7 @@ import { resolveImageCategory } from "@/lib/image-categories";
 import { produceVerifiedImage, WEB_IMAGE_BUDGET_MS } from "@/lib/generation/image-pipeline";
 import { appendImageHistory, parseImageHistory } from "@/lib/image-history";
 import { checkActiveSubscription } from "@/lib/subscription-check";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, RATE_LIMITS, refundRateLimit } from "@/lib/rate-limit";
 import { checkProfileReady } from "@/lib/profile-guard";
 import type { SendFn } from "@/lib/ndjson";
 import { stopIfCancelled } from "@/lib/ndjson";
@@ -99,6 +99,7 @@ export async function runSingleImageGeneration(
 
   // Validate customPrompt to prevent prompt injection / resource exhaustion
   if (customPrompt && (typeof customPrompt !== "string" || customPrompt.length > 2000)) {
+    refundRateLimit(userId, "image-gen");
     const message = "Image prompt must be under 2000 characters";
     send({ type: "preflight", key: "input", status: "error", message });
     send({ type: "error", message, status: 400 });
@@ -116,6 +117,7 @@ export async function runSingleImageGeneration(
     include: { plan: { include: { user: true } } },
   });
   if (!post) {
+    refundRateLimit(userId, "image-gen");
     const message = "Post not found";
     send({ type: "preflight", key: "post", status: "error", message });
     send({ type: "error", message, status: 404 });
@@ -126,6 +128,7 @@ export async function runSingleImageGeneration(
   // Enforce per-post image generation limit (Admins have no limits)
   const isAdmin = post.plan.user.role === "admin";
   const sendLimitReached = () => {
+    refundRateLimit(userId, "image-gen");
     const message = `Image generation limit reached (${IMAGE_GEN_LIMIT_PER_POST} per post). You can still upload a custom image.`;
     send({ type: "preflight", key: "quota", status: "error", message });
     send({
@@ -192,6 +195,7 @@ export async function runSingleImageGeneration(
   // Set once the image is on the post; until then the reservation is refunded.
   let saved = false;
   let refunded = false;
+  let paidDraw = false;
   /**
    * Give the reserved slot back - a run that saved nothing must not cost the
    * user one of the post's generations (degraded, failed, out of time,
@@ -233,7 +237,11 @@ export async function runSingleImageGeneration(
       author: { name: post.plan.user.name, headline: post.plan.user.headline },
       deadline,
       signal,
-      onStage: (e) => send({ ...base, ...e }),
+      onStage: (e) => {
+        // The model only reaches its check with a picture that was paid for.
+        if (e.status === "verifying" && e.renderer === "model") paidDraw = true;
+        send({ ...base, ...e });
+      },
     });
 
     // A degraded spec means the text model was unavailable, so it knows nothing
@@ -305,6 +313,7 @@ export async function runSingleImageGeneration(
         imageUrl,
         remaining: IMAGE_GEN_LIMIT_PER_POST - row.imageGenCount,
         limit: IMAGE_GEN_LIMIT_PER_POST,
+        ...(isAdmin && { unlimited: true }),
       });
       return;
     }
@@ -327,6 +336,10 @@ export async function runSingleImageGeneration(
       error: result.message,
     });
   } finally {
+    // A run that failed does not use up the five-minute limit either, unless it
+    // was cancelled or had already paid for a picture: both get their generation
+    // back, so this limit is the only thing that stops paid draws in a loop.
+    if (!saved && !signal?.aborted && !paidDraw) refundRateLimit(userId, "image-gen");
     await refundReservation();
   }
 }

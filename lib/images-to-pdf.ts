@@ -10,7 +10,8 @@ const MAX_SLIDE_BYTES = 40 * 1024 * 1024;
  * the reliable way to publish a multi-image carousel as an organic member post.
  *
  * Only JPG and PNG can be embedded (pdf-lib limitation) — our carousel images
- * are AI-generated JPEG/PNG. Returns null if nothing could be embedded.
+ * are AI-generated JPEG/PNG. Returns null unless EVERY image was embedded: a
+ * deck with a slide missing must not be published.
  */
 export async function imagesToPdf(imageUrls: string[]): Promise<Uint8Array | null> {
   const pdfDoc = await PDFDocument.create();
@@ -47,6 +48,6 @@ export async function imagesToPdf(imageUrls: string[]): Promise<Uint8Array | nul
     }
   }
 
-  if (added === 0) return null;
+  if (added === 0 || added !== imageUrls.length) return null;
   return pdfDoc.save();
 }

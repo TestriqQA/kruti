@@ -567,6 +567,9 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
       let failure: string | null = null;
       let summary: string | null = null;
       let bulkGenerated = 0;
+      // Posts that set out as an AI picture and ended as a designed layout.
+      const aiRows = new Set<unknown>();
+      let fellBack = 0;
       let gateBlocked = false;
 
       try {
@@ -583,6 +586,9 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         await consumeNdjson(res, (ev) => {
           setImagePipeline((p) => (p ? applyImageEvent(p, ev) : p));
 
+          if (ev.type === "post" && ev.status === "brief" && ev.renderer === "model") aiRows.add(ev.index);
+          if (ev.type === "post" && ev.status === "done" && ev.renderer === "code" && aiRows.has(ev.index)) fellBack++;
+
           if (ev.type === "error") {
             failure = String(ev.message ?? "Image generation failed");
             gateBlocked = raiseProfileGate(ev) || gateBlocked;
@@ -596,6 +602,8 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
               // Posts whose per-post cap another run used up meanwhile -
               // unlike the time skips, running them again will not help.
               ev.skippedLimit ? ` - ${ev.skippedLimit} skipped, image limit reached` : ""
+            }${
+              fellBack > 0 ? ` - ${fellBack} made as a designed layout because the AI picture did not work out` : ""
             }`;
           }
         });
@@ -665,6 +673,10 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
       let failure: string | null = null;
       let gateBlocked = false;
       const outcome: { value: SingleImageResult | null } = { value: null };
+      let unlimited = false;
+      // Set out as an AI picture, ended as a designed layout.
+      let aiStyle = false;
+      let fellBack = false;
 
       try {
         const res = await fetch("/api/generate/image", {
@@ -697,6 +709,9 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         await consumeNdjson(res, (ev) => {
           setSingleImagePipeline((pl) => (pl ? applyImageEvent(pl, ev) : pl));
 
+          if (ev.type === "post" && ev.status === "brief") aiStyle = ev.renderer === "model";
+          if (ev.type === "post" && ev.status === "done") fellBack = aiStyle && ev.renderer === "code";
+
           if (ev.type === "error") {
             failure = String(ev.message ?? "Image generation failed");
             gateBlocked = raiseProfileGate(ev) || gateBlocked;
@@ -707,6 +722,7 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
               remaining: Number(ev.remaining ?? 0),
               limit: Number(ev.limit ?? 0),
             };
+            unlimited = ev.unlimited === true;
             // A run can finish with no image and still be a `done` - the models
             // all declined. That is a failure to the user even though the
             // transport succeeded.
@@ -724,14 +740,18 @@ export function GenerationProvider({ children }: { children: React.ReactNode }) 
         // mid-run comes back to the finished image rather than a dead spinner.
         if (outcome.value) setLastSingleImage(outcome.value);
         const remaining = outcome.value?.remaining ?? 0;
-        const text =
-          remaining > 0
-            ? `Image generated (${remaining} generation${remaining === 1 ? "" : "s"} remaining)`
-            : "Image generated (no more generations left for this post)";
+        const what = fellBack
+          ? "The AI picture did not work out this time, so we made a designed layout instead"
+          : "Image generated";
+        const text = unlimited
+          ? what
+          : remaining > 0
+            ? `${what} (${remaining} generation${remaining === 1 ? "" : "s"} remaining)`
+            : `${what} (no more generations left for this post)`;
         setSingleImagePipeline((pl) =>
           pl ? { ...pl, running: false, done: true, summary: text } : pl
         );
-        toast(text, "success");
+        toast(text, fellBack ? "info" : "success");
         router.refresh();
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {

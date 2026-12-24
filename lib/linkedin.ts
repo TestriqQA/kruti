@@ -28,6 +28,16 @@ export interface LinkedInProfile {
   skills?: string[];
 }
 
+/** The name to store for a LinkedIn account. Many people have only one name there. */
+export function linkedInDisplayName(p: {
+  given_name?: string | null;
+  family_name?: string | null;
+  name?: string | null;
+  email?: string | null;
+}): string {
+  return `${p.given_name ?? ""} ${p.family_name ?? ""}`.trim() || p.name?.trim() || p.email || "";
+}
+
 export async function syncLinkedInProfile(
   userId: string,
   accessToken: string

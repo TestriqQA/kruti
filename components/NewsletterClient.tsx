@@ -12,6 +12,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import { useHydrated } from "@/hooks/useHydrated";
 import { StatCard, StatusBadge } from "@/components/dashboard/bits";
 import { raiseProfileGate } from "@/lib/profile-gate";
+import { newsletterDelay } from "@/lib/newsletter-schedule";
 import { useToast } from "@/components/Toast";
 import { useSession } from "next-auth/react";
 
@@ -39,6 +40,8 @@ interface Props {
   newsletters: Newsletter[];
   currentMonth: number;
   currentYear: number;
+  /** When the server read the list. */
+  loadedAt: string;
 }
 
 function statusBadge(status: string) {
@@ -49,13 +52,16 @@ function statusBadge(status: string) {
   return <span className="px-2 py-0.5 rounded-full text-xs bg-card-muted text-text-2 font-medium">Draft</span>;
 }
 
-export default function NewsletterClient({ newsletters: initial, currentMonth, currentYear }: Props) {
+export default function NewsletterClient({ newsletters: initial, currentMonth, currentYear, loadedAt }: Props) {
   const router = useRouter();
   const { data: sessionData } = useSession();
   const isTrialExpired = sessionData?.user?.subscriptionStatus === "trialing" &&
     sessionData?.user?.trialEnd != null && new Date(sessionData.user.trialEnd) < new Date();
   const { toast } = useToast();
   const [newsletters, setNewsletters] = useState<Newsletter[]>(initial);
+  // Goes with the list above, which is read once: a refresh brings a newer time
+  // but not a newer list.
+  const [listReadAt] = useState(loadedAt);
   const [generating, setGenerating] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(initial[0]?.id ?? null);
 
@@ -199,6 +205,7 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
             <NewsletterCard
               key={nl.id}
               newsletter={nl}
+              loadedAt={listReadAt}
               expanded={expandedId === nl.id}
               onToggle={() => setExpandedId(expandedId === nl.id ? null : nl.id)}
               onUpdate={updateNewsletter}
@@ -215,12 +222,14 @@ export default function NewsletterClient({ newsletters: initial, currentMonth, c
 
 function NewsletterCard({
   newsletter,
+  loadedAt,
   expanded,
   onToggle,
   onUpdate,
   onDelete,
 }: {
   newsletter: Newsletter;
+  loadedAt: string;
   expanded: boolean;
   onToggle: () => void;
   onUpdate: (n: Newsletter) => void;
@@ -280,6 +289,8 @@ function NewsletterCard({
         const data = await res.json().catch(() => ({}));
         setSendError(data.error ?? "Could not save changes");
       }
+    } catch {
+      setSendError("Could not reach the server. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -305,12 +316,15 @@ function NewsletterCard({
     setSendError(null);
     try {
       const res = await fetch(`/api/newsletter/${newsletter.id}/send`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) {
-        setSendError(data.error ?? "Send failed");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.newsletter) {
+        setSendError(data?.error ?? "Send failed");
       } else {
         onUpdate(data.newsletter as Newsletter);
       }
+    } catch {
+      // The request may have got through, so this does not say "not sent".
+      setSendError("Could not reach the server. Reload to check whether it was sent.");
     } finally {
       setSending(false);
     }
@@ -318,9 +332,18 @@ function NewsletterCard({
 
   async function handleDelete() {
     setDeleting(true);
+    setSendError(null);
     try {
-      await fetch(`/api/newsletter/${newsletter.id}`, { method: "DELETE" });
-      onDelete();
+      const res = await fetch(`/api/newsletter/${newsletter.id}`, { method: "DELETE" });
+      // 404: already deleted, in another tab for instance.
+      if (res.ok || res.status === 404) {
+        onDelete();
+      } else {
+        const data = await res.json().catch(() => null);
+        setSendError(data?.error ?? "Could not delete the newsletter. Please try again.");
+      }
+    } catch {
+      setSendError("Could not reach the server. Please try again.");
     } finally {
       setDeleting(false);
       setShowDeleteConfirm(false);
@@ -328,6 +351,9 @@ function NewsletterCard({
   }
 
   const isSent = newsletter.status === "sent";
+  // As of when the list was read, not now: in a page left open, one that has gone
+  // out since would still read "scheduled" here and be called not sent.
+  const delay = newsletterDelay(newsletter, new Date(loadedAt));
 
   return (
     <>
@@ -359,6 +385,13 @@ function NewsletterCard({
                   </span>
                 )}
               </p>
+              {delay && (
+                <p className="mt-1 text-[12px] text-bad">
+                  {delay === "late"
+                    ? "This has not been sent yet. We will keep trying, or you can press Send Now."
+                    : "This could not be sent and we have stopped trying. Press Send Now or pick a new time."}
+                </p>
+              )}
             </div>
           </div>
 
@@ -662,22 +695,29 @@ function ScheduleModal({
   const [error, setError] = useState<string | null>(null);
 
   async function handleSave() {
+    const at = new Date(`${date}T${time}`);
+    if (Number.isNaN(at.getTime())) {
+      setError("Pick a date and time");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const scheduledAt = new Date(`${date}T${time}`).toISOString();
+      const scheduledAt = at.toISOString();
       const res = await fetch(`/api/newsletter/${newsletter.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scheduledAt }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Failed to schedule");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setError(data?.error ?? "Failed to schedule");
       } else {
         onSaved(data as Newsletter);
         onClose();
       }
+    } catch {
+      setError("Could not reach the server. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -685,17 +725,22 @@ function ScheduleModal({
 
   async function handleUnschedule() {
     setSaving(true);
+    setError(null);
     try {
       const res = await fetch(`/api/newsletter/${newsletter.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scheduledAt: null }),
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
         onSaved(data as Newsletter);
         onClose();
+      } else {
+        setError(data?.error ?? "Could not unschedule. Please try again.");
       }
+    } catch {
+      setError("Could not reach the server. Please try again.");
     } finally {
       setSaving(false);
     }

@@ -43,7 +43,7 @@ import { useAutoSave } from "@/hooks/useAutoSave";
 import { useSession } from "next-auth/react";
 import { formatInTimeZone } from "date-fns-tz";
 import { fromZonedTime } from "date-fns-tz";
-import { assemblePostText, LINKEDIN_TEXT_LIMIT, WATERMARK_TEXT } from "@/lib/post-text";
+import { assemblePostText, LINKEDIN_TEXT_LIMIT, WATERMARK_TEXT, parseStoredHashtags } from "@/lib/post-text";
 import { parseImageHistory } from "@/lib/image-history";
 import { raiseProfileGate } from "@/lib/profile-gate";
 import {
@@ -106,6 +106,7 @@ export default function PostEditorClient({
   postTotal = 0,
   profileComplete = true,
   entitled = true,
+  isAdmin = false,
 }: {
   post: Post;
   postSignature: string | null;
@@ -124,6 +125,8 @@ export default function PostEditorClient({
    */
   profileComplete?: boolean;
   entitled?: boolean;
+  /** From the server: the client session arrives after the first render. */
+  isAdmin?: boolean;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -248,12 +251,12 @@ export default function PostEditorClient({
     initDate ? formatInTimeZone(initDate, userTimezone, "HH:mm") : "09:00"
   );
 
-  const { data: session } = useSession();
-  const isAdmin = session?.user?.role === "admin";
-  const IMAGE_GEN_LIMIT: number = isAdmin ? Infinity : 2;
-  const [imageGenRemaining, setImageGenRemaining] = useState(
-    isAdmin ? Infinity : Math.max(0, IMAGE_GEN_LIMIT - (post.imageGenCount || 0))
+  const IMAGE_GEN_LIMIT: number = 2;
+  const [generationsLeft, setGenerationsLeft] = useState(
+    Math.max(0, IMAGE_GEN_LIMIT - (post.imageGenCount || 0))
   );
+  // The server puts no limit on admins, so neither does this screen.
+  const imageGenRemaining = isAdmin ? Infinity : generationsLeft;
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   // Image generation runs in GenerationProvider, which sits above every page.
@@ -320,7 +323,19 @@ export default function PostEditorClient({
     post.hashtags ? JSON.parse(post.hashtags) : []
   );
   // Version history - stores previous content before regeneration
-  const [previousVersion, setPreviousVersion] = useState<{ title: string; body: string; hashtags: string[] } | null>(null);
+  // Newest last. More than one, because a variant applied after a regenerate must
+  // not cost the user the text they had before both.
+  const [undoStack, setUndoStack] = useState<{ title: string; body: string; hashtags: string[]; humanMode: boolean }[]>([]);
+  const previousVersion = undoStack[undoStack.length - 1] ?? null;
+  // While an Undo is being saved: typing would be replaced by its result, and a
+  // publish would send the text it is taking back.
+  const [undoing, setUndoing] = useState(false);
+  // An Undo that could not be saved leaves the server's writing mode unknown.
+  const modeUnsavedRef = useRef(false);
+  function keepForUndo() {
+    const current = { ...latestTextRef.current, humanMode };
+    setUndoStack((stack) => [...stack.slice(-4), current]);
+  }
   // The text on screen right now. A regenerate takes many seconds, so what Undo
   // restores is read when the new text arrives, not when the request started.
   const latestTextRef = useRef({ title, body, hashtags });
@@ -426,6 +441,9 @@ export default function PostEditorClient({
           gaps: Array.isArray(data.gaps) ? data.gaps : [],
         });
         toast(data.error || "Could not save this post", "error");
+        // Published from another tab or by auto-publish: load that state, which
+        // locks the text here.
+        if (data.alreadyPublished) router.refresh();
         return false;
       }
 
@@ -540,7 +558,7 @@ export default function PostEditorClient({
       } finally {
         setSaving(false);
       }
-      setPreviousVersion({ ...latestTextRef.current });
+      keepForUndo();
       markSaved(newText);
       if (newMode !== undefined) setHumanMode(newMode);
       setTitle(newText.title);
@@ -559,13 +577,58 @@ export default function PostEditorClient({
     }
   }
 
-  function handleUndoRegenerate() {
-    if (!previousVersion) return;
-    setTitle(previousVersion.title);
-    setBody(previousVersion.body);
-    setHashtags(previousVersion.hashtags);
-    setPreviousVersion(null);
-    toast("Previous version restored - save to keep changes", "info");
+  /**
+   * Puts the previous version back, on screen and on the server: text, hashtags
+   * and writing mode together. Autosave sends no hashtags, so an Undo that only
+   * changed the screen left the old text stored with the new version's hashtags.
+   *
+   * The server goes first: if the post is being published, nothing changes here
+   * either, and the Undo is still there.
+   */
+  async function handleUndo() {
+    if (!previousVersion || saving || regenerating || rewriteLocked) return;
+    const prev = previousVersion;
+    setSaving(true);
+    setUndoing(true);
+    try {
+      // An autosave still on its way goes first, so it cannot land on top.
+      await flushAutoSave();
+      const request = fetch(`/api/content/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: prev.title,
+          body: prev.body,
+          hashtags: prev.hashtags,
+          ...((prev.humanMode !== humanMode || modeUnsavedRef.current) && { humanModeOverride: prev.humanMode }),
+          rewrite: true,
+        }),
+      }).catch(() => null);
+      manualSaveRef.current = request;
+      const res = await request;
+      if (res?.status === 409) {
+        const refused = await res.json().catch(() => ({}));
+        toast(refused.error || "This post is being published, so its text was not changed.", "error");
+        router.refresh();
+        return;
+      }
+      if (res?.ok) markSaved({ title: prev.title, body: prev.body });
+      modeUnsavedRef.current = !res?.ok;
+      setTitle(prev.title);
+      setBody(prev.body);
+      setHashtags(prev.hashtags);
+      setHumanMode(prev.humanMode);
+      setUndoStack((stack) => stack.slice(0, -1));
+      if (res?.ok) {
+        toast("Previous version restored", "success");
+        router.refresh();
+      } else {
+        toast("Previous version restored - save to keep changes", "info");
+      }
+    } finally {
+      setUndoing(false);
+      setSaving(false);
+    }
   }
 
   // Add a newly produced image set to the in-session gallery (server already
@@ -638,7 +701,26 @@ export default function PostEditorClient({
   // Fire and forget: the provider owns the run, the pipeline and the toast.
   // The result comes back through lastSingleImage, applied by the effect below,
   // which is what lets it survive this component unmounting.
+  /**
+   * One media run at a time for a post. An image, a carousel and a framed photo
+   * each replace the others when they are saved, so with two running together
+   * whichever finished last silently won, and both generations were spent.
+   */
+  function otherMediaRunBusy(starting: "image" | "carousel"): boolean {
+    const running = framing
+      ? "Your photo is being framed."
+      : starting === "image" && generatingCarousel
+        ? "A carousel is being generated for this post."
+        : starting === "carousel" && generatingImage
+          ? "An image is being generated for this post."
+          : null;
+    if (!running) return false;
+    toast(`${running} Wait for it to finish, then try again.`, "info");
+    return true;
+  }
+
   function handleGenerateImage() {
+    if (otherMediaRunBusy("image")) return;
     startSingleImageGeneration(post.id);
   }
 
@@ -660,13 +742,14 @@ export default function PostEditorClient({
       setDocumentUrl(null);
       setDocumentName(null);
     }
-    setImageGenRemaining(lastSingleImage.remaining);
+    setGenerationsLeft(lastSingleImage.remaining);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastSingleImage, post.id]);
 
   // Same arrangement as the image run: the provider owns the stream, the
   // progress modal and the toast, so none of it dies when this page unmounts.
   function handleGenerateCarousel() {
+    if (otherMediaRunBusy("carousel")) return;
     startCarouselGeneration(post.id);
   }
 
@@ -686,7 +769,7 @@ export default function PostEditorClient({
       setDocumentUrl(null);
       setDocumentName(null);
     }
-    if (lastCarousel.remaining !== null) setImageGenRemaining(lastCarousel.remaining);
+    if (lastCarousel.remaining !== null) setGenerationsLeft(lastCarousel.remaining);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastCarousel, post.id]);
 
@@ -759,7 +842,7 @@ export default function PostEditorClient({
    */
   async function handlePostToLinkedIn() {
     setShowPublishChecklist(false);
-    if (regenerating || publishing) return;
+    if (regenerating || undoing || publishing) return;
     setPublishing(true);
     try {
       await publishPost();
@@ -926,11 +1009,16 @@ export default function PostEditorClient({
 
   async function handleRemoveImage() {
     try {
-      await fetch(`/api/content/${post.id}`, {
+      const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ imageUrl: null, carouselImages: null }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "Couldn't remove the image", "error");
+        return;
+      }
       setImageUrl(null);
       setCarouselImages([]);
       setCarouselIndex(0);
@@ -973,11 +1061,16 @@ export default function PostEditorClient({
 
   async function handleRemoveDocument() {
     try {
-      await fetch(`/api/content/${post.id}`, {
+      const res = await fetch(`/api/content/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ documentUrl: null, documentName: null }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "Couldn't remove the PDF", "error");
+        return;
+      }
       setDocumentUrl(null);
       setDocumentName(null);
       toast("PDF removed", "info");
@@ -996,6 +1089,13 @@ export default function PostEditorClient({
         body: JSON.stringify({ action: "delete", postIds: [post.id] }),
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.deleted === 0) {
+          // Published from another tab or by auto-publish since this page loaded.
+          toast("This post is already on LinkedIn, so it was not deleted.", "error");
+          router.refresh();
+          return;
+        }
         toast("Post deleted", "info");
         router.push("/posts");
       } else {
@@ -1028,7 +1128,7 @@ export default function PostEditorClient({
       if (data.variants) {
         setVariants(data.variants);
       } else {
-        toast("Failed to generate variants", "error");
+        toast(data.error || "Failed to generate variants", "error");
         setShowVariants(false);
       }
     } catch {
@@ -1040,11 +1140,12 @@ export default function PostEditorClient({
   }
 
   function handleVariantSelect(variant: Variant) {
+    keepForUndo();
     setTitle(variant.title);
     setBody(variant.body);
     setHashtags(variant.hashtags);
     setShowVariants(false);
-    toast("Variant applied - review and save", "success");
+    toast("Variant applied - review and save, or click Undo to restore previous version", "success");
   }
 
   async function handleRepurpose() {
@@ -1065,7 +1166,7 @@ export default function PostEditorClient({
       if (data.results) {
         setRepurposeResults(data.results);
       } else {
-        toast("Failed to repurpose content", "error");
+        toast(data.error || "Failed to repurpose content", "error");
         setShowRepurpose(false);
       }
     } catch {
@@ -1096,7 +1197,24 @@ export default function PostEditorClient({
     body,
     customSignature: signature === (postSignature || "") ? null : signature,
     isPublished,
+    onAlreadyPublished: (message) => {
+      toast(message, "error");
+      router.refresh();
+    },
   });
+
+  // Published while this page was open, here or from somewhere else: show the
+  // text that went out, not an edit that came too late to be part of it.
+  const wasPublishedRef = useRef(isPublished);
+  useEffect(() => {
+    if (isPublished && !wasPublishedRef.current) {
+      setTitle(post.title);
+      setBody(post.body);
+      setHashtags(parseStoredHashtags(post.hashtags));
+      setSignature(post.customSignature !== null ? post.customSignature || "" : postSignature || "");
+    }
+    wasPublishedRef.current = isPublished;
+  }, [isPublished, post, postSignature]);
 
   const humanModeBg = shownMode ? "bg-brand" : "bg-edge";
 
@@ -1378,7 +1496,7 @@ export default function PostEditorClient({
         {!post.postedToLinkedIn ? (
           <button
             onClick={handlePublishClick}
-            disabled={posting || regenerating || isTrialExpired}
+            disabled={posting || regenerating || undoing || isTrialExpired}
             className="btn-brand ring-focus flex h-9 items-center gap-2 rounded-control px-4 text-sm font-semibold disabled:cursor-not-allowed"
             title={isTrialExpired ? "Subscribe to post to LinkedIn" : regenerating ? "Wait for the new text before posting" : "Publish this post to LinkedIn now"}
           >
@@ -1484,7 +1602,7 @@ export default function PostEditorClient({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={isPublished}
-              readOnly={regenerating}
+              readOnly={regenerating || undoing}
               className={cn(
                 "w-full px-4 py-3 border border-edge rounded-control text-sm font-medium focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand bg-card ",
                 (isPublished || regenerating) && "bg-card-muted text-text-2 cursor-not-allowed"
@@ -1510,7 +1628,7 @@ export default function PostEditorClient({
               value={body}
               onChange={(e) => setBody(e.target.value)}
               disabled={isPublished}
-              readOnly={regenerating}
+              readOnly={regenerating || undoing}
               rows={14}
               className={cn(
                 "w-full px-4 py-3 border border-edge rounded-control text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand resize-none bg-card ",
@@ -1628,8 +1746,9 @@ export default function PostEditorClient({
               </button>
               {previousVersion && (
                 <button
-                  onClick={handleUndoRegenerate}
-                  className="flex items-center gap-1.5 text-sm px-3 py-2 border border-warn/30 text-warn rounded-control hover:bg-warn-tint transition-colors"
+                  onClick={handleUndo}
+                  disabled={saving || regenerating || rewriteLocked}
+                  className="flex items-center gap-1.5 text-sm px-3 py-2 border border-warn/30 text-warn rounded-control hover:bg-warn-tint disabled:opacity-70 transition-colors"
                   title="Restore previous version"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -1652,7 +1771,7 @@ export default function PostEditorClient({
 
               <button
                 onClick={handleGenerateImage}
-                disabled={generatingImage || imageGenRemaining <= 0}
+                disabled={generatingImage || generatingCarousel || framing || imageGenRemaining <= 0}
                 className="flex items-center gap-2 text-sm px-4 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
                 title={imageGenRemaining <= 0 ? "Image generation limit reached for this post" : Number.isFinite(imageGenRemaining) ? `${imageGenRemaining} generation${imageGenRemaining === 1 ? "" : "s"} remaining` : "Generate a new AI image"}
               >
@@ -1903,7 +2022,7 @@ export default function PostEditorClient({
                     </button>
                     <button
                       onClick={handleGenerateImage}
-                      disabled={generatingImage || framing || imageGenRemaining <= 0}
+                      disabled={generatingImage || generatingCarousel || framing || imageGenRemaining <= 0}
                       className="flex-1 flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-edge rounded-control hover:bg-card-muted disabled:opacity-70 transition-colors"
                       title={imageGenRemaining <= 0 ? "Limit reached" : Number.isFinite(imageGenRemaining) ? `${imageGenRemaining} left` : "Regenerate image"}
                     >
@@ -1942,9 +2061,9 @@ export default function PostEditorClient({
                   )}
                   <button
                     onClick={handleGenerateCarousel}
-                    disabled={generatingCarousel || framing || imageGenRemaining <= 0}
+                    disabled={generatingCarousel || generatingImage || framing || imageGenRemaining <= 0}
                     className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs px-3 py-2 border border-brand-edge bg-brand-tint text-brand rounded-control hover:bg-brand/15 disabled:opacity-70 transition-colors"
-                    title={imageGenRemaining <= 0 ? "Generation limit reached" : "Generate 4 carousel images"}
+                    title={imageGenRemaining <= 0 ? "Generation limit reached" : "Generate a carousel of 4 to 8 images"}
                   >
                     {generatingCarousel ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1955,7 +2074,7 @@ export default function PostEditorClient({
                       ? "Generating carousel..."
                       : carouselImages.length > 0
                       ? "Regenerate Carousel"
-                      : "Carousel (4 images)"}
+                      : "Carousel (4-8 images)"}
                   </button>
                   {generatingCarousel && (
                     <button
@@ -2371,7 +2490,7 @@ export default function PostEditorClient({
             </h3>
             <p className="text-sm text-text-2">
               This rewrites the hook, body and hashtags of this post in {humanMode ? "AI" : "Human"} Mode.
-              To get your current text back, click Undo and then Save before you leave this page.
+              To get your current text back, click Undo before you leave this page.
             </p>
             <div className="flex justify-end gap-2">
               <button

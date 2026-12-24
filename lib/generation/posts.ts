@@ -8,7 +8,7 @@ import { getNextScheduledSlots, toZonedDayKey, utcToLocalTime } from "@/lib/time
 import { parsePostingSchedule, POSTS_PER_BATCH } from "@/lib/posting-schedule";
 import { checkActiveSubscription } from "@/lib/subscription-check";
 import { assessProfile, profileGapMessage } from "@/lib/profile-completeness";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkRateLimit, RATE_LIMITS, takePostsRun } from "@/lib/rate-limit";
 import { formatPostBody, cleanGeneratedTitle } from "@/lib/format";
 import { offeredImageStyleIds, imageStyleTaxonomyBlock, clampImageStyle, ensureOneModelStyle, modelStyleRequirement } from "@/lib/image-categories";
 import type { SendFn } from "@/lib/ndjson";
@@ -66,7 +66,9 @@ export async function runPostsGeneration(
   }
   send({ type: "preflight", key: "subscription", status: "done" });
 
-  const rl = checkRateLimit(userId, "generate", RATE_LIMITS.generation);
+  const rl = takePostsRun(userId)
+    ? { allowed: true, retryAfterSecs: 0 }
+    : checkRateLimit(userId, "generate", RATE_LIMITS.generation);
   if (!rl.allowed) {
     const message = `Too many requests. Try again in ${rl.retryAfterSecs}s.`;
     send({ type: "preflight", key: "ratelimit", status: "error", message });

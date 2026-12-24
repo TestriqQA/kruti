@@ -51,6 +51,7 @@ export default async function OnboardingPage() {
 
   return (
     <OnboardingWizard
+      userId={session.user.id}
       isTopUp={!!user?.onboardingCompleted}
       user={{
         name: user?.name,
