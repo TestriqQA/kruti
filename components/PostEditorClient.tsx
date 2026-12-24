@@ -305,12 +305,17 @@ export default function PostEditorClient({
   const [deleting, setDeleting] = useState(false);
   const [showPublishChecklist, setShowPublishChecklist] = useState(false);
   const [showUnpublishConfirm, setShowUnpublishConfirm] = useState(false);
+  const [showModeConfirm, setShowModeConfirm] = useState(false);
   const [unpublishing, setUnpublishing] = useState(false);
   const [hashtags, setHashtags] = useState<string[]>(
     post.hashtags ? JSON.parse(post.hashtags) : []
   );
   // Version history - stores previous content before regeneration
   const [previousVersion, setPreviousVersion] = useState<{ title: string; body: string; hashtags: string[] } | null>(null);
+  // The text on screen right now. A regenerate takes many seconds, so what Undo
+  // restores is read when the new text arrives, not when the request started.
+  const latestTextRef = useRef({ title, body, hashtags });
+  latestTextRef.current = { title, body, hashtags };
 
   // Variant state
   const [variants, setVariants] = useState<Variant[]>([]);
@@ -404,7 +409,6 @@ export default function PostEditorClient({
 
   /** Regenerates the post's text. True only when a new version arrived and is on screen. */
   async function handleRegenerate(): Promise<boolean> {
-    const before = { title, body, hashtags: [...hashtags] };
     setRegenerating(true);
     try {
       const res = await fetch("/api/generate/post", {
@@ -422,7 +426,7 @@ export default function PostEditorClient({
         toast(updated.error || "Couldn't regenerate this post. Please try again.", "error");
         return false;
       }
-      setPreviousVersion(before);
+      setPreviousVersion({ ...latestTextRef.current });
       setTitle(updated.title);
       setBody(updated.body);
       // The server saved new hashtags with the new text. Leaving the old ones on
@@ -713,10 +717,15 @@ export default function PostEditorClient({
     }
   }
 
+  /** Runs from the confirmation: switching the mode rewrites the whole post. */
   async function handleToggleHumanMode() {
+    setShowModeConfirm(false);
     if (isPublished || regenerating) return;
     const next = !humanMode;
     setHumanMode(next);
+    // Busy from here, not only once the rewrite starts: a second regenerate
+    // begun while the mode is being saved would replace the Undo version.
+    setRegenerating(true);
     cancelAutoSave();
     // Persist the per-post mode so the regenerate endpoint uses it,
     // then regenerate the post content in the selected (Human / AI) mode.
@@ -726,6 +735,7 @@ export default function PostEditorClient({
       body: JSON.stringify({ humanModeOverride: next }),
     }).then((r) => r.ok, () => false);
     if (!saved) {
+      setRegenerating(false);
       setHumanMode(!next);
       toast("Couldn't change the writing mode. Please try again.", "error");
       return;
@@ -1372,9 +1382,10 @@ export default function PostEditorClient({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={isPublished}
+              readOnly={regenerating}
               className={cn(
                 "w-full px-4 py-3 border border-edge rounded-control text-sm font-medium focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand bg-card ",
-                isPublished && "bg-card-muted text-text-2 cursor-not-allowed"
+                (isPublished || regenerating) && "bg-card-muted text-text-2 cursor-not-allowed"
               )}
               placeholder="Post hook..."
             />
@@ -1397,10 +1408,11 @@ export default function PostEditorClient({
               value={body}
               onChange={(e) => setBody(e.target.value)}
               disabled={isPublished}
+              readOnly={regenerating}
               rows={14}
               className={cn(
                 "w-full px-4 py-3 border border-edge rounded-control text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand resize-none bg-card ",
-                isPublished && "bg-card-muted text-text-2 cursor-not-allowed"
+                (isPublished || regenerating) && "bg-card-muted text-text-2 cursor-not-allowed"
               )}
               placeholder="Post content..."
             />
@@ -2085,7 +2097,7 @@ export default function PostEditorClient({
                 </p>
               </div>
               <button
-                onClick={handleToggleHumanMode}
+                onClick={() => setShowModeConfirm(true)}
                 disabled={isPublished || regenerating}
                 className={cn(
                   "w-12 h-6 rounded-full transition-colors relative flex items-center",
@@ -2237,6 +2249,40 @@ export default function PostEditorClient({
                   <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
                 </svg>
                 Publish Now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Writing mode confirmation */}
+      {showModeConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mode-confirm-title"
+            className="bg-card rounded-card shadow-lift-lg w-full max-w-sm p-6 space-y-4"
+          >
+            <h3 id="mode-confirm-title" className="font-display text-lg font-bold text-text">
+              Switch to {humanMode ? "AI" : "Human"} Mode?
+            </h3>
+            <p className="text-sm text-text-2">
+              This rewrites the hook, body and hashtags of this post in {humanMode ? "AI" : "Human"} Mode.
+              To get your current text back, click Undo and then Save before you leave this page.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowModeConfirm(false)}
+                className="text-sm px-4 py-2 rounded-control border border-edge text-text-2 hover:bg-card-muted transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleToggleHumanMode}
+                className="text-sm px-4 py-2 rounded-control bg-brand text-white hover:opacity-90 transition-colors"
+              >
+                Switch and rewrite
               </button>
             </div>
           </div>
