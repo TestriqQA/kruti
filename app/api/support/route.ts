@@ -66,12 +66,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Only accept blobs this feature wrote. Without this a caller could attach any
-  // URL - including another user's generated image - to their own ticket.
+  // Only accept files this user uploaded here (the upload route puts their id in
+  // the name). Without this a caller could attach any URL - another user's image,
+  // or another user's screenshot - to their own ticket.
   const urls: string[] = incoming
     .map((a: TicketAttachment) => (typeof a?.url === "string" ? a.url : ""))
     .filter(Boolean);
-  if (urls.some((u) => !isOurFile(u) || !storageKey(u).startsWith(SUPPORT_BLOB_PREFIX))) {
+  if (urls.some((u) => !isOurFile(u) || !storageKey(u).startsWith(`${SUPPORT_BLOB_PREFIX}${session.user.id}-`))) {
     return NextResponse.json({ error: "Unexpected attachment." }, { status: 400 });
   }
 

@@ -136,12 +136,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `At most ${MAX_SCREENSHOTS} screenshots.` }, { status: 400 });
     }
 
-    // Only accept blobs this feature wrote. Without this a caller could attach
-    // any URL - including another user's generated image - to their own ticket.
+    // Only accept files this user uploaded here (the upload route puts their id
+    // in the name), never another user's image or screenshot.
     const urls: string[] = incoming
       .map((a: TicketAttachment) => (typeof a?.url === "string" ? a.url : ""))
       .filter(Boolean);
-    if (urls.some((u) => !isOurFile(u) || !storageKey(u).startsWith(SUPPORT_BLOB_PREFIX))) {
+    if (urls.some((u) => !isOurFile(u) || !storageKey(u).startsWith(`${SUPPORT_BLOB_PREFIX}${userId}-`))) {
       return NextResponse.json({ error: "Unexpected attachment." }, { status: 400 });
     }
 
